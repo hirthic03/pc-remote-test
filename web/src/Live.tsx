@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as Touch } 
 import { liveAttention, liveState, liveStop, sayWhy } from './api';
 import { useAction } from './App';
 import { Icon } from './Icon';
-import { fit, LiveLine, tame, toGlass, toScreen, type Lie, type LiveState, type PointerAt } from './live';
+import { fit, LiveLine, tame, toGlass, toScreen, type Lie, type LiveState, type PointerAt } from './line';
 import { useOpenPc } from './Open';
 import { phone } from './phone';
 

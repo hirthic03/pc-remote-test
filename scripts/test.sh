@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -d web/node_modules ] || (cd web && npm ci --no-fund --no-audit)
-(cd web && npm run build --silent >/dev/null)
+(cd web && { said=$(npm run build --silent 2>&1) || { echo "$said"; exit 1; }; })
 scripts/think.sh
 for p in src/Eyes/Eyes.csproj tests/Gateway.Tests/Gateway.Tests.csproj; do dotnet build "$p" -c Release -v q -clp:ErrorsOnly --nologo; done
 dotnet build tests/Stage/Stage.csproj -c Release -v q -clp:ErrorsOnly --nologo
