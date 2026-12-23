@@ -69,6 +69,8 @@ public sealed partial class AdminService(AppPaths paths, TimeProvider time, ILog
             {
                 "plan" => await PrepareAsync(ToolBook.Check(body["tool"]?.GetValue<string>(), body["args"] as JsonObject)),
                 "carry-out" => await CarryOutAsync(body["plan"]?.GetValue<string>() ?? "", body["proof"] as JsonObject),
+                "phone-plan" => PreparePhone(body["phone"]),
+                "phone-move" => await MovePhoneAsync(body["plan"]?.GetValue<string>() ?? "", body["proof"] as JsonObject),
                 "live-plan" => PrepareLive(),
                 "live-start" => await StartLiveAsync(body["plan"]?.GetValue<string>() ?? "", body["proof"] as JsonObject),
                 "live-stop" => StopLive(),
@@ -117,6 +119,30 @@ public sealed partial class AdminService(AppPaths paths, TimeProvider time, ILog
     {
         if (Live is null) throw new RefusedException("The live screen only works on Windows.");
         return Wait(Pin(), [LiveWords, "Also windows that ask for administrator rights, the sign-in screen, and files that are protected", $"Until you stop it, and at the latest after {LiveLongest.TotalHours:F0} hours"], () => Live.StartAsync(time.GetUtcNow() + LiveLongest)).Asked;
+    }
+
+    /// <summary>A new phone takes the place of this one. The words hold the fingerprint of its key, so what is signed cannot be used for another phone.</summary>
+    private JsonObject PreparePhone(JsonNode? said)
+    {
+        Phone? phone;
+        try { phone = said.Deserialize(GatewayJson.Default.Phone); } catch (JsonException) { phone = null; }
+        if (phone is null || phone.PublicKey.Length == 0 || phone.CredentialId.Length == 0) throw new RefusedException("That is not the record of a phone.");
+        var pin = Pin();
+        return Wait(pin, MoveTicket.Words(phone), () =>
+        {
+            AtomicFile.Write(paths.AdminPin, JsonSerializer.SerializeToUtf8Bytes(new AdminPin(phone, phone.Host ?? pin.Host, time.GetUtcNow()), GatewayJson.Default.AdminPin));
+            return Task.FromResult("Done.");
+        }).Asked;
+    }
+
+    private async Task<JsonObject> MovePhoneAsync(string id, JsonObject? proof)
+    {
+        var p = await SignedPendingAsync(id, proof);
+        if (!p.Lines[0].StartsWith("Move this PC to the new phone", StringComparison.Ordinal)) throw new RefusedException("That signature was meant for something else. Nothing was done.");
+        _log.Write("signed", string.Join(" / ", p.Lines));
+        await p.Do();
+        if (Live is { Running: true }) Live.Stop();
+        return [];
     }
 
     private async Task<JsonObject> StartLiveAsync(string id, JsonObject? proof)
@@ -173,7 +199,7 @@ public sealed partial class AdminService(AppPaths paths, TimeProvider time, ILog
     private async Task<JsonObject> CarryOutAsync(string id, JsonObject? proof)
     {
         var p = await SignedPendingAsync(id, proof);
-        if (p.Lines[0] == LiveWords) throw new RefusedException("That signature was meant for something else. Nothing was done.");
+        if (p.Lines[0] == LiveWords || p.Lines[0].StartsWith("Move this PC to the new phone", StringComparison.Ordinal)) throw new RefusedException("That signature was meant for something else. Nothing was done.");
         if (!await _one.WaitAsync(0)) throw new RefusedException("Another administrator command is still running.");
         try
         {
@@ -189,7 +215,7 @@ public sealed partial class AdminService(AppPaths paths, TimeProvider time, ILog
     private static string Cut(string s) => s.Length <= 900 ? s : s[..900] + "…";
 
     /// <summary>Returns the new counter of the passkey, or null when anything is wrong.</summary>
-    private static async Task<uint?> SignedAsync(AdminPin pin, byte[] challenge, JsonObject? proof)
+    internal static async Task<uint?> SignedAsync(AdminPin pin, byte[] challenge, JsonObject? proof)
     {
         if (proof is null) return null;
         try

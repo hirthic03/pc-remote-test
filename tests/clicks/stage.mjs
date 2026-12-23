@@ -15,7 +15,8 @@ const need = createRequire(join(here, '../../web/package.json'));
 const pw = need('playwright-core');
 export const axeSource = readFileSync(need.resolve('axe-core/axe.min.js'), 'utf8');
 export const HOST = 'pc.tail1234.ts.net';
-export const PHONE = '100.101.102.103';
+export const LAPTOP = 'laptop.tail1234.ts.net';
+export const PHONE = '100.101.102.103', NEW_PHONE = '100.101.102.109';
 export const ENGINE = process.env.ENGINE ?? 'chromium';
 const OWNER = 'owner@example.com';
 const BUILT = process.env.STAGE ?? join(here, '../Stage/bin/Release/net10.0');
@@ -24,7 +25,7 @@ const DLL = join(BUILT, 'PcRemote.Stage.dll');
 
 const certs = mkdtempSync(join(tmpdir(), 'pcr-cert-'));
 execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2', '-subj', `/CN=${HOST}`,
-  '-addext', `subjectAltName=DNS:${HOST}`, '-keyout', join(certs, 'key.pem'), '-out', join(certs, 'cert.pem')], { stdio: 'ignore' });
+  '-addext', `subjectAltName=DNS:${HOST},DNS:*.tail1234.ts.net`, '-keyout', join(certs, 'key.pem'), '-out', join(certs, 'cert.pem')], { stdio: 'ignore' });
 const cert = readFileSync(join(certs, 'cert.pem')), key = readFileSync(join(certs, 'key.pem'));
 const spki = createHash('sha256').update(new X509Certificate(cert).publicKey.export({ type: 'spki', format: 'der' })).digest('base64');
 rmSync(certs, { recursive: true });
@@ -45,8 +46,9 @@ export const DEEPSEEK = { id: 'AtomicChat/DeepSeek-V4.1-Flash-1214-Uncensored-GS
 export const GOOD = { cpu: 23.4, memoryTotal: 68_393_357_312, memoryFree: 45_634_027_520, gpu: 'NVIDIA GeForce RTX 5060 Ti, 61, 97, 6900, 8151, 120.53' };
 
 export class Stage {
-  static async start({ device = {}, installedPort = 0, brain, parts = false, under = tmpdir() } = {}) {
+  static async start({ device = {}, installedPort = 0, brain, parts = false, under = tmpdir(), host = HOST, beside = null } = {}) {
     const s = new Stage();
+    s.host = host; s.beside = beside; s.pcs = beside ? null : { [host]: s };
     s.root = mkdtempSync(join(under, 'pcr-stage-')); s.parts = parts ? {} : null;
     s.from = PHONE; s.login = OWNER; s.offline = false; s.requests = []; s.otherHosts = [];
     mkdirSync(join(s.root, 'private')); mkdirSync(join(s.root, 'inbox')); mkdirSync(join(s.root, 'brain'));
@@ -57,15 +59,19 @@ export class Stage {
     // Stands in for Atomic Chat, with the shapes of its own source code (atomic-chat-core 0.26.8). At first nothing is loaded in it.
     s.deep = { models: [], rules: [], asked: [], cut: 0 };
     s.atomic = http((q, r) => s.think(q, r));
-    writeFileSync(join(s.root, 'private/config.json'), JSON.stringify({ host: HOST, ownerLogin: OWNER, port: s.port, thinkerPort: await listen(s.atomic) }));
+    writeFileSync(join(s.root, 'private/config.json'), JSON.stringify({ host, ownerLogin: OWNER, port: s.port, thinkerPort: await listen(s.atomic) }));
     s.machine(GOOD); s.worker({});
     const model = (name, card) => ({ name, exe: STAND_IN, model: join(s.root, `brain/${card ? 'main' : 'small'}.json`), card, needMiB: card ? 6000 : 0 });
     writeFileSync(join(s.root, 'brain/brain.json'), JSON.stringify(brain ?? { small: model('qwen3.5:4b', false), main: model('qwen3.5:9b', true) }));
     s.ai([{ if: '.', say: 'Hello from the small AI.' }]);
     // Copies ipn/ipnlocal/serve.go: the caller's own copies of these headers are thrown away and set again, and Host is passed on.
-    s.serve = https({ key, cert }, (q, r) => {
+    // Each phone comes with an address of its own.
+    s.sockets = new Set(); s.lines = new Set(); s.serves = new Map(); s.nets = [];
+    s.serveFor = async (from) => { const who = from === PHONE ? () => s.from : () => from; if (!s.serves.has(who())) s.serves.set(who(), await s.serveAs(who)); return s.serves.get(who()); };
+    s.serveAs = async (who) => {
+    const serve = https({ key, cert }, (q, r) => {
       const headers = Object.fromEntries(Object.entries(q.headers).filter(([k]) => !k.startsWith('tailscale-') && !k.startsWith('x-forwarded-') && k !== 'forwarded'));
-      Object.assign(headers, { 'x-forwarded-for': s.from, 'x-forwarded-proto': 'https', 'x-forwarded-host': q.headers.host, 'tailscale-user-login': s.login });
+      Object.assign(headers, { 'x-forwarded-for': who(), 'x-forwarded-proto': 'https', 'x-forwarded-host': q.headers.host, 'tailscale-user-login': s.login });
       const out = request({ host: '127.0.0.1', port: s.port, path: q.url, method: q.method, headers }, (a) => {
         s.requests.push({ at: Date.now(), method: q.method, path: q.url, status: a.statusCode });
         r.writeHead(a.statusCode, a.headers); a.pipe(r);
@@ -74,10 +80,9 @@ export class Stage {
       q.pipe(out);
     });
     // Lines that stay open, as the reverse proxy of Tailscale passes them on. They can be cut, slowed down and counted.
-    s.lines = new Set();
-    s.serve.on('upgrade', (q, socket, head) => {
+    serve.on('upgrade', (q, socket, head) => {
       const headers = Object.fromEntries(Object.entries(q.headers).filter(([k]) => !k.startsWith('tailscale-') && !k.startsWith('x-forwarded-') && k !== 'forwarded'));
-      Object.assign(headers, { 'x-forwarded-for': s.from, 'x-forwarded-proto': 'https', 'x-forwarded-host': q.headers.host, 'tailscale-user-login': s.login });
+      Object.assign(headers, { 'x-forwarded-for': who(), 'x-forwarded-proto': 'https', 'x-forwarded-host': q.headers.host, 'tailscale-user-login': s.login });
       const inner = connect(s.port, '127.0.0.1', () => {
         inner.write(`${q.method} ${q.url} HTTP/1.1\r\n${Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join('\r\n')}\r\n\r\n`); inner.write(head);
         const line = { socket, inner, down: 0, slow: 0 }; s.lines.add(line); s.requests.push({ at: Date.now(), method: 'LINE', path: q.url, status: 101 });
@@ -88,32 +93,53 @@ export class Stage {
       });
       inner.on('error', () => socket.destroy());
     });
-    const servePort = await listen(s.serve);
-    // Stands in for the private network's name service: only this one name leads anywhere.
-    s.sockets = new Set();
-    s.net = http((q, r) => { r.writeHead(502); r.end(); });
-    s.net.on('connect', (q, socket) => {
-      socket.on('error', () => {});
-      // Browsers also call home by themselves. That is cut off here, and does not count as our page.
-      if (s.offline || q.url !== `${HOST}:443`) { socket.destroy(); return; }
-      const inner = connect(servePort, '127.0.0.1', () => { socket.write('HTTP/1.1 200 OK\r\n\r\n'); inner.pipe(socket); socket.pipe(inner); });
-      inner.on('error', () => socket.destroy());
-      s.sockets.add(socket); socket.on('close', () => { s.sockets.delete(socket); inner.destroy(); });
-    });
-    const netPort = await listen(s.net);
+    s.servers = [...(s.servers ?? []), serve];
+    return listen(serve);
+    };
+    if (beside) { beside.pcs[host] = s; await s.up(); return s; }
+    // Stands in for the private network's name service: only the names of his PCs lead anywhere.
+    s.netFor = async (from) => {
+      const net = http((q, r) => { r.writeHead(502); r.end(); });
+      net.on('connect', async (q, socket) => {
+        socket.on('error', () => {});
+        // Browsers also call home by themselves. That is cut off here, and does not count as our page.
+        const to = s.pcs[q.url.replace(/:443$/, '')];
+        if (!to || to.offline) { socket.destroy(); return; }
+        const inner = connect(await to.serveFor(from), '127.0.0.1', () => { socket.write('HTTP/1.1 200 OK\r\n\r\n'); inner.pipe(socket); socket.pipe(inner); });
+        inner.on('error', () => socket.destroy());
+        to.sockets.add(socket); socket.on('close', () => { to.sockets.delete(socket); inner.destroy(); });
+      });
+      s.nets.push(net);
+      return listen(net);
+    };
+    const netPort = await s.netFor(PHONE);
     if (!installedPort) await s.up();
-    s.context = await (await openBrowser()).newContext({
+    Object.assign(s, await s.phone(netPort, device));
+    await s.giveFace();
+    return s;
+  }
+  /** A phone of its own: its own browser, its own memory, and its own place in the private network. */
+  async phone(netPort, device = {}) {
+    const s = this;
+    const context = await (await openBrowser()).newContext({
       viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, ignoreHTTPSErrors: ENGINE !== 'chromium',
       proxy: { server: `http://127.0.0.1:${netPort}` }, ...device,
     });
     // Everything the page or its helper script asks for, as the browser itself reports it.
-    s.context.on('request', (r) => { if (new URL(r.url()).host !== HOST) s.otherHosts.push(r.url()); });
-    s.page = await s.context.newPage();
-    s.faults = [];
-    s.page.on('pageerror', (e) => s.faults.push(`page error: ${e.message}`));
-    s.page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) s.faults.push(`console: ${m.text()}`); });
-    await s.giveFace();
-    return s;
+    context.on('request', (r) => { const u = new URL(r.url()); if (u.protocol !== 'blob:' && !(u.host in s.pcs)) s.otherHosts.push(r.url()); });
+    const page = await context.newPage();
+    s.faults ??= [];
+    page.on('pageerror', (e) => s.faults.push(`page error: ${e.message}`));
+    page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) s.faults.push(`console: ${m.text()}`); });
+    return { context, page };
+  }
+  /** Another PC of the same owner, in the same private network. */
+  async another(host = LAPTOP) { const o = await Stage.start({ host, beside: this }); (this.more ??= []).push(o); return o; }
+  /** Another phone. It can do what the first one can, but it has an address of its own. */
+  async anotherPhone(from = NEW_PHONE, device = {}) {
+    const p = Object.create(Stage.prototype); Object.assign(p, { host: this.host, faults: this.faults, open: () => p.page.goto(`https://${HOST}/`), title: (n, timeout = 12_000) => p.page.getByRole('heading', { level: 1, name: n }).waitFor({ timeout }), tap: (n) => p.page.getByRole('button', { name: n, exact: true }).tap(), see: (t) => p.page.getByText(t).first().waitFor({ timeout: 12_000 }) });
+    Object.assign(p, await this.phone(await this.netFor(from), device)); await p.giveFace();
+    (this.phones ??= []).push(p); return p;
   }
 
   async giveFace() {
@@ -212,7 +238,7 @@ export class Stage {
   }
   /** Another device on the private network tries the address. */
   knock(from) {
-    return new Promise((r, j) => request({ host: '127.0.0.1', port: this.port, path: '/api/state', headers: { host: HOST, 'x-forwarded-for': from, 'x-forwarded-proto': 'https', 'tailscale-user-login': OWNER } },
+    return new Promise((r, j) => request({ host: '127.0.0.1', port: this.port, path: '/api/state', headers: { host: this.host, 'x-forwarded-for': from, 'x-forwarded-proto': 'https', 'tailscale-user-login': OWNER } },
       (a) => { a.resume(); r(a.statusCode); }).on('error', j).end());
   }
   setOffline(v) { this.offline = v; if (v) for (const x of this.sockets) x.destroy(); }
@@ -244,9 +270,10 @@ export class Stage {
     if (page === 'pc') { await this.home(); await this.see('61°C'); }
   }
   async stop() {
-    clearInterval(this.telling); await this.context.close(); await this.down(); this.atomic.close(); this.atomic.closeAllConnections();
+    clearInterval(this.telling); for (const p of this.phones ?? []) await p.context.close(); await this.context?.close(); for (const o of this.more ?? []) await o.stop();
+    await this.down(); this.atomic.close(); this.atomic.closeAllConnections();
     for (const x of this.sockets) x.destroy();
-    this.serve.close(); this.serve.closeAllConnections(); this.net.close(); this.net.closeAllConnections();
+    for (const x of [...(this.servers ?? []), ...this.nets]) { x.close(); x.closeAllConnections(); }
     rmSync(this.root, { recursive: true, force: true });
   }
 }

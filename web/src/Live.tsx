@@ -1,22 +1,27 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as Touch } from 'react';
-import { liveAttention, liveState, liveStop, sayWhy } from './api';
+import { sayWhy } from './api';
+import { usePc } from './pc';
 import { useAction } from './App';
 import { Icon } from './Icon';
 import { fit, LiveLine, tame, toGlass, toScreen, type Lie, type LiveState, type PointerAt } from './line';
 import { useOpenPc } from './Open';
 import { phone } from './phone';
+import { useShell } from './shell';
 
 /** Before the screen: one tap and the face or finger. Then the whole phone is the screen. */
-export function Screen({ fail, onFull }: { fail: (e: unknown) => boolean; onFull: (on: boolean) => void }) {
-  const [open, setOpen] = useState(false);
+export function Screen({ fail, enter, onLeft, onFull }: { fail: (e: unknown) => boolean; enter: boolean; onLeft: () => void; onFull: (on: boolean) => void }) {
+  const pc = usePc();
+  const { pcs, showAll } = useShell();
+  // He came from the page with several screens, where this one is open already.
+  const [open, setOpen] = useState(enter);
   const [ready, setReady] = useState(false);
   const [why, setWhy] = useState<string | null>(null);
   const [looked, setLooked] = useState(false);
   const { busy, why: failed, ask } = useOpenPc(fail);
-  const look = useCallback(async () => { try { const s = await liveState(); setReady(s.open); setWhy(s.why); } catch (e) { if (!fail(e)) setWhy(sayWhy(e)); } setLooked(true); }, [fail]);
+  const look = useCallback(async () => { try { const s = await pc.liveState(); setReady(s.open); setWhy(s.why); } catch (e) { if (!fail(e)) setWhy(sayWhy(e)); } setLooked(true); }, [fail]);
   useEffect(() => { void look(); }, [look]);
   useEffect(() => { onFull(open); return () => onFull(false); }, [open, onFull]);
-  if (open) return <Glass onEnd={(w) => { setOpen(false); setWhy(w); void look(); }} />;
+  if (open) return <Glass onEnd={(w) => { setOpen(false); setWhy(w); void look(); onLeft(); }} />;
   return (
     <main className="before">
       <h1>Screen</h1>
@@ -24,7 +29,8 @@ export function Screen({ fail, onFull }: { fail: (e: unknown) => boolean; onFull
       <p>See your PC live and use it with your fingers. It also works on Windows’ permission windows and the sign-in screen.</p>
       {why && looked && <p className="note" role="note">{why}</p>}
       <button className="main wide" disabled={busy || !looked} onClick={() => { if (ready) setOpen(true); else void ask(() => setOpen(true)); }}>{busy ? 'Waiting for you…' : 'Open the screen'}</button>
-      {ready && <button className="small" disabled={busy} onClick={() => { void liveStop().catch(() => {}); setReady(false); }}>Close the PC again</button>}
+      {pcs.length > 1 && <button className="small" onClick={showAll}>See your PCs together</button>}
+      {ready && <button className="small" disabled={busy} onClick={() => { void pc.liveStop().catch(() => {}); setReady(false); }}>Close the PC again</button>}
       {failed && <p className="bad" role="alert">{failed}</p>}
       <p className="quiet">{ready ? 'The PC is open for this phone.' : 'Opens with your face or finger.'} What you type is not stored anywhere.</p>
     </main>
@@ -39,6 +45,8 @@ type Held = (typeof HOLD)[number];
 const saved = (): Mode => { try { return localStorage.getItem('live-mode') === 'mouse' ? 'mouse' : 'touch'; } catch { return 'touch'; } };
 
 function Glass({ onEnd }: { onEnd: (why: string | null) => void }) {
+  const pc = usePc();
+  const { pcs } = useShell();
   const stage = useRef<HTMLElement>(null), canvas = useRef<HTMLCanvasElement>(null), arrow = useRef<HTMLDivElement>(null), typing = useRef<HTMLTextAreaElement>(null);
   const line = useRef<LiveLine | null>(null);
   const [state, setState] = useState<LiveState | null>(null);
@@ -95,7 +103,7 @@ function Glass({ onEnd }: { onEnd: (why: string | null) => void }) {
   useEffect(() => {
     const c = canvas.current;
     if (!c) return;
-    const l = new LiveLine(c, (s) => {
+    const l = new LiveLine(pc.base, c, (s) => {
       if (s.w !== size.current.w || s.h !== size.current.h) { size.current = { w: s.w, h: s.h }; mouse.current = { x: s.w / 2, y: s.h / 2, kind: 1 }; measure(true); }
       setState(s);
     });
@@ -266,6 +274,7 @@ function Glass({ onEnd }: { onEnd: (why: string | null) => void }) {
         <div ref={arrow} className="arrow" hidden aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 2 L4 19 L8.6 14.9 L11.6 21.6 L14.6 20.3 L11.7 13.8 L18 13.4 Z" /></svg></div>
       </div>
       <textarea ref={typing} className="typing" aria-label="Type on the PC" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} onInput={typed} onKeyDown={(e) => { if (e.key === 'Tab' || e.key === 'Escape' || e.key.startsWith('Arrow')) { e.preventDefault(); key(e.key.replace('Arrow', '')); } }} />
+      {pcs.length > 1 && <p className="whose">{pcs.find((p) => p.base === pc.base)?.name}</p>}
       {note && <p className="chip" role="status">{note}</p>}
       {word && <p className="chip" role="status">{word}</p>}
       {sheet !== 'none' && (
@@ -289,7 +298,7 @@ function Glass({ onEnd }: { onEnd: (why: string | null) => void }) {
             </div>
             <div className="keys three">
               {quick('Quieter', 'VolumeDown')}{quick('Louder', 'VolumeUp')}{quick('Mute', 'VolumeMute')}
-              <button disabled={busy} onClick={() => run(async () => { await liveAttention(); setSheet('none'); })}>Ctrl+Alt+Del</button>
+              <button disabled={busy} onClick={() => run(async () => { await pc.liveAttention(); setSheet('none'); })}>Ctrl+Alt+Del</button>
               <button onClick={() => { send({ lock: true }); setSheet('none'); }}>Lock the PC</button>
               <button onClick={() => { setTurned(!turned); setSheet('none'); }}>Turn picture</button>
             </div>

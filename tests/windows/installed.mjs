@@ -100,8 +100,9 @@ try {
   model('admin', 'I did not.', [{ if: 'Not done', say: act('answer') }, { if: '.', say: act('service', { name: 'PcRemoteGateway', do: 'stop' }) }]); await s.ask('stop the gateway', 60_000); console.log(await last()); assert.match(await last(), /only be changed at the PC/);
   assert.match(atPc('deny-admin'), /off|cannot|No phone/i);
 
+  const icon = (n) => ps(`Add-Type -Namespace W -Name U -MemberDefinition '[DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t); [DllImport(\"user32.dll\")] public static extern bool PostMessage(System.IntPtr w, uint m, System.IntPtr a, System.IntPtr b);'; $w = [W.U]::FindWindow('PcRemote.Tray', [NullString]::Value); if ($w -eq [IntPtr]0) { throw 'The icon has no window.' }; [W.U]::PostMessage($w, 0x111, [IntPtr]${n}, [IntPtr]0)`);
   // The whole PC on the phone: its screen, mouse, keyboard and files.
-  const seen = await live(s, { ps, atPc }); await lock(s, { ps, ...seen }); atPc('deny-admin'); await s.tap('Chat');
+  const seen = await live(s, { ps, atPc }); await lock(s, { ps, icon, ...seen }); atPc('deny-admin'); await s.tap('Chat');
 
   // The windows of this machine, by the installed helper: a real program, opened, read, typed into, and shown as a picture.
   model('screen', 'Here is the picture.', [{ if: 'sees the picture', say: act('answer') }, { if: '.', say: act('take_picture') }]);
@@ -109,7 +110,6 @@ try {
   const image = s.page.getByRole('img', { name: "Picture of the PC's screen" }).last(); await image.waitFor(); const wide = await image.evaluate((i) => i.naturalWidth); console.log(`the picture is ${wide} points wide`); assert.ok(wide >= 500);
 
   // The icon near the clock: stop, and work again.
-  const icon = (n) => ps(`Add-Type -Namespace W -Name U -MemberDefinition '[DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t); [DllImport(\"user32.dll\")] public static extern bool PostMessage(System.IntPtr w, uint m, System.IntPtr a, System.IntPtr b);'; $w = [W.U]::FindWindow('PcRemote.Tray', [NullString]::Value); if ($w -eq [IntPtr]0) { throw 'The icon has no window.' }; [W.U]::PostMessage($w, 0x111, [IntPtr]${n}, [IntPtr]0)`);
   model('files', 'It is stopped.', [{ if: 'Not done|entries|items', say: act('answer') }, { if: '.', say: act('list_folder', { folder: 'documents' }) }]);
   assert.equal(icon(1), 'True'); await sleep(3000); await s.ask('look into my documents', 60_000); assert.match(await last(), /You have stopped the AI at the PC/);
   assert.equal(icon(1), 'True'); for (let i = 0; i < 20; i++) { await sleep(1000); await s.ask('look again', 60_000); if (!/stopped|not running/.test(await last())) break; } console.log(await last()); assert.match(await last(), /items|entries/);

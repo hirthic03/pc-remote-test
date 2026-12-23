@@ -7,32 +7,45 @@ namespace PcRemote.Gateway;
 public sealed class Passkeys
 {
     public static readonly TimeSpan Life = TimeSpan.FromMinutes(2);
-    private readonly Fido2 _fido;
+    private readonly string _host;
+    private readonly Dictionary<string, Fido2> _all = [];
     private readonly TimeProvider _time;
     private readonly Lock _gate = new();
     private Pending<CredentialCreateOptions>? _enrol;
     private Pending<AssertionOptions>? _signIn;
 
-    private sealed record Pending<T>(T Options, string Address, DateTimeOffset Until);
+    private sealed record Pending<T>(T Options, string Address, string Host, DateTimeOffset Until);
 
     public Passkeys(GatewayConfig config, TimeProvider time)
     {
-        _time = time;
-        _fido = new Fido2(new Fido2Configuration
-        {
-            RPID = config.Host,
-            RPName = "PC Remote",
-            Origins = new HashSet<string> { config.Origin },
-            Timeout = (uint)Life.TotalMilliseconds,
-            ChallengeSize = 32,
-        }, metadataService: null!);
+        (_time, _host) = (time, config.Host);
     }
 
-    public CredentialCreateOptions BeginEnrol(string address, byte[] userHandle)
+    /// <param name="host">The PC from which the phone has its app. A passkey belongs to that address, also when it opens another PC.</param>
+    private Fido2 For(string host)
     {
-        var options = _fido.RequestNewCredential(new RequestNewCredentialParams
+        lock (_all)
         {
-            User = new Fido2User { Id = userHandle, Name = "owner", DisplayName = "PC owner" },
+            if (_all.TryGetValue(host, out var f)) return f;
+            if (_all.Count > 20) _all.Clear();
+            return _all[host] = new Fido2(new Fido2Configuration
+            {
+                RPID = host,
+                RPName = "PC Remote",
+                Origins = new HashSet<string> { $"https://{host}" },
+                Timeout = (uint)Life.TotalMilliseconds,
+                ChallengeSize = 32,
+            }, metadataService: null!);
+        }
+    }
+
+    public CredentialCreateOptions BeginEnrol(string address, byte[] userHandle, string? host = null)
+    {
+        host ??= _host;
+        var options = For(host).RequestNewCredential(new RequestNewCredentialParams
+        {
+            // The phone shows this name when he looks at his passkeys. Each PC has one of its own.
+            User = new Fido2User { Id = userHandle, Name = Environment.MachineName, DisplayName = $"PC Remote, {Environment.MachineName}" },
             AuthenticatorSelection = new AuthenticatorSelection
             {
                 // Only the phone's own lock, never a loose USB key or another device.
@@ -42,19 +55,19 @@ public sealed class Passkeys
             },
             AttestationPreference = AttestationConveyancePreference.None,
         });
-        lock (_gate) _enrol = new(options, address, _time.GetUtcNow() + Life);
+        lock (_gate) _enrol = new(options, address, host, _time.GetUtcNow() + Life);
         return options;
     }
 
     public async Task<RegisteredPublicKeyCredential?> FinishEnrolAsync(string address, AuthenticatorAttestationRawResponse reply, CancellationToken stop)
     {
-        if (Take(ref _enrol, address) is not { } options) return null;
+        if (Take(ref _enrol, address) is not { } p) return null;
         try
         {
-            return await _fido.MakeNewCredentialAsync(new MakeNewCredentialParams
+            return await For(p.Host).MakeNewCredentialAsync(new MakeNewCredentialParams
             {
                 AttestationResponse = reply,
-                OriginalOptions = options,
+                OriginalOptions = p.Options,
                 IsCredentialIdUniqueToUserCallback = static (_, _) => Task.FromResult(true),
             }, stop);
         }
@@ -66,29 +79,30 @@ public sealed class Passkeys
 
     public AssertionOptions BeginSignIn(string address, Phone phone)
     {
-        var options = _fido.GetAssertionOptions(new GetAssertionOptionsParams
+        var host = phone.Host ?? _host;
+        var options = For(host).GetAssertionOptions(new GetAssertionOptionsParams
         {
             AllowedCredentials = [new PublicKeyCredentialDescriptor(phone.CredentialId)],
             UserVerification = UserVerificationRequirement.Required,
         });
-        lock (_gate) _signIn = new(options, address, _time.GetUtcNow() + Life);
+        lock (_gate) _signIn = new(options, address, host, _time.GetUtcNow() + Life);
         return options;
     }
 
     public async Task<VerifyAssertionResult?> FinishSignInAsync(string address, Phone phone, AuthenticatorAssertionRawResponse reply, CancellationToken stop)
     {
-        if (Take(ref _signIn, address) is not { } options) return null;
+        if (Take(ref _signIn, address) is not { } p) return null;
         if (reply.RawId is null || !reply.RawId.AsSpan().SequenceEqual(phone.CredentialId)) return null;
         try
         {
-            return await _fido.MakeAssertionAsync(new MakeAssertionParams
+            return await For(p.Host).MakeAssertionAsync(new MakeAssertionParams
             {
                 AssertionResponse = reply,
-                OriginalOptions = options,
+                OriginalOptions = p.Options,
                 StoredPublicKey = phone.PublicKey,
                 StoredSignatureCounter = phone.SignCount,
-                IsUserHandleOwnerOfCredentialIdCallback = (p, _) => Task.FromResult(
-                    p.UserHandle.AsSpan().SequenceEqual(phone.UserHandle) && p.CredentialId.AsSpan().SequenceEqual(phone.CredentialId)),
+                IsUserHandleOwnerOfCredentialIdCallback = (c, _) => Task.FromResult(
+                    c.UserHandle.AsSpan().SequenceEqual(phone.UserHandle) && c.CredentialId.AsSpan().SequenceEqual(phone.CredentialId)),
             }, stop);
         }
         catch (Exception e) when (IsBadReply(e))
@@ -98,13 +112,13 @@ public sealed class Passkeys
     }
 
     /// <summary>Each question can be answered once, only by the address that asked for it, and only for two minutes.</summary>
-    private T? Take<T>(ref Pending<T>? slot, string address) where T : class
+    private Pending<T>? Take<T>(ref Pending<T>? slot, string address) where T : class
     {
         lock (_gate)
         {
             var pending = slot;
             slot = null;
-            return pending is not null && pending.Address == address && pending.Until > _time.GetUtcNow() ? pending.Options : null;
+            return pending is not null && pending.Address == address && pending.Until > _time.GetUtcNow() ? pending : null;
         }
     }
 

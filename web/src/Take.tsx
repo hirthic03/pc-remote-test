@@ -32,7 +32,7 @@ export function Ready({ d, busy, run, off, onSaid, onDone }: { d: Fetched; busy:
     {d.file ? <p className="quiet">It is here. Save it now: choose “Save to Files”, or “Save Image” for a picture.</p> : phone.strands ? <p className="quiet">{d.size > phone.largest ? 'This one is large, so Safari fetches it. It goes on by itself after a break.' : 'Safari fetches it.'}</p> : <p className="quiet">It is in the downloads of your phone. If nothing came, tap Download.</p>}
     <div className="keys">
       {d.file && <button className="main" disabled={busy} onClick={() => run(async () => { if (await phone.share(d.file!)) { onSaid(`${d.name} was handed over.`); onDone(); } }, off)}>Save to this phone</button>}
-      {phone.strands ? <><a className="button" href={phone.safari(d.url)}>Download in Safari</a><button onClick={() => run(async () => { await phone.copy(location.origin + d.url); onSaid('Copied. Paste it into the address line of Safari.'); }, off)}>Copy the link</button></> : <a className="button" href={d.url} download={d.name}>Download</a>}
+      {phone.strands ? <><a className="button" href={phone.safari(d.url)}>Download in Safari</a><button onClick={() => run(async () => { await phone.copy(phone.whole(d.url)); onSaid('Copied. Paste it into the address line of Safari.'); }, off)}>Copy the link</button></> : <a className="button" href={d.url} download={d.name}>Download</a>}
       <button onClick={onDone}>Done</button>
     </div></div>;
 }

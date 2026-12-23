@@ -30,7 +30,7 @@ if (Value("--hands") is { } hands && !once)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* The icon goes on saying what is true. The hands are ended all the same. */ }
         // A change that is cut off here is put back by the hands when they start again.
         if (stop) lock (gate) try { working?.Kill(entireProcessTree: true); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { /* It has ended already. */ }
-    });
+    }, paths.LiveSign);
 }
 var nextNetwork = DateTimeOffset.MinValue;
 var watch = new HeartbeatWatch(heartbeat);

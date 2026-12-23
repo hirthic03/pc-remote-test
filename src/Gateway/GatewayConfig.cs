@@ -23,6 +23,18 @@ public sealed record GatewayConfig
 
     public const int DefaultPort = 47817;
     public string Origin => $"https://{Host}";
+    /// <summary>The private network, for example tail1234.ts.net. All PCs in it belong to the same owner.</summary>
+    public string Network => Host[(Host.IndexOf('.', StringComparison.Ordinal) + 1)..];
+
+    /// <summary>The name of a PC in this private network out of an address such as https://laptop.tail1234.ts.net. Null for anything else.</summary>
+    public string? Sibling(string? origin)
+    {
+        const string Begin = "https://";
+        if (origin is null || !origin.StartsWith(Begin, StringComparison.Ordinal)) return null;
+        var host = origin[Begin.Length..];
+        return IsSibling(host) ? host : null;
+    }
+    public bool IsSibling(string host) => host.EndsWith("." + Network, StringComparison.Ordinal) && host[..^(Network.Length + 1)] is { Length: > 0 and <= 63 } name && name.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-') && name[0] != '-';
 
     public static GatewayConfig Load(string path)
     {

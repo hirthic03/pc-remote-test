@@ -6,7 +6,30 @@ import { ApiError } from './api';
 interface Lock { release(): Promise<void> }
 type Turn = ScreenOrientation & { lock?: (to: string) => Promise<void> };
 
+/** Android tells the page that it can be installed. It is kept until he wants it. */
+interface Offer extends Event { prompt(): Promise<void> }
+let offer: Offer | null = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); offer = e as Offer; });
+
 export const phone = {
+  get canInstall() { return offer !== null; },
+  async install() { await offer?.prompt(); offer = null; },
+  /** What it is, as far as it says so itself, and what the app does with it. Shown to him, so that nothing is a riddle. */
+  facts() {
+    const ua = navigator.userAgent, data = (navigator as { userAgentData?: { platform?: string; mobile?: boolean } }).userAgentData;
+    const ios = /OS (\d+)[_.](\d+)/.exec(ua), android = /Android (\d+)/.exec(ua);
+    const name = this.apple ? `${/iPad/.test(ua) || navigator.platform === 'MacIntel' ? 'iPad' : 'iPhone'}${ios ? `, iOS ${ios[1]}.${ios[2]}` : ''}` : android ? `Android ${android[1]}` : data?.platform ?? 'a computer';
+    const lines: [string, string][] = [
+      ['Screen', `${Math.round(screen.width * devicePixelRatio)} × ${Math.round(screen.height * devicePixelRatio)} points`],
+      ['Opened from', this.app ? 'the Home Screen' : 'the browser'],
+      ['Files from the PC', this.strands ? 'into the app, then your save sheet; very large ones through Safari' : 'into the downloads of the phone'],
+      ['While you look at the PC', 'wakeLock' in navigator ? 'the phone stays awake' : 'the phone may go dark, touch it now and then'],
+      ['The live screen', typeof document.documentElement.requestFullscreen === 'function' ? 'fills the whole phone and lies down by itself' : 'fills the app; turn the phone yourself'],
+      ['A small tap in the hand', typeof navigator.vibrate === 'function' ? 'yes' : 'this phone gives web apps none'],
+      ['Alerts', 'PushManager' in window && 'Notification' in window ? 'possible' : this.apple && !this.app ? 'only from the Home Screen' : 'not possible in this browser'],
+    ];
+    return { name, lines };
+  },
   apple: /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1),
   /** Opened from the Home Screen, without the lines of the browser. */
   get app() { return window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || (navigator as { standalone?: boolean }).standalone === true; },
@@ -41,7 +64,8 @@ export const phone = {
   get strands() { return this.apple && this.app; },
   largest: 200e6,
   /** The same address for Safari itself, which has a real download list. */
-  safari(url: string) { return `x-safari-https://${location.host}${url}`; },
+  safari(url: string) { return `x-safari-${this.whole(url)}`; },
+  whole(url: string) { return url.startsWith('/') ? location.origin + url : url; },
   canShare(file: File) { try { return typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] }); } catch { return false; } },
   async share(file: File) {
     try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e instanceof DOMException && e.name === 'AbortError') return false; throw e; }

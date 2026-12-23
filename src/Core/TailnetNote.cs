@@ -12,6 +12,9 @@ public sealed record TailnetDevice(
 {
     /// <summary>When its sign-in to the private network runs out. Null: never, or not known.</summary>
     [JsonPropertyName("keyEnds")] public DateTimeOffset? KeyEnds { get; set; }
+    /// <summary>Its full name in the private network, such as laptop.tail1234.ts.net.</summary>
+    [JsonPropertyName("dns")] public string Dns { get; set; } = "";
+    [JsonPropertyName("online")] public bool Online { get; set; }
 }
 
 /// <summary>A phone has two private addresses, an old style and a new style one. This note says which two belong together.</summary>
@@ -36,7 +39,7 @@ public sealed record TailnetNote(
                 {
                     if (!peer.TryGetProperty("TailscaleIPs", out var ips) || ips.ValueKind != JsonValueKind.Array) continue;
                     devices.Add(new TailnetDevice(Text(peer, "ID"), Text(peer, "HostName"), Text(peer, "OS"),
-                        ips.EnumerateArray().Where(i => i.ValueKind == JsonValueKind.String).Select(i => i.GetString()!).Take(4).ToArray()) { KeyEnds = Date(peer, "KeyExpiry") });
+                        ips.EnumerateArray().Where(i => i.ValueKind == JsonValueKind.String).Select(i => i.GetString()!).Take(4).ToArray()) { KeyEnds = Date(peer, "KeyExpiry"), Dns = Text(peer, "DNSName").TrimEnd('.').ToLowerInvariant(), Online = peer.TryGetProperty("Online", out var on) && on.ValueKind == JsonValueKind.True });
                 }
             }
             return new TailnetNote(now, [.. devices]) { KeyEnds = doc.RootElement.TryGetProperty("Self", out var self) && self.ValueKind == JsonValueKind.Object ? Date(self, "KeyExpiry") : null };

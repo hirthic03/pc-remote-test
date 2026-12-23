@@ -22,7 +22,7 @@ export class LiveLine {
   onPointer: (p: PointerAt) => void = () => {};
   private onCopy: ((text: string) => void) | null = null;
 
-  constructor(private readonly canvas: HTMLCanvasElement, private readonly tell: (s: LiveState) => void) {
+  constructor(private readonly base: string, private readonly canvas: HTMLCanvasElement, private readonly tell: (s: LiveState) => void, private readonly calm = false) {
     const pen = canvas.getContext('2d', { alpha: false, desynchronized: true });
     if (!pen) throw new Error('This browser cannot draw.');
     this.pen = pen;
@@ -47,7 +47,7 @@ export class LiveLine {
     if (this.closed) return;
     const old = this.socket;
     if (old) { old.onclose = old.onmessage = null; old.close(); }
-    const s = new WebSocket(`wss://${location.host}/api/live/line`);
+    const s = new WebSocket(`${this.base ? this.base.replace('https:', 'wss:') : `wss://${location.host}`}/api/live/line`);
     s.binaryType = 'arraybuffer';
     this.socket = s;
     this.say({ line: this.tries ? 'broken' : 'joining' });
@@ -82,6 +82,8 @@ export class LiveLine {
       } else if (kind === STATE) this.say({ desk: (JSON.parse(text()) as { state: LiveState['desk'] }).state });
       else if (kind === FRAME) {
         await this.draw(v, data);
+        // A small picture among others needs no more than a few new ones in a second. The PC waits for this word.
+        if (this.calm) await new Promise((r) => window.setTimeout(r, 400));
         if (from.readyState === WebSocket.OPEN) from.send(JSON.stringify({ ack: v.getUint32(1, true) }));
       }
     }).catch(() => { /* One damaged piece must not stop the rest. The PC is asked for the whole picture again. */ this.send({ again: true }); });

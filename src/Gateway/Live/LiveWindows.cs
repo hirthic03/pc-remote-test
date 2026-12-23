@@ -335,6 +335,14 @@ public sealed class LiveLauncher(AppPaths paths, ILogger logger) : ILiveLauncher
 
     public void Dispose() => Stop();
 
+    /// <summary>Whoever is signed in at the PC may see that it is there and set it, and nothing more.</summary>
+    private static unsafe nint Sign(string name)
+    {
+        if (!Native.ConvertStringSecurityDescriptorToSecurityDescriptor("D:(A;;GA;;;SY)(A;;0x100002;;;IU)", 1, out var rule, 0)) return 0;
+        try { var a = new Native.SecurityAttributes { Length = (uint)sizeof(Native.SecurityAttributes), Descriptor = rule }; var made = Native.CreateEvent(ref a, true, false, name); if (made != 0) _ = Native.ResetEvent(made); return made; }
+        finally { _ = Native.LocalFree(rule); }
+    }
+
     /// <summary>The program itself: "PcRemote.Gateway.exe live (pipe) (parent) (until)".</summary>
     public static async Task<int> RunAsync(AppPaths paths, string pipe, int parent, long until)
     {
@@ -344,13 +352,14 @@ public sealed class LiveLauncher(AppPaths paths, ILogger logger) : ILiveLauncher
         stop.CancelAfter(left);
         try { var p = Process.GetProcessById(parent); _ = p.WaitForExitAsync(stop.Token).ContinueWith(_ => stop.Cancel(), TaskScheduler.Default); }
         catch (ArgumentException) { return 0; }
-        var began = DateTime.UtcNow;
+        // It vanishes by itself when this program ends, in whatever way. So the icon near the clock can never say something that is not true any more.
+        var sign = Sign(paths.LiveSign);
         // Copies that an earlier run left behind.
         try { if (Directory.Exists(Path.Combine(paths.AdminWork, "files"))) Directory.Delete(Path.Combine(paths.AdminWork, "files"), true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Next time. */ }
         _ = Task.Run(async () =>
         {
             // The door was closed on the phone, or somebody at the PC pressed stop.
-            while (!stop.IsCancellationRequested) { if (File.Exists(paths.Closed) || File.Exists(paths.LiveStopped) && File.GetLastWriteTimeUtc(paths.LiveStopped) > began) await stop.CancelAsync(); await Task.Delay(400); }
+            while (!stop.IsCancellationRequested) { if (File.Exists(paths.Closed) || sign != 0 && Native.WaitForSingleObject(sign, 0) == 0) await stop.CancelAsync(); await Task.Delay(400); }
         });
         using var log = LoggerFactory.Create(b => b.AddEventLog(GatewayHost.NameTheEventSource).SetMinimumLevel(LogLevel.Warning));
         await new LiveHost(pipe, [ServiceSid.Of(GatewayHost.ServiceName)], () => new WindowsDisplay(), () => new WindowsKeys(), new LiveFiles(new WindowsFiles(paths), Path.Combine(paths.AdminWork, "files")), TimeProvider.System, log.CreateLogger<LiveHost>()).RunAsync(stop.Token);
@@ -518,6 +527,11 @@ internal static partial class Native
     [LibraryImport("kernel32.dll")] [DefaultDllImportSearchPaths(Here)] public static partial uint WTSGetActiveConsoleSessionId();
     [LibraryImport("kernel32.dll")] [DefaultDllImportSearchPaths(Here)] public static partial nint GetCurrentProcess();
     [LibraryImport("kernel32.dll")] [DefaultDllImportSearchPaths(Here)] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool CloseHandle(nint handle);
+    [StructLayout(LayoutKind.Sequential)] public struct SecurityAttributes { public uint Length; public nint Descriptor; public int Inherit; }
+    [LibraryImport("advapi32.dll", EntryPoint = "ConvertStringSecurityDescriptorToSecurityDescriptorW", StringMarshalling = StringMarshalling.Utf16)] [DefaultDllImportSearchPaths(Here)] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool ConvertStringSecurityDescriptorToSecurityDescriptor(string text, uint version, out nint made, nint size);
+    [LibraryImport("kernel32.dll")] [DefaultDllImportSearchPaths(Here)] public static partial nint LocalFree(nint what);
+    [LibraryImport("kernel32.dll", EntryPoint = "CreateEventW", StringMarshalling = StringMarshalling.Utf16)] [DefaultDllImportSearchPaths(Here)] public static partial nint CreateEvent(ref SecurityAttributes rule, [MarshalAs(UnmanagedType.Bool)] bool manual, [MarshalAs(UnmanagedType.Bool)] bool set, string name);
+    [LibraryImport("kernel32.dll")] [DefaultDllImportSearchPaths(Here)] public static partial int ResetEvent(nint handle);
     [LibraryImport("kernel32.dll")] [DefaultDllImportSearchPaths(Here)] public static partial uint WaitForSingleObject(nint handle, uint milliseconds);
     [LibraryImport("kernel32.dll")] [DefaultDllImportSearchPaths(Here)] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool GetExitCodeProcess(nint process, out uint code);
     [LibraryImport("kernel32.dll")] [DefaultDllImportSearchPaths(Here)] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool TerminateProcess(nint process, uint code);

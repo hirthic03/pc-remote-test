@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, fileAsk, liveState, putFile, sayWhy, type Fetched, type FileItem, type Place } from './api';
+import { ApiError, sayWhy, type Fetched, type FileItem, type Place } from './api';
+import { usePc } from './pc';
 import { useAction } from './App';
 import { Icon } from './Icon';
 import { useOpenPc } from './Open';
@@ -11,9 +12,10 @@ type Order = 'name' | 'new' | 'large';
 
 /** Every file of the PC, for the owner. What the AI may not open is not closed here. */
 export function Files({ fail }: { fail: (e: unknown) => boolean }) {
+  const pc = usePc();
   const [open, setOpen] = useState<boolean | null>(null);
   const [why, setWhy] = useState<string | null>(null);
-  useEffect(() => { liveState().then((s) => { setOpen(s.open); setWhy(s.why); }).catch((e: unknown) => { if (!fail(e)) { setOpen(false); setWhy(sayWhy(e)); } }); }, [fail]);
+  useEffect(() => { pc.liveState().then((s) => { setOpen(s.open); setWhy(s.why); }).catch((e: unknown) => { if (!fail(e)) { setOpen(false); setWhy(sayWhy(e)); } }); }, [fail]);
   const { busy, why: failed, ask } = useOpenPc(fail);
   if (open) return <Browse fail={fail} onShut={() => setOpen(false)} />;
   return (
@@ -28,6 +30,7 @@ export function Files({ fail }: { fail: (e: unknown) => boolean }) {
 }
 
 function Browse({ fail, onShut }: { fail: (e: unknown) => boolean; onShut: () => void }) {
+  const pc = usePc();
   const [places, setPlaces] = useState<Place[] | null>(null);
   const [folder, setFolder] = useState<Folder | null>(null);
   const [chosen, setChosen] = useState<string[]>([]);
@@ -43,28 +46,28 @@ function Browse({ fail, onShut }: { fail: (e: unknown) => boolean; onShut: () =>
   const off = useCallback((e: unknown) => { if (fail(e)) return true; if (e instanceof Error && e.message.startsWith('Open the PC first')) { onShut(); return true; } return false; }, [fail, onShut]);
 
   const go = useCallback((path: string | null) => run(async () => {
-    if (path === null) { setPlaces(((await fileAsk('places', {})) as { places: Place[] }).places); setFolder(null); }
-    else { setFolder((await fileAsk('list', { path })) as Folder); window.scrollTo(0, 0); }
+    if (path === null) { setPlaces(((await pc.fileAsk('places', {})) as { places: Place[] }).places); setFolder(null); }
+    else { setFolder((await pc.fileAsk('list', { path })) as Folder); window.scrollTo(0, 0); }
     setChosen([]); setPicking(false); setFind(''); setAsking(null); setNaming(null);
   }, off), [run, off]);
   const begun = useRef(false);
   useEffect(() => { if (!begun.current) { begun.current = true; void go(null); } }, [go]);
 
-  const take = (item: FileItem) => run(async () => { setReady(null); setSaid(null); await offer((await fileAsk('download', { path: item.path })) as Fetched); }, off);
+  const take = (item: FileItem) => run(async () => { setReady(null); setSaid(null); await offer((await pc.fileAsk('download', { path: item.path })) as Fetched); }, off);
   /** A folder or several things travel as one zip. */
   const pack = (paths: string[]) => run(async () => {
     setReady(null);
     let over = false;
-    const { id } = (await fileAsk('pack', { paths })) as { id: string };
+    const { id } = (await pc.fileAsk('pack', { paths })) as { id: string };
     try {
       for (let missed = 0; ;) {
         let p: { done?: number; files?: number } & Partial<Fetched>;
         // A short break of the line must not cost him the whole zip.
-        try { p = (await fileAsk('packed', { id })) as typeof p; missed = 0; }
+        try { p = (await pc.fileAsk('packed', { id })) as typeof p; missed = 0; }
         catch (e) { if (over) return; if (!(e instanceof ApiError) || e.kind !== 'away' || ++missed > 20) throw e; await new Promise((r) => setTimeout(r, 3000)); continue; }
         if (over) return;
         if (p.url) { setPicking(false); setChosen([]); await offer(p as Fetched); return; }
-        setWork({ name: 'Packing', part: null, note: `${p.files ?? 0} files, ${size(p.done ?? 0)}`, stop: () => { over = true; setWork(null); void fileAsk('forget', { id }).catch(() => {}); } });
+        setWork({ name: 'Packing', part: null, note: `${p.files ?? 0} files, ${size(p.done ?? 0)}`, stop: () => { over = true; setWork(null); void pc.fileAsk('forget', { id }).catch(() => {}); } });
         await new Promise((r) => setTimeout(r, 700));
       }
     } finally { setWork(null); }
@@ -74,23 +77,23 @@ function Browse({ fail, onShut }: { fail: (e: unknown) => boolean; onShut: () =>
     const stop = new AbortController();
     try {
       for (const [i, f] of files.entries()) {
-        const kept = await putFile(folder.path, f, (part) => setWork({ name: f.name, part, note: files.length > 1 ? `${i + 1} of ${files.length}` : size(f.size), stop: () => stop.abort() }), stop.signal);
+        const kept = await pc.putFile(folder.path, f, (part) => setWork({ name: f.name, part, note: files.length > 1 ? `${i + 1} of ${files.length}` : size(f.size), stop: () => stop.abort() }), stop.signal);
         if (stop.signal.aborted) break;
         setSaid(`${kept} is on your PC.`);
       }
     } finally { setWork(null); }
-    setFolder((await fileAsk('list', { path: folder.path })) as Folder);
+    setFolder((await pc.fileAsk('list', { path: folder.path })) as Folder);
   }, off);
   const change = (verb: 'rename' | 'recycle' | 'folder', body: Record<string, string>, words: string) => run(async () => {
-    await fileAsk(verb, body); setSaid(words); setAsking(null); setNaming(null);
-    if (folder) setFolder((await fileAsk('list', { path: folder.path })) as Folder);
+    await pc.fileAsk(verb, body); setSaid(words); setAsking(null); setNaming(null);
+    if (folder) setFolder((await pc.fileAsk('list', { path: folder.path })) as Folder);
   }, off);
 
   /** In a very large folder, or in all folders below, the PC looks itself. */
   const look = (below: boolean) => run(async () => {
     if (!folder) return;
     const [root, words] = [folder.path, find.trim()];
-    const f = (await fileAsk(below ? 'search' : 'list', { path: root, find: words })) as Folder;
+    const f = (await pc.fileAsk(below ? 'search' : 'list', { path: root, find: words })) as Folder;
     setFolder(below ? { ...f, below: words } : f); setAsking(null); setPicking(false); setChosen([]); if (below) setFind('');
   }, off);
   const shown = (folder?.items ?? []).filter((i) => i.name.toLowerCase().includes(find.trim().toLowerCase()))

@@ -67,7 +67,7 @@ async function files(s, { ps }) {
 }
 
 /** At the very end, because the desktop is locked for it: the sign-in screen, and in again with a password that is typed on the phone. */
-export async function lock(s, { ps, window, save }) {
+export async function lock(s, { ps, icon, window, save }) {
   const password = `Pcr-${randomBytes(6).toString('hex')}-9`; ps(`net user ${process.env.USERNAME} '${password}' | Out-Null`);
   await s.tap('Screen'); await s.title('Screen'); await s.tap('Open the screen'); await s.page.getByRole('application').waitFor(); await until('the window again', async () => near(await pixel(s, 300, 400), [244, 180, 0]), 30_000);
   await tool(s, 'More'); await tool(s, 'Lock the PC'); await s.page.getByText('Windows asks for you: permission or sign-in').waitFor({ timeout: 30_000 }); await sleep(3000); await save('locked');
@@ -75,6 +75,10 @@ export async function lock(s, { ps, window, save }) {
   // Any key brings the field for the password.
   await tool(s, 'Special keys'); await tool(s, 'Enter'); await sleep(2500); await tool(s, 'Special keys'); await tool(s, 'Keyboard'); await s.page.getByRole('textbox', { name: 'Type on the PC' }).pressSequentially(password, { delay: 40 }); await sleep(500); await save('typed'); await tool(s, 'Special keys'); await tool(s, 'Enter');
   await until('the desktop is open again', async () => near(await pixel(s, 300, 400), [244, 180, 0]), 40_000).catch(async (e) => { await save('not-open'); throw e; }); await save('open-again'); console.log('locked and opened again from the phone');
+  // Somebody at the PC takes the screen away with the icon near the clock. The phone is told, and the program is gone.
+  const gone = () => until('the program has ended', () => ps("@(Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%PcRemote.Gateway.exe% live %'\").Count") === '0', 20_000);
+  assert.equal(icon(2), 'True'); await gone(); await s.title('Screen', 60_000); console.log('stopped with the icon near the clock');
+  await s.tap('Open the screen'); await s.page.getByRole('application').waitFor(); await until('the window once more', async () => near(await pixel(s, 300, 400), [244, 180, 0]), 30_000);
   await s.page.getByRole('button', { name: 'Close the screen' }).tap(); await s.tap('Close the PC again'); await until('the program has ended', () => ps("@(Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%PcRemote.Gateway.exe% live %'\").Count") === '0', 20_000);
   writeFileSync(`${OUT}.end`, ''); await sleep(500); window.kill();
 }

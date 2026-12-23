@@ -9,13 +9,24 @@ rm -rf out && mkdir -p "$in/app" "$in/setup" "$to/package"
 common=(-c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:DebugType=none -v q --nologo)
 dotnet publish src/Gateway/Gateway.csproj "${common[@]}" -o "$in/app/gateway"
 dotnet publish src/Eyes/Eyes.csproj "${common[@]}" -p:PublishTrimmed=true -o "$in/app/eyes"
-find "$in/app" -name '*.xml' -delete
+find "$in/app" \( -name '*.xml' -o -name '*.pdb' \) -delete
+py() { if command -v python3 >/dev/null; then python3 "$@"; else python "$@"; fi; }
+take() { py - "$@" <<'P'
+import sys, zipfile, fnmatch, os
+zip, to, want = sys.argv[1], sys.argv[2], sys.argv[3:]
+with zipfile.ZipFile(zip) as z:
+    for w in want:
+        got = [n for n in z.namelist() if fnmatch.fnmatch(n, w)]
+        if not got: sys.exit(f'{w} is not in {zip}')
+        for n in got: open(os.path.join(to, os.path.basename(n)), 'wb').write(z.read(n))
+P
+}
 # llama.cpp, exactly these two files from its own release page (MIT licence). Only what the server needs goes along.
 release=b13598; store=${LLAMA_STORE:-$HOME/.cache/pc-remote}; mkdir -p "$store" "$in/app/llama-cpu" "$in/app/llama-card"
 fetch() { local f="llama-$release-bin-win-$1-x64.zip"; [ -f "$store/$f" ] || curl -sSfL --retry 5 -o "$store/$f" "https://github.com/ggml-org/llama.cpp/releases/download/$release/$f"; echo "$2  $store/$f" | sha256sum -c --quiet -; echo "$store/$f"; }
 cpu=$(fetch cpu 570a05048497678f732a779620721096a44110b7f1ee064cb8388e02fa875577); card=$(fetch vulkan affdf5a87f6bf6cc6ace883b0c848b80b85fc5303aa399fe3834906fee840fa6)
-unzip -qo "$cpu" llama-server.exe llama-server-impl.dll llama-common.dll llama.dll mtmd.dll ggml.dll ggml-base.dll 'ggml-cpu-*.dll' libomp.dll LICENSE-LLVM-OpenMP -d "$in/app/llama-cpu"
-unzip -qo "$card" ggml-vulkan.dll -d "$in/app/llama-card"
+take "$cpu" "$in/app/llama-cpu" llama-server.exe llama-server-impl.dll llama-common.dll llama.dll mtmd.dll ggml.dll ggml-base.dll 'ggml-cpu-*.dll' libomp.dll LICENSE-LLVM-OpenMP
+take "$card" "$in/app/llama-card" ggml-vulkan.dll
 cp setup/LICENSE-llama.cpp.txt "$in/app/llama-cpu/"
 # What wakes DeepSeek: Node for Windows (the file of nodejs.org, signed by the OpenJS Foundation, taken from the npm registry) and our small program with the open engine code of Atomic Chat (MIT).
 node=24.24.0; [ -f "$store/node-$node.exe" ] || (cd "$store" && npm pack --silent "node-win-x64@$node" >/dev/null && tar xzf "node-win-x64-$node.tgz" -O package/bin/node.exe > "node-$node.exe" && rm "node-win-x64-$node.tgz")
@@ -26,7 +37,7 @@ windows() { sed 's/\r$//; s/$/\r/' "$1" > "$2"; }
 for f in common install uninstall at-the-pc; do windows "setup/$f.ps1" "$in/setup/$f.ps1"; done
 windows setup/settings.json "$in/setup/settings.json"
 (cd "$in" && find . -type f ! -name SHA256SUMS.txt | sed 's#^\./##' | LC_ALL=C sort | while IFS= read -r f; do sha256sum "$f" | sed 's/ \*/  /'; done > SHA256SUMS.txt)
-python3 - "$in" "$to/package/whole.zip" <<'P'
+py - "$in" "$to/package/whole.zip" <<'P'
 import sys, zipfile, pathlib
 root = pathlib.Path(sys.argv[1])
 with zipfile.ZipFile(sys.argv[2], 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:

@@ -6,7 +6,7 @@ using PcRemote.Core;
 
 namespace PcRemote.Gateway;
 
-public sealed record StateReply([property: JsonPropertyName("step")] string Step, [property: JsonPropertyName("version")] string Version);
+public sealed record StateReply([property: JsonPropertyName("step")] string Step, [property: JsonPropertyName("version")] string Version, [property: JsonPropertyName("name")] string? Name = null);
 public sealed record Problem([property: JsonPropertyName("message")] string Message);
 public sealed record CodeRequest([property: JsonPropertyName("code")] string? Code);
 [JsonSourceGenerationOptions(WriteIndented = false)]
@@ -72,8 +72,8 @@ internal static class Api
 
         api.MapGet("/state", (HttpContext http, PhoneStore phones, Sessions sessions) =>
         {
-            var step = phones.Current is null ? "setup" : sessions.IsValid(http.Request.Cookies[Sessions.Cookie], phones.Current) ? "in" : "sign-in";
-            return Json(new StateReply(step, Version), GatewayJson.Default.StateReply);
+            var step = phones.Current is null ? "setup" : !phones.Current.Owns(Door.CallerOf(http).Address) ? "new-phone" : sessions.IsValid(http.Request.Cookies[Sessions.Cookie], phones.Current) ? "in" : "sign-in";
+            return Json(new StateReply(step, Version, Environment.MachineName), GatewayJson.Default.StateReply);
         });
 
         api.MapPost("/setup/begin", async (HttpContext http, PhoneStore phones, SetupCode code, Passkeys passkeys, ChainedLog log, SetupTicket ticket) =>
@@ -87,9 +87,9 @@ internal static class Api
                 log.Write("setup", "the setup code was wrong or too old");
                 return Say(403, "That code is wrong or too old. After five wrong tries a new one must be made at the PC.");
             }
-            var handle = RandomNumberGenerator.GetBytes(32);
-            ticket.Open(caller.Text, handle);
-            return Results.Text(passkeys.BeginEnrol(caller.Text, handle).ToJson(), "application/json");
+            var (handle, host) = (RandomNumberGenerator.GetBytes(32), http.RequestServices.GetRequiredService<GatewayConfig>().Sibling(http.Request.Headers.Origin));
+            ticket.Open(caller.Text, handle, host);
+            return Results.Text(passkeys.BeginEnrol(caller.Text, handle, host).ToJson(), "application/json");
         });
 
         api.MapPost("/setup/finish", async (HttpContext http, PhoneStore phones, Passkeys passkeys, Sessions sessions,
@@ -97,7 +97,7 @@ internal static class Api
         {
             var caller = Door.CallerOf(http);
             var reply = await ReadLibraryAsync<AuthenticatorAttestationRawResponse>(http);
-            if (reply is null || ticket.Take(caller.Text) is not { } handle) return Say(400, "That did not work. Start again with the code.");
+            if (reply is null || ticket.Take(caller.Text) is not { } t) return Say(400, "That did not work. Start again with the code.");
             if (await passkeys.FinishEnrolAsync(caller.Text, reply, http.RequestAborted) is not { } made)
             {
                 log.Write("setup", "the phone's passkey was not accepted");
@@ -108,7 +108,7 @@ internal static class Api
             log.Write("setup", $"adding this phone: {name}, {string.Join(" and ", addresses)}");
             var phone = new Phone
             {
-                CredentialId = made.Id, PublicKey = made.PublicKey, SignCount = made.SignCount, UserHandle = handle,
+                CredentialId = made.Id, PublicKey = made.PublicKey, SignCount = made.SignCount, UserHandle = t.Handle, Host = t.Host,
                 Addresses = addresses, DeviceName = name, Synced = made.IsBackupEligible, AddedAt = time.GetUtcNow(),
             };
             if (!phones.TryAdd(phone))
@@ -152,6 +152,8 @@ internal static class Api
 
         signedIn.MapGet("/log", (AppPaths paths, long? known) => Json(ChainedLog.Look(paths.Log, 50, known), GatewayJson.Default.LogView));
 
+        MoveApi.Map(api, signedIn);
+        SiblingApi.Map(signedIn);
         ChatApi.Map(signedIn);
         LiveApi.Map(signedIn);
         LiveApi.MapTake(api);
@@ -219,11 +221,12 @@ internal static class Api
 public sealed class SetupTicket(TimeProvider time)
 {
     private readonly Lock _gate = new();
-    private (string Address, byte[] Handle, DateTimeOffset Until)? _open;
+    private (string Address, byte[] Handle, string? Host, DateTimeOffset Until)? _open;
 
-    public void Open(string address, byte[] handle)
+    /// <param name="host">The PC from which the app comes. Null: this one.</param>
+    public void Open(string address, byte[] handle, string? host = null)
     {
-        lock (_gate) _open = (address, handle, time.GetUtcNow() + Passkeys.Life);
+        lock (_gate) _open = (address, handle, host, time.GetUtcNow() + Passkeys.Life);
     }
 
     public bool IsOpenFor(string address)
@@ -231,13 +234,15 @@ public sealed class SetupTicket(TimeProvider time)
         lock (_gate) return _open is { } o && o.Address == address && o.Until > time.GetUtcNow();
     }
 
-    public byte[]? Take(string address)
+    public bool IsOpen { get { lock (_gate) return _open is { } o && o.Until > time.GetUtcNow(); } }
+
+    public (byte[] Handle, string? Host)? Take(string address)
     {
         lock (_gate)
         {
             var open = _open;
             _open = null;
-            return open is { } o && o.Address == address && o.Until > time.GetUtcNow() ? o.Handle : null;
+            return open is { } o && o.Address == address && o.Until > time.GetUtcNow() ? (o.Handle, o.Host) : null;
         }
     }
 }

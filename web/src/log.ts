@@ -1,18 +1,19 @@
 import type { LogEntry, LogReply } from './api';
 
-const KEY = 'pcr.log';
+/** Each PC has a log of its own. */
+const key = (base: string) => `pcr.log${base}`;
 const START = '0'.repeat(64);
 export interface Mark { n: number; hash: string }
 
-export function lastMark(): Mark {
+export function lastMark(base: string): Mark {
   try {
-    const m: unknown = JSON.parse(localStorage.getItem(KEY) ?? 'null');
+    const m: unknown = JSON.parse(localStorage.getItem(key(base)) ?? 'null');
     if (typeof m === 'object' && m !== null && 'n' in m && 'hash' in m && Number.isSafeInteger(m.n) && typeof m.hash === 'string') return m as Mark;
   } catch { /* No mark is kept, so the check starts from the beginning. */ }
   return { n: 0, hash: START };
 }
 /** Remembers the newest line, so that any later change to what came before it is noticed. */
-export const keep = (m: Mark) => { try { localStorage.setItem(KEY, JSON.stringify(m)); } catch { /* The next check then covers less. */ } };
+export const keep = (base: string, m: Mark) => { try { localStorage.setItem(key(base), JSON.stringify(m)); } catch { /* The next check then covers less. */ } };
 
 async function fingerprint(e: LogEntry): Promise<string> {
   const enc = new TextEncoder();
@@ -25,7 +26,7 @@ async function fingerprint(e: LogEntry): Promise<string> {
 }
 
 /** Checks the log against what this phone saw last time. Returns null when all is well, else what is wrong. */
-export async function checkLog(reply: LogReply, mark: Mark): Promise<string | null> {
+export async function checkLog(base: string, reply: LogReply, mark: Mark): Promise<string | null> {
   if (reply.problem) return reply.problem;
   if (reply.count < mark.n) return 'The log on the PC is shorter than it was when this phone last looked.';
   if (reply.knownHash !== mark.hash) return 'An older part of the log on the PC was changed since this phone last looked.';
@@ -35,6 +36,6 @@ export async function checkLog(reply: LogReply, mark: Mark): Promise<string | nu
     before = e;
   }
   if (before ? before.hash !== reply.head || before.n !== reply.count : reply.count !== 0) return 'The end of the log does not match.';
-  keep({ n: reply.count, hash: reply.head });
+  keep(base, { n: reply.count, hash: reply.head });
   return null;
 }

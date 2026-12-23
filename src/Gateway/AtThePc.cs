@@ -32,7 +32,7 @@ internal static class AtThePc
     public static int AllowAdmin(AppPaths paths) => Guard(() =>
     {
         if (new PhoneStore(paths).Current is not { } phone) { Console.WriteLine("No phone is added yet. Add your phone first."); return 1; }
-        var pin = new AdminPin(phone, GatewayConfig.Load(paths.Config).Host, TimeProvider.System.GetUtcNow());
+        var pin = new AdminPin(phone, phone.Host ?? GatewayConfig.Load(paths.Config).Host, TimeProvider.System.GetUtcNow());
         Directory.CreateDirectory(paths.Admin);
         AtomicFile.Write(paths.AdminPin, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(pin, GatewayJson.Default.AdminPin));
         Note(paths, "setup", "administrator commands were allowed at the PC");

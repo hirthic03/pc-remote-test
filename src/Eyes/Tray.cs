@@ -4,23 +4,27 @@ namespace PcRemote.Eyes;
 
 /// <summary>
 /// The small picture near the clock. It shows that PC Remote is there, and it stops the AI's hands at once, for as long as the owner wants.
+/// While the phone may see the screen, it says so, and one click there takes the screen away from the phone.
 /// Reading the PC, the phone's sign-in and the Night heartbeat go on. Nothing else on the PC is touched.
 /// </summary>
 internal static partial class Tray
 {
     private const uint Mine = 0x8001, Command = 0x111;
-    private const int Toggle = 1;
+    private const int Toggle = 1, NoScreen = 2;
     private static Func<bool> _stopped = null!;
     private static Action<bool> _set = null!;
     private static uint _again;
     private static nint _window, _icon;
+    private static string _sign = "";
+    private static volatile bool _seen;
 
     /// <param name="stopped">Are the hands stopped now?</param>
     /// <param name="set">Stops them (true) or lets them work again (false).</param>
-    public static void Start(Func<bool> stopped, Action<bool> set)
+    /// <param name="sign">The name of what exists while the phone may see the screen.</param>
+    public static void Start(Func<bool> stopped, Action<bool> set, string sign)
     {
         if (!OperatingSystem.IsWindows()) return;
-        (_stopped, _set) = (stopped, set);
+        (_stopped, _set, _sign) = (stopped, set, sign);
         new Thread(Run) { IsBackground = true }.Start();
     }
 
@@ -39,14 +43,44 @@ internal static partial class Tray
         if (_window == 0) return;
         // At sign-in the taskbar may come later than we do.
         for (var i = 0; i < 60 && !Show(0); i++) Thread.Sleep(2000);
+        new Thread(Watch) { IsBackground = true }.Start();
         while (GetMessage(out var m, 0, 0, 0) > 0) { TranslateMessage(ref m); DispatchMessage(ref m); }
     }
 
-    private static unsafe bool Show(uint how)
+    /// <summary>Looks once a second whether the phone may see the screen.</summary>
+    private static void Watch()
+    {
+        for (; ; Thread.Sleep(1000))
+        {
+            var seen = Touch(false);
+            if (seen == _seen) continue;
+            _seen = seen;
+            Show(1, seen ? "Your phone can see and use this PC now. To stop it, click the PC Remote icon near the clock." : null);
+        }
+    }
+
+    /// <summary>Is the phone's screen open? With <paramref name="end"/> it is ended.</summary>
+    private static bool Touch(bool end)
+    {
+        var h = OpenEvent(0x100002, false, _sign);
+        if (h == 0) return false;
+        if (end) _ = SetEvent(h);
+        _ = CloseHandle(h);
+        return true;
+    }
+
+    private static unsafe bool Show(uint how, string? say = null)
     {
         var n = new Note { Size = (uint)sizeof(Note), Window = _window, Id = 1, Flags = 1 | 2 | 4, Message = Mine, Icon = _icon };
-        var text = _stopped() ? "PC Remote: the AI is stopped" : "PC Remote: the AI may work";
+        var text = (_stopped() ? "PC Remote: the AI is stopped" : "PC Remote: the AI may work") + (_seen ? "\nYour phone can see this PC" : "");
         for (var i = 0; i < text.Length; i++) n.Tip[i] = text[i];
+        if (say is not null)
+        {
+            // Without a sound, and not while he gives a talk or plays something in full screen.
+            (n.Flags, n.InfoFlags) = (n.Flags | 0x10, 1 | 0x10 | 0x80);
+            for (var i = 0; i < say.Length; i++) n.Info[i] = say[i];
+            for (var i = 0; i < "PC Remote".Length; i++) n.Title[i] = "PC Remote"[i];
+        }
         return NotifyIcon(how, ref n);
     }
 
@@ -56,6 +90,7 @@ internal static partial class Tray
         if (message == _again && _again != 0) Show(0);
         else if (message == Mine && (int)more is 0x202 or 0x205) Ask();
         else if (message == Command && what == Toggle) Switch();
+        else if (message == Command && what == NoScreen) Touch(true);
         else return DefWindowProc(window, message, what, more);
         return 0;
     }
@@ -68,10 +103,12 @@ internal static partial class Tray
         AppendMenu(menu, 1, 0, _stopped() ? "The AI is stopped on this PC" : "The AI may work on this PC when you ask it on your phone");
         AppendMenu(menu, 0x800, 0, null);
         AppendMenu(menu, 0, Toggle, _stopped() ? "Let the AI work again" : "Stop the AI now");
+        if (Touch(false)) AppendMenu(menu, 0, NoScreen, "Stop the phone's screen now");
         GetCursorPos(out var at);
         // Without this, the menu would stay open when something else is clicked.
         _ = SetForegroundWindow(_window);
-        if (TrackPopupMenu(menu, 0x100 | 0x20, at.X, at.Y, 0, _window, 0) == Toggle) Switch();
+        var chosen = TrackPopupMenu(menu, 0x100 | 0x20, at.X, at.Y, 0, _window, 0);
+        if (chosen == Toggle) Switch(); else if (chosen == NoScreen) Touch(true);
         _ = DestroyMenu(menu);
     }
 
@@ -97,4 +134,7 @@ internal static partial class Tray
     [LibraryImport("user32.dll")] [DefaultDllImportSearchPaths(Here)] private static partial int SetForegroundWindow(nint window);
     [LibraryImport("user32.dll")] [DefaultDllImportSearchPaths(Here)] private static partial int TrackPopupMenu(nint menu, uint flags, int x, int y, int zero, nint window, nint place);
     [LibraryImport("user32.dll")] [DefaultDllImportSearchPaths(Here)] private static partial int DestroyMenu(nint menu);
+    [LibraryImport("kernel32.dll", EntryPoint = "OpenEventW", StringMarshalling = StringMarshalling.Utf16)] [DefaultDllImportSearchPaths(Here)] private static partial nint OpenEvent(uint rights, [MarshalAs(UnmanagedType.Bool)] bool inherit, string name);
+    [LibraryImport("kernel32.dll")] [DefaultDllImportSearchPaths(Here)] private static partial int SetEvent(nint handle);
+    [LibraryImport("kernel32.dll")] [DefaultDllImportSearchPaths(Here)] private static partial int CloseHandle(nint handle);
 }

@@ -47,15 +47,18 @@ self.addEventListener('fetch', (e) => {
 });
 
 // The alert itself says nothing about what waits. That is only shown inside the app, after Face ID or fingerprint.
+// A helper with an address like /at/laptop.tail1234.ts.net/ belongs to another PC of the owner, and its alerts name that PC.
+const pc = /\/at\/([a-z0-9.-]+)\/$/.exec(self.registration.scope)?.[1] ?? null;
 self.addEventListener('push', (e) => {
   let text = 'Something waits for you.';
   try { text = e.data?.text() || text; } catch { /* Then the general words. */ }
-  e.waitUntil(self.registration.showNotification('PC Remote', { body: text, tag: 'pc-remote', renotify: true, icon: '/icon-192.png', badge: '/icon-192.png' }));
+  e.waitUntil(self.registration.showNotification(pc ? `PC Remote, ${pc.split('.')[0]}` : 'PC Remote', { body: text, tag: `pc-remote${pc ?? ''}`, renotify: true, icon: '/icon-192.png', badge: '/icon-192.png' }));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   e.waitUntil((async () => {
+    const at = pc ?? location.host;
     const open = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))[0];
-    if (open) await open.focus(); else await self.clients.openWindow('/');
+    if (open) { open.postMessage({ at }); await open.focus(); } else await self.clients.openWindow(`/#at=${at}`);
   })());
 });

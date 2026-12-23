@@ -99,7 +99,7 @@ on('two quick taps on unlock start one sign-in', async (s) => {
 
 on('the log opens, is checked, and refreshes', async (s) => {
   await s.addPhone(); await s.see(/whole, \d+ lines/);
-  await s.page.locator('summary').tap(); await s.see(/adding this phone/);
+  await s.page.locator('summary').filter({ hasText: /^Log/ }).tap(); await s.see(/adding this phone/);
   const lines = await s.page.locator('.log li').count(); await shot(s, 'log');
   assert.equal(await s.knock('100.64.0.77'), 404);
   await s.tap('Refresh'); await s.see('another device');
@@ -191,6 +191,6 @@ for (const [name, device] of Object.entries({
 })) on(`${name}: nothing is cut off, everything can be tapped and read`, async (s) => {
   const code = s.atPc('new-code'); await s.open(); await s.title('Add this phone'); await fits(s, 'setup');
   await s.page.getByLabel('Setup code').fill(code); await s.tap('Add this phone'); await s.home(); await s.see('61°C');
-  await s.see(/whole, \d+ lines/); await s.page.locator('summary').tap(); await s.tap('Close the door'); await fits(s, 'home'); await shot(s, name.replaceAll(' ', '-'));
+  await s.see(/whole, \d+ lines/); await s.page.locator('summary').filter({ hasText: /^Log/ }).tap(); await s.tap('Close the door'); await fits(s, 'home'); await shot(s, name.replaceAll(' ', '-'));
   await s.tap('Keep it open'); await s.tap('Lock'); await s.title('PC Remote'); await fits(s, 'locked');
 }, { device });

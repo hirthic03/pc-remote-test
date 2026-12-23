@@ -19,8 +19,8 @@ public sealed record AppPaths(string Program, string Data, string Inbox)
     public string TailnetInbox => Path.Combine(Inbox, "tailnet.json");
     /// <summary>While this file exists, the AI does nothing on the PC. The owner makes and removes it with the icon near the clock.</summary>
     public string HandsStopped => Path.Combine(Inbox, "hands-stopped");
-    /// <summary>Somebody at the PC pressed "Stop the phone's screen". What was opened before this moment ends.</summary>
-    public string LiveStopped => Path.Combine(Inbox, "live-stopped");
+    /// <summary>A named event of Windows that exists as long as the phone may see the screen. Whoever sits at the PC sets it with the icon near the clock, and the screen is gone for the phone.</summary>
+    public string LiveSign => $"Global\\{PipePrefix}.Live";
     /// <summary>While this file exists, nobody gets in. Only someone at the PC can remove it.</summary>
     public string Closed => Path.Combine(Data, "closed.json");
 
@@ -31,8 +31,11 @@ public sealed record AppPaths(string Program, string Data, string Inbox)
     public string Push => Path.Combine(Data, "push.json");
     /// <summary>Whether the big model may think about hard questions by itself, and what it is thinking about right now.</summary>
     public string Think => Path.Combine(Data, "think.json");
+    /// <summary>The owner's other PCs, only their names, for the app that comes from this one.</summary>
+    public string Siblings => Path.Combine(Data, "pcs.json");
     /// <summary>How often each tool was used with the owner's tap and without trouble.</summary>
     public string Trust => Path.Combine(Data, "trust.json");
+    /// <summary>While this file exists, the AI asks before every change.</summary>
     public string AskFirst => Path.Combine(Data, "ask-first");
     /// <summary>Which folders the AI may look into and change. Every part reads it, only an administrator writes it.</summary>
     public string FolderRules => Path.Combine(Path.GetDirectoryName(Data)!, "folders.json");

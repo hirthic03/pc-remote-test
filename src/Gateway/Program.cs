@@ -121,7 +121,7 @@ internal static class GatewayHost
             .AddSingleton(config).AddSingleton(paths).AddSingleton(time).AddSingleton(machine)
             .AddSingleton(new ChainedLog(paths.Log, time))
             .AddSingleton<PhoneStore>().AddSingleton<SetupCode>().AddSingleton<Sessions>().AddSingleton<Passkeys>()
-            .AddSingleton<ClosedSign>().AddSingleton<SetupTicket>().AddSingleton<TailnetBook>().AddSingleton<Telemetry>()
+            .AddSingleton<ClosedSign>().AddSingleton<SetupTicket>().AddSingleton<MoveTicket>().AddSingleton<TailnetBook>().AddSingleton<Telemetry>()
             .AddSingleton<Door>()
             .AddSingleton<ChatStore>().AddSingleton<ILanes, Lanes>().AddSingleton<Talker>().AddSingleton<IToolbox, Toolbox>().AddSingleton<AtomicChat>().AddSingleton<IThinker, DeepSeek>().AddSingleton<Thoughts>().AddHostedService(p => p.GetRequiredService<Thoughts>()).AddSingleton<Approvals>().AddSingleton<Trust>().AddSingleton<Undoer>().AddSingleton<Doer>().AddSingleton<Recipes>().AddSingleton<Pictures>().AddSingleton<Notices>().AddSingleton<Alerts>().AddHostedService<AlertWatch>().AddSingleton<IWorker, Agent>().AddSingleton<Turns>().AddSingleton<LiveLink>();
         change?.Invoke(builder);
