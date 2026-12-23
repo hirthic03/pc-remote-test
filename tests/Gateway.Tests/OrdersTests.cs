@@ -68,6 +68,9 @@ public sealed class OrdersTests
     [InlineData("Do these things for me please:")] [InlineData("Hi, please do these:")] [InlineData("Do these things please:")] [InlineData("Please do the following tasks:")] [InlineData("Things to do today:")] [InlineData("Tolong buat perkara berikut:")] [InlineData("Can you do these for me:")] [InlineData("Tasks:")] [InlineData("I need you to do these things now:")]
     public void A_heading_above_a_list_is_nothing_to_do(string heading) => Assert.Equal(["Copy a.txt to my desktop", "Rename b.txt to c.txt"], Cut($"{heading}\n1. Copy a.txt to my desktop\n2. Rename b.txt to c.txt"));
     [Fact]
+    public void After_a_text_in_quotes_he_goes_on_ordering() => Assert.Equal(["Create these folders in Documents: Clients, Suppliers and Taxes 2027.", "Then write a file called index.txt in Documents/Clients with this text: \"Binaan Jaya, Maju Bina\".", "Then copy TNB bill Nov 2026.pdf from Downloads to Documents/Suppliers.", "Then add \"Folders are ready\" to todo.txt on the desktop.", "Then tell me the amount of the TNB bill."],
+        Cut("Create these folders in Documents: Clients, Suppliers and Taxes 2027. Then write a file called index.txt in Documents/Clients with this text: \"Binaan Jaya, Maju Bina\". Then copy TNB bill Nov 2026.pdf from Downloads to Documents/Suppliers. Then add \"Folders are ready\" to todo.txt on the desktop. Then tell me the amount of the TNB bill."));
+    [Fact]
     public void But_a_heading_that_says_what_to_do_is_kept() => Assert.Contains("Delete these files", Cut("Delete these files:\n- a.txt\n- b.txt")[0]);
 
     [Fact]

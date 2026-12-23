@@ -132,7 +132,8 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
             if (marker.Success) { foreach (var b in Flush()) yield return b; listed = true; line = line[marker.Length..]; }
             else { foreach (var b in Flush()) yield return b; if (raw.Length > 0 && !char.IsWhiteSpace(raw[0])) listed = false; }
             // From here on he dictates: "Write a letter to Mr Tan: Dear Mr Tan, ..." or "Summarise this mail".
-            if (Dictates(line) is { } cut)
+            // A text in quotes says itself where it ends, so what comes after it is an order again.
+            if (Dictates(line) is { } cut && !(Opened().Match(line[cut..].TrimStart()) is { Success: true }))
             {
                 yield return new Block(line[..cut].Trim(), listed, false);
                 dictated = true;
@@ -144,6 +145,7 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
         foreach (var b in Flush()) yield return b;
     }
 
+    [GeneratedRegex("""^(?:"[^"\n]+"|“[^”\n]+”|«[^»\n]+»)(?=[\s.!?,;]|$)""")] private static partial Regex Opened();
     /// <summary>Where the dictated text begins in this line, or null.</summary>
     private static int? Dictates(string line)
     {

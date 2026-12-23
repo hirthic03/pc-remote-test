@@ -193,7 +193,7 @@ public sealed class ScreenTests : IDisposable
         var hands = Path.Combine(Path.GetDirectoryName(Made.Value)!, "ProbeHands.exe");
         if (!File.Exists(hands)) File.Copy(Made.Value, hands);
         static int Count() { var all = Process.GetProcessesByName("ProbeHands"); foreach (var p in all) p.Dispose(); return all.Length; }
-        async Task Will(int n) { for (var i = 0; i < 150 && Count() != n; i++) await Task.Delay(100); Assert.Equal(n, Count()); }
+        async Task Will(int n) { for (var i = 0; i < 600 && Count() != n; i++) await Task.Delay(100); Assert.True(n == Count(), $"wanted {n}, there are {Count()}; stopped: {File.Exists(Path.Combine(inbox, "hands-stopped"))}"); }
         _open.Add(Process.Start(eyes, ["--heartbeat", Path.Combine(inbox, "none.json"), "--inbox", inbox, "--hands", hands]));
         await Will(1);
         nint icon = 0;

@@ -52,7 +52,7 @@ public sealed class PlainTests
     [InlineData("Add bread to the shopping list on my desktop")] [InlineData("Add the total to todo.txt")] [InlineData("Add \"x\" to every line of a.txt")] [InlineData("Add \"x\" before the last line of a.txt")] [InlineData("Remove \"x\" from a.txt")]
     [InlineData("Write a file a.txt with the names of all customers")] [InlineData("Write a letter to Mr Tan")] [InlineData("Save this as a.exe with this text: x")] [InlineData("Write a file a.txt with a summary of b.pdf")]
     [InlineData("Open the lease and tell me the rent")] [InlineData("Send Mr Tan the lease.pdf")] [InlineData("What is in a.txt?")] [InlineData("Do not delete a.txt")] [InlineData("Don't copy a.txt to my desktop")] [InlineData("Instead of a.txt delete b.txt")]
-    [InlineData("Copy a.txt to my desktop without changing it")] [InlineData("Copy a.txt to my desktop, but only the first page")] [InlineData("Undo everything since yesterday")] [InlineData("")] [InlineData("delete")] [InlineData("Copy ../../x.txt to Documents")]
+    [InlineData("Copy a.txt to my desktop without changing it")] [InlineData("Copy a.txt to my desktop, but only the first page")] [InlineData("Undo everything since yesterday")] [InlineData("")] [InlineData("delete")] [InlineData("Copy ../../x.txt to Documents")] [InlineData("Write a file a.txt with this text: \"A\". Then copy it to my desktop")] [InlineData("add to a.txt: \"A\" and delete b.txt")]
     public void What_is_not_understood_to_the_last_word_goes_to_the_AI(string order) => Assert.Equal("", Read(order));
 
     // ---------------------------------------------------------------- adding, and names on the disk

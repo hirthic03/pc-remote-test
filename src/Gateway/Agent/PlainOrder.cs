@@ -96,7 +96,7 @@ internal sealed partial record PlainOrder(Deed Deed, IReadOnlyList<string> Names
     private static List<PlainOrder>? Adds(string s)
     {
         if (AddQuoted().Match(s) is { Success: true } m && File(m.Groups["f"].Value) is (var f, var at)) return [new PlainOrder(Deed.Add, [f], at, Text: Unquote(m.Groups["t"].Value), Start: m.Groups["top"].Success)];
-        if (AddAfter().Match(s) is { Success: true } a && File(a.Groups["f"].Value) is (var g, var there)) return [new PlainOrder(Deed.Add, [g], there, Text: Whole(a.Groups["t"].Value))];
+        if (AddAfter().Match(s) is { Success: true } a && One(a.Groups["t"].Value) && File(a.Groups["f"].Value) is (var g, var there)) return [new PlainOrder(Deed.Add, [g], there, Text: Whole(a.Groups["t"].Value))];
         return null;
         static (string, string?)? File(string words) => Tail(words) is (var n, var p) && Known(n) is { } name && Path.HasExtension(name) ? (name, p) : null;
     }
@@ -105,7 +105,7 @@ internal sealed partial record PlainOrder(Deed Deed, IReadOnlyList<string> Names
     {
         if (Write().Match(s) is not { Success: true } m) return null;
         var (name, at) = Tail(m.Groups["f"].Value);
-        return Fresh(name) is { } n && Path.HasExtension(n) && Path.GetExtension(n).ToLowerInvariant() is ".txt" or ".md" or ".csv" or ".docx" or ".xlsx" ? [new PlainOrder(Deed.Write, [Fresh(name)!], at, Text: Whole(m.Groups["t"].Value))] : null;
+        return One(m.Groups["t"].Value) && Fresh(name) is { } n && Path.HasExtension(n) && Path.GetExtension(n).ToLowerInvariant() is ".txt" or ".md" or ".csv" or ".docx" or ".xlsx" ? [new PlainOrder(Deed.Write, [Fresh(name)!], at, Text: Whole(m.Groups["t"].Value))] : null;
     }
 
     private static List<PlainOrder>? Shows(string s)
@@ -175,6 +175,8 @@ internal sealed partial record PlainOrder(Deed Deed, IReadOnlyList<string> Names
     }
 
     private static string Unquote(string s) => s.Length > 1 && Quote().Match(s) is { Success: true } q && q.Length == s.Length ? s[1..^1] : s;
+    /// <summary>A text that begins with a quote has to end with it. "This". Then do that: here more follows than the text.</summary>
+    private static bool One(string text) { var t = text.Trim(); return t.Length == 0 || t[0] is not ('"' or '“') || t.StartsWith("\"\"\"", StringComparison.Ordinal) || Quote().Match(t) is { Success: true, Index: 0 } q && t[q.Length..].Trim(' ', '.', '!').Length == 0; }
     private static string Whole(string text) { var t = text.Trim(); if (t.Length > 3 && t[^1] is '.' or '!' && t[^2] is '"' or '”') t = t[..^1]; return Quote().Match(t) is { Success: true } q && q.Length == t.Length ? t[1..^1] : t.StartsWith("\"\"\"", StringComparison.Ordinal) && t.EndsWith("\"\"\"", StringComparison.Ordinal) && t.Length > 6 ? t[3..^3].Trim('\n') : t; }
 
     /// <summary>"Please", "then" and "for me" say nothing about what is to be done.</summary>

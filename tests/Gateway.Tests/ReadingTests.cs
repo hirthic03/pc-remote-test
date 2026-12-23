@@ -47,11 +47,15 @@ public sealed class ReadingTests
         File.WriteAllText(file, Real);
         using var stop = new CancellationTokenSource();
         var whole = 0;
-        var reader = Task.Run(() =>
+        // A thread of its own that has begun before the writing does. On a busy machine it came only when all was over.
+        using var began = new ManualResetEventSlim();
+        var reader = Task.Factory.StartNew(() =>
         {
             var watch = new HeartbeatWatch(file);
+            began.Set();
             while (!stop.IsCancellationRequested) if (watch.Look(Now).Note == "working") whole++;
-        });
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        began.Wait(TimeSpan.FromSeconds(60));
         for (var i = 0; i < 3000; i++)
         {
             // The worker's own way: swap a new file in, and if that is refused, write it plainly. The plain write may never fail.
