@@ -21,11 +21,12 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
     /// </summary>
     /// <param name="Scripts">A few numbers are added up by code, and need no script that asks him first.</param>
     /// <param name="Screen">Whether there is a way from here to his open windows.</param>
-    private readonly record struct Form(string Box, bool OnlyLooks, bool Fresh, bool MayAnswer, bool Scripts, bool Screen, bool Gives);
+    /// <param name="Pc">Whether there is a way from here to the state of the PC.</param>
+    private readonly record struct Form(string Box, bool OnlyLooks, bool Fresh, bool MayAnswer, bool Scripts, bool Screen, bool Pc, bool Gives);
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Form, JsonObject> Shapes = [];
     private static JsonObject ShapeOf(Form form) => Shapes.GetOrAdd(form, static f => f.Fresh
         ? ToolBook.Shape(Begin(f.Box, f.OnlyLooks, f.Gives), f.MayAnswer ? ["answer"] : [])
-        : ToolBook.Shape(Allowed(f.Box, f.OnlyLooks, f.Gives), [.. AgentPrompts.Next(f.Box, f.OnlyLooks).Where(b => (f.Scripts || b != "script") && (f.Screen || b != "screen")).Select(AgentPrompts.Go), "answer"]));
+        : ToolBook.Shape(Allowed(f.Box, f.OnlyLooks, f.Gives), [.. AgentPrompts.Next(f.Box, f.OnlyLooks).Where(b => (f.Scripts || b != "script") && (f.Screen || b != "screen") && (f.Pc || b != "pc")).Select(AgentPrompts.Go), "answer"]));
 
     private static IEnumerable<Tool> Allowed(string box, bool onlyLooks, bool gives) => ToolBook.All.Where(t => t.In(box) && (!onlyLooks || Harmless(t)) && (gives || !t.OnWish));
     /// <summary>What can be the first step. Nobody can click a button whose window he has not read.</summary>
@@ -298,13 +299,13 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         private JsonObject Shape()
         {
             var many = AgentPrompts.SpeaksOfMany(Question);
-            if (!_new || _box == "admin") return ShapeOf(new Form(_box, _onlyLooks, false, true, _box != "files" || !_onlyLooks || many, _box != "files" || !_onlyLooks || MaySee, _gives));
+            if (!_new || _box == "admin") return ShapeOf(new Form(_box, _onlyLooks, false, true, _box != "files" || !_onlyLooks || many, _box != "files" || !_onlyLooks || Empty || AgentPrompts.SpeaksOfScreen(Question), _box != "files" || !_onlyLooks || Empty || AgentPrompts.SpeaksOfPc(Question), _gives));
             // For a change he may have to be asked first what he wants. And what was looked up earlier in this chat may answer it already.
-            return ShapeOf(new Form(_box, _onlyLooks, true, _box is "change" or "script" || _seen && _handed == 0, true, true, _gives));
+            return ShapeOf(new Form(_box, _onlyLooks, true, _box is "change" or "script" || _seen && _handed == 0, true, true, true, _gives));
         }
 
-        /// <summary>He speaks of a window, or nothing about it was found in his files.</summary>
-        private bool MaySee => AgentPrompts.SpeaksOfScreen(Question) || !_lines.Skip(lines.Count).Any(l => l.Data is not null && JsonNode.Parse(l.Data) is JsonObject d && (d["items"] is JsonArray { Count: > 0 } || d["tool"]?.GetValue<string>() == "read_file" && d["result"]?.GetValue<string>().StartsWith("Not done", StringComparison.Ordinal) == false));
+        /// <summary>His files hold nothing about it so far. Then the way to the windows and to the PC itself is open.</summary>
+        private bool Empty => !_lines.Skip(lines.Count).Any(l => l.Data is not null && JsonNode.Parse(l.Data) is JsonObject d && (d["items"] is JsonArray { Count: > 0 } || d["tool"]?.GetValue<string>() == "read_file" && d["result"]?.GetValue<string>().StartsWith("Not done", StringComparison.Ordinal) == false));
         private readonly bool _gives = lines.Where(l => l.Who == "you").TakeLast(3).Any(l => Wishes.Of(l.Text).HasFlag(Wish.Give));
         private string Words => _box == "files" && _gives ? FixedWithGiving : Fixed[_box];
 

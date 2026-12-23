@@ -98,7 +98,7 @@ public sealed class AgentTests : IDisposable
         Assert.DoesNotContain("type_text", brain.May(1));
         // Once it has looked, everything is open again.
         Assert.Contains("answer", brain.May(2));
-        Assert.Equal(ToolBook.Boxes.Keys.Where(b => b != box && !(box is ("files" or "screen") && b is ("change" or "click" or "admin")) && !(box == "files" && b is ("script" or "screen"))).Select(AgentPrompts.Go).Order(), brain.May(2).Where(t => t.StartsWith("use_", StringComparison.Ordinal)).Order());
+        Assert.Equal(ToolBook.Boxes.Keys.Where(b => b != box && !(box is ("files" or "screen") && b is ("change" or "click" or "admin")) && !(box == "files" && b is ("script" or "screen" or "pc"))).Select(AgentPrompts.Go).Order(), brain.May(2).Where(t => t.StartsWith("use_", StringComparison.Ordinal)).Order());
         Assert.Equal([look], tools.Did);
         Assert.Equal("That is all.", answer);
     }
@@ -109,11 +109,17 @@ public sealed class AgentTests : IDisposable
     {
         var (brain, tools, _, _) = await AskAsync("When does the crane arrive? It is in the minutes.", [Box("screen"), Act("find_text", """{"words":"crane"}"""), Act("answer")]);
         Assert.Equal(["find_text"], tools.Did); Assert.Equal(AgentPrompts.Box("files"), brain.Asked[1].Fixed);
-        Assert.DoesNotContain("use_screen_tools", brain.May(2));
+        Assert.DoesNotContain("use_screen_tools", brain.May(2)); Assert.DoesNotContain("use_pc_tools", brain.May(2));
         // His papers hold nothing about it. Then it may stand in a window after all.
         (brain, tools, _, _) = await AskAsync("When does the crane arrive?", [Box("files"), Act("find_text", """{"words":"crane"}"""), Act("use_screen_tools"), Act("list_windows"), Act("answer")], result: c => c.Tool.Name == "find_text" ? throw new RefusedException("Nothing was found.") : "nothing special");
-        Assert.Equal(["find_text", "list_windows"], tools.Did); Assert.Contains("use_screen_tools", brain.May(2));
+        Assert.Equal(["find_text", "list_windows"], tools.Did); Assert.Contains("use_screen_tools", brain.May(2)); Assert.Contains("use_pc_tools", brain.May(2));
     }
+
+    [Theory]
+    [InlineData("How much is invoice 8841?", false, false)] [InlineData("When does the crane arrive? It is in the minutes.", false, false)] [InlineData("Bila sewa pejabat naik dan kepada berapa?", false, false)]
+    [InlineData("How hot is the card?", false, true)] [InlineData("Why is the PC slow?", false, true)] [InlineData("How many papers did the worker finish?", false, true)] [InlineData("Berapa ruang kosong di komputer?", false, true)]
+    [InlineData("What does the Excel window say?", true, true)] [InlineData("Is Chrome open?", true, true)] [InlineData("Apa di skrin sekarang?", true, true)]
+    public void Code_hears_whether_he_speaks_of_the_screen_or_the_PC(string question, bool screen, bool pc) => Assert.Equal((screen, pc), (AgentPrompts.SpeaksOfScreen(question), AgentPrompts.SpeaksOfPc(question)));
 
     /// <summary>The words that the model reads for a question about his files are the ones it was examined with. The tool for his phone comes only when he asks for a file.</summary>
     [Fact]

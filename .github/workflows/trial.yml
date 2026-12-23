@@ -11,8 +11,12 @@ jobs:
   # On a branch of its own, so that the next try on Windows does not cut it off.
   browsers:
     if: github.ref == 'refs/heads/browsers'
+    strategy:
+      fail-fast: false
+      matrix: { engine: [chromium, webkit] }
+    name: browser ${{ matrix.engine }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -21,14 +25,13 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24.19.0 }
       - run: scripts/test.sh
-      - id: browsers
-        run: cd web && npx playwright-core install --with-deps chromium webkit
-      - run: node --test --test-reporter=spec tests/think/*.test.mjs
-      - run: ENGINE=chromium SHOTS=out/shots node --test --test-concurrency=1 --test-reporter=spec tests/clicks/*.test.mjs
-      - if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        run: ENGINE=webkit SHOTS=out/shots node --test --test-concurrency=1 --test-reporter=spec tests/clicks/*.test.mjs
-      - if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        name: Two pictures from Safari's engine, as text
+      # A server for these packages is sometimes so slow that it eats the whole time. Then the download is begun once more, and what has arrived is kept.
+      - run: cd web && for i in 1 2 3 4; do timeout -k 20 ${{ matrix.engine == 'webkit' && '15m' || '8m' }} npx playwright-core install ${{ matrix.engine == 'webkit' && '--with-deps' || '' }} ${{ matrix.engine }} && exit 0; sudo pkill apt-get; sleep 5; done; exit 1
+      - if: matrix.engine == 'chromium'
+        run: node --test --test-reporter=spec tests/think/*.test.mjs
+      - run: ENGINE=${{ matrix.engine }} SHOTS=out/shots node --test --test-concurrency=1 --test-reporter=spec tests/clicks/*.test.mjs
+      - if: ${{ !cancelled() && matrix.engine == 'webkit' }}
+        name: Pictures from Safari's engine, as text
         run: for n in webkit-home webkit-chat-answered webkit-chat-dark-phone; do echo "PIC $n"; base64 -w 900 "out/shots/$n.png" || true; echo "END"; done
   windows:
     if: github.ref != 'refs/heads/browsers'
