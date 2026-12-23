@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { encode } from 'uqr';
 import { ApiError, sayWhy, type Ask } from './api';
 import { useAction } from './App';
@@ -8,8 +8,11 @@ import { baseOf, hostOf, MOST_PCS, pcAt, useShell, type PcName } from './shell';
 /** The PC whose page this is, and the way to the others. It is only there when he has more than one, and then on every page, so that he always sees which PC he speaks to. */
 export function Which() {
   const { pcs, at, go } = useShell();
+  const row = useRef<HTMLElement>(null);
+  // With many PCs the row is wider than the phone. The one he works on is always in view.
+  useEffect(() => { row.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [at, pcs.length]);
   if (pcs.length < 2) return null;
-  return <nav className="which" aria-label="Your PCs">{pcs.map((p) => <button key={p.base} aria-current={p.base === at ? 'true' : undefined} onClick={() => go(p.base)}>{p.name}</button>)}</nav>;
+  return <nav className="which" aria-label="Your PCs" ref={row}>{pcs.map((p) => <button key={p.base} aria-current={p.base === at ? 'true' : undefined} onClick={() => go(p.base)}>{p.name}</button>)}</nav>;
 }
 
 type Knock = 'looking' | 'on' | 'locked' | 'off' | 'new' | 'refused';

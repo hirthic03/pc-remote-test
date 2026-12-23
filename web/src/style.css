@@ -229,7 +229,7 @@ input[type="checkbox"]:checked::after { content: ''; width: 7px; height: 12px; m
 /* Several PCs. Which one it is stands at the top of every page. */
 .many { --which: calc(62px + env(safe-area-inset-top)); }
 .many .which { position: sticky; top: 0; z-index: 4; height: var(--which); display: flex; align-items: end; gap: 6px; padding: 0 calc(12px + env(safe-area-inset-right)) 7px calc(12px + env(safe-area-inset-left)); overflow-x: auto; scrollbar-width: none; background: var(--sheet); border-bottom: 1px solid var(--hair); }
-.which button { flex: 1 0 auto; max-width: 240px; min-height: 46px; padding: 6px 16px; font: 500 15px/1.2 var(--tech); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: transparent; color: var(--quiet); border-radius: 14px; }
+.which button { flex: 1 1 auto; min-width: 112px; max-width: 240px; min-height: 46px; padding: 6px 16px; font: 500 15px/1.2 var(--tech); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: transparent; color: var(--quiet); border-radius: 14px; }
 .which button[aria-current] { color: var(--on-main); background: var(--beam); font-weight: 600; }
 .many main:not(.glass) { min-height: calc(100dvh - var(--which)); padding-top: 16px; }
 .many main.chat { height: calc(100dvh - var(--which)); min-height: 0; }

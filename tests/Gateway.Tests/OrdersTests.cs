@@ -78,6 +78,9 @@ public sealed class OrdersTests
     public void A_heading_above_a_list_is_nothing_to_do(string heading) => Assert.Equal(["Copy a.txt to my desktop", "Rename b.txt to c.txt"], Cut($"{heading}\n1. Copy a.txt to my desktop\n2. Rename b.txt to c.txt"));
     [Theory] [InlineData("Sort these files by date:")] [InlineData("Move these into the Archive folder:")] [InlineData("Go through these invoices and add them up:")]
     public void And_so_is_a_wish_for_what_stands_below(string heading) => Assert.StartsWith(heading, Cut($"{heading}\n- a.pdf\n- b.pdf")[0], StringComparison.Ordinal);
+    [Theory] [InlineData("That is all. Leave everything else as it is.")] [InlineData("That's it, thanks!")] [InlineData("That is all for now.")] [InlineData("Itu sahaja, terima kasih.")]
+    public void The_word_that_the_list_is_over_belongs_to_no_order(string end) => Assert.Equal(["Copy a.txt to my desktop", "write \"checked\" at the top of notes.txt"], Cut($"- Copy a.txt to my desktop\n- write \"checked\" at the top of notes.txt\n{end}"));
+
     [Theory]
     [InlineData("Look into my bank window and press Pay.", 1)] [InlineData("Read the open window, then click OK", 1)] [InlineData("Read the mail window and then click OK in the Excel window", 2)] [InlineData("Find the lease and tell me when it ends. Press Enter in Notepad.", 2)]
     public void What_is_pressed_belongs_to_the_window_that_was_looked_into(string message, int orders) => Assert.Equal(orders, Cut(message).Length);

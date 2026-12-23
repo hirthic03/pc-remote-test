@@ -95,7 +95,7 @@ public sealed partial class Agent
         var said = one.Answer.ToString();
         var asked = Wishes.Of(order.Text) & Wish.Change & ~Wish.Script;
         // The AI tried something in a wrong way and then in the right one. Only what stayed undone counts.
-        var left = bad.Where(b => !good.Any(g => g.Data["tool"]?.ToString() == b.Data["tool"]?.ToString())).ToList();
+        var left = bad.Where(b => !good.Any(g => g.Data["tool"]?.ToString() == b.Data["tool"]?.ToString() || Goal(g) is { } goal && goal == Goal(b))).ToList();
         if (good.Count > 0 && one.Proof?["deeds"]?.GetValue<string>() is { } open && open.Contains("not finished", StringComparison.Ordinal)) return (Half, open);
         if (good.Count > 0) return left.Count > 0 ? (Half, left[^1].Text) : (Good, "");
         if (left.Count > 0) return (Bad, left[^1].Text);
@@ -103,6 +103,9 @@ public sealed partial class Agent
         if (box is "change" or "click" or "admin" && asked != Wish.None) return (Bad, one.Stopped.Count > 0 ? one.Stopped[^1] : language switch { "Malay" => "Tiada apa yang diubah di PC untuk ini.", "Tamil" => "இதற்காகக் கணினியில் எதுவும் மாற்றப்படவில்லை.", _ => "Nothing was changed on the PC for this." });
         return NotFound().IsMatch(said) ? (Empty_, "") : (Good, "");
     }
+
+    /// <summary>The file that a step was about, by its name alone. "Write notes.txt anew" was refused and "add to notes.txt" was done: then notes.txt has what he wanted.</summary>
+    private static string? Goal((string Text, JsonObject Data) s) => (s.Data["call"]?["file"] ?? s.Data["args"]?["file"] ?? s.Data["call"]?["folder"] ?? s.Data["args"]?["folder"]) is JsonValue v && v.TryGetValue<string>(out var path) ? path.TrimEnd('/', '\\').Split('/', '\\')[^1].ToUpperInvariant() : null;
 
     private static string? Shorter(JsonObject data)
     {

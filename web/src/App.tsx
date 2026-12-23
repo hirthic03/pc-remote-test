@@ -34,7 +34,7 @@ function AllPcs() {
   const pcs = useMemo(() => {
     const all = [{ base: '', name: names[''] ?? 'My PC' }, ...list.map((p) => ({ base: baseOf(p.host), name: names[baseOf(p.host)] ?? p.name }))];
     // Two PCs of the same name must never look the same.
-    return all.map((p) => all.filter((o) => o.name === p.name).length > 1 ? { ...p, name: `${p.name} (${hostOf(p.base).split('.')[0]})` } : p);
+    return all.map((p) => all.filter((o) => o.name === p.name).length > 1 ? { ...p, name: `${hostOf(p.base).split('.')[0]} (${p.name})` } : p);
   }, [list, names]);
   const at = pcs.some((p) => p.base === chosen) ? chosen : '';
   const go = useCallback((base: string) => { setChosen(base); setWall(false); setEnter(null); try { localStorage.setItem(LAST_PC, base); } catch { /* Then it starts with the first one next time. */ } }, []);

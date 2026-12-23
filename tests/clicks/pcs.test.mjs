@@ -9,7 +9,8 @@ import { ENGINE, HOST, LAPTOP, NEW_PHONE, sleep } from './stage.mjs';
 
 const { on, shot, fits } = make(test);
 // Both gateways run on this one machine, so both have its name. The app then adds the name in the network.
-const [ONE, TWO] = [`${hostname()} (pc)`, `${hostname()} (laptop)`];
+// Two PCs that Windows calls the same: what tells them apart stands in front, so that it is seen also when the rest does not fit.
+const [ONE, TWO] = [`pc (${hostname()})`, `laptop (${hostname()})`];
 const which = (s, name) => s.page.getByRole('navigation', { name: 'Your PCs' }).getByRole('button', { name, exact: true });
 const events = (s) => readdirSync(join(s.root, 'private/log')).map((f) => readFileSync(join(s.root, 'private/log', f), 'utf8')).join('\n');
 /** The note of Tailscale names the second PC. */
