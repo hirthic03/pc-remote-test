@@ -437,6 +437,12 @@ public sealed class ThinkTests : IDisposable
         ChatLine[] lines = [Read("/d/owe.xlsx", "Customer | RM | Due\nKlinik Damai | 2380 | 2026-12-05\nRestoran Selera | 915.5 | 2027-01-09\nBengkel Jaya | 4420 | 2026-11-30")];
         Assert.Null(Ranking.Of("Which customer has to pay first?", "Klinik Damai = 2380\nRestoran Selera = 915.5\nBengkel Jaya = 4420", lines));
         Assert.Equal("Bengkel Jaya", Ranking.Of("Which customer has to pay first?", "Klinik Damai = 2026-12-05\nRestoran Selera = 2027-01-09\nBengkel Jaya = 2026-11-30", lines)!.Winner);
+        // He asks for one, and the small model named all three as if each were first.
+        Ranking First(string question) => Ranking.Of(question, "Klinik Damai = 2026-12-05\nRestoran Selera = 2027-01-09\nBengkel Jaya = 2026-11-30", lines)!;
+        Assert.Contains("Bengkel Jaya alone", First("Pelanggan mana yang perlu bayar dahulu?").Fault("Kamu perlu dibayar dahulu oleh Bengkel Jaya, Klinik Damai, dan Restoran Selera."), StringComparison.Ordinal);
+        Assert.NotNull(First("Which customer has to pay first?").Fault("Bengkel Jaya and Klinik Damai have to pay first."));
+        foreach (var fine in new[] { "Bengkel Jaya must pay first, before Klinik Damai.", "Bengkel Jaya has to pay you first. Then come Klinik Damai and Restoran Selera.", "Bengkel Jaya, by 30 November 2026." }) Assert.Null(First("Which customer has to pay first?").Fault(fine));
+        Assert.Null(First("Which two customers have to pay first?").Fault("Bengkel Jaya and Klinik Damai have to pay first."));
         Assert.Null(Ranking.Of("Which customer owes the most?", "Klinik Damai = 2026-12-05\nRestoran Selera = 2027-01-09\nBengkel Jaya = 2026-11-30", lines));
         Assert.Equal("Bengkel Jaya", Ranking.Of("Which customer owes the most?", "Klinik Damai = 2380\nRestoran Selera = 915.5\nBengkel Jaya = 4420", lines)!.Winner);
     }

@@ -16,8 +16,8 @@ jobs:
       matrix: { engine: [chromium, webkit] }
     name: browser ${{ matrix.engine }}
     runs-on: ubuntu-24.04
-    # Both engines and all they need are in there already. Fetched one by one, that once took 48 minutes.
-    container: { image: "mcr.microsoft.com/playwright:v1.66.1-noble", options: --user root --ipc=host }
+    # Safari's engine and all it needs are in there already. Fetched one by one, that once took 48 minutes. Chrome needs nothing, and has a place for its alerts only on the plain machine.
+    container: ${{ matrix.engine == 'webkit' && 'mcr.microsoft.com/playwright:v1.66.1-noble' || '' }}
     timeout-minutes: 60
     defaults: { run: { shell: bash } }
     steps:
@@ -28,6 +28,10 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24.19.0 }
       - run: scripts/test.sh
+      - if: matrix.engine == 'webkit'
+        run: command -v unzip || (for i in 1 2 3; do timeout 4m apt-get update -q && timeout 4m apt-get install -yq unzip && exit 0; sleep 5; done; exit 1)
+      - if: matrix.engine == 'chromium'
+        run: cd web && for i in 1 2 3; do timeout 8m npx playwright-core install chromium && exit 0; sleep 5; done; exit 1
       - if: matrix.engine == 'chromium'
         run: node --test --test-force-exit --test-reporter=spec tests/think/*.test.mjs
       # "[only: move pcs]" in the message runs only these files.
