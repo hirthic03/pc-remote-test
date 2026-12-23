@@ -58,6 +58,10 @@ public sealed class OrdersTests
     [InlineData("Check the lease. Do not change any file.", "Do not change any file.")]
     [InlineData("Semak kontrak itu. Jangan padam apa-apa.", "Jangan padam apa-apa.")]
     [InlineData("Delete the drafts. Don't forget the ones in Downloads.", null)]
+    [InlineData("Delete a.txt and b.txt in Documents. Leave all the others alone.", "Leave all the others alone.")]
+    [InlineData("Copy a.txt to my desktop. Keep the rest as it is.", "Keep the rest as it is.")]
+    [InlineData("Rename a.txt to b.txt. Nothing else.", "Nothing else.")]
+    [InlineData("Move the offers. Leave a note on my desktop.", null)]
     public void What_must_not_happen_is_a_limit_and_no_order(string message, string? limit) => Assert.Equal(limit is null ? [] : [limit], Orders.Of(message).Limits);
 
     [Theory]

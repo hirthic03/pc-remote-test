@@ -15,7 +15,11 @@ public enum Over { Yes, No, Ask }
 /// </summary>
 public sealed class Doer(IToolbox toolbox, Approvals approvals, Trust trust, Undoer undoer, ChainedLog log, Pictures? pictures = null)
 {
-    public Task<IReadOnlyList<(string Path, bool Folder)>?> ExactAsync(string name, string? folder, CancellationToken stop) => toolbox.ExactAsync(name, folder, stop);
+    public Task<IReadOnlyList<(string Path, bool Folder)>?> ExactAsync(string name, string? folder, CancellationToken stop)
+    {
+        log.Write("look", $"Looking whether there is {PathRules.Cut(name)}{(folder is null ? "" : $" in {PathRules.Cut(folder)}")}");
+        return toolbox.ExactAsync(name, folder, stop);
+    }
 
     /// <param name="outside">The conversation holds text that others may have written.</param>
     /// <param name="first">The number for the first thing in a list.</param>

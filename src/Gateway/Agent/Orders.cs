@@ -88,8 +88,10 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
     /// <summary>Does it ask for something at all?</summary>
     private static bool Asks(string s) => s.Contains('?', StringComparison.Ordinal) || Wishes.Of(s) != Wish.None || Question().IsMatch(s);
 
+    /// <summary>"Leave all the others alone": only what he named, and nothing more.</summary>
+    [GeneratedRegex(@"^(?:(?:and|but|please|just|tapi)\s+)*(?:(?:leave|keep)\s+(?:all\s+)?(?:of\s+)?(?:(?:the|my|any)\s+)?(?:others?|rest|other\s+\p{L}+|everything else|anything else)\s*(?:alone|as\s+(?:they|it)\s+(?:are|is)|untouched|there|where\s+(?:they|it)\s+(?:are|is))?|(?:and\s+)?nothing (?:else|more)|only (?:that|these|those|this)|(?:and )?only these|biarkan yang lain(?:\s+\p{L}+){0,3}|itu sahaja|itu saja)[.! ]*$", How)] private static partial Regex Rest();
     /// <summary>A whole sentence that says what must not happen: "Don't delete anything."</summary>
-    private static bool Forbids(string s) => Never().IsMatch(s.TrimStart()) && Wishes.Forbidden(s) != Wish.None && (Wishes.Of(s) & Wish.Change) == 0;
+    private static bool Forbids(string s) => Rest().IsMatch(s) || Never().IsMatch(s.TrimStart()) && Wishes.Forbidden(s) != Wish.None && (Wishes.Of(s) & Wish.Change) == 0;
 
     // ------------------------------------------------------------------ dictated text, lists and paragraphs
 

@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { hostname } from 'node:os';
 import { on as make } from './on.mjs';
-import { HOST, LAPTOP, NEW_PHONE, sleep } from './stage.mjs';
+import { ENGINE, HOST, LAPTOP, NEW_PHONE, sleep } from './stage.mjs';
 
 const { on, shot, fits } = make(test);
 // Both gateways run on this one machine, so both have its name. The app then adds the name in the network.
@@ -157,7 +157,8 @@ on('other websites and other PCs get nothing from the second PC', async (s) => {
   assert.match(events(l), /another website/);
 }, { faults: /./ });
 
-on('an alert of the second PC names it and opens it', async (s) => {
+// Only Chrome's engine lets a test deliver an alert.
+if (ENGINE === 'chromium') on('an alert of the second PC names it and opens it', async (s) => {
   const l = await two(s); await which(s, ONE).tap(); await s.title(ONE);
   const r = await s.page.evaluate(async (host) => { const x = await navigator.serviceWorker.register('/sw.js', { scope: `/at/${host}/` }); const w = x.active ?? x.waiting ?? x.installing; if (w.state !== 'activated') await new Promise((d) => w.addEventListener('statechange', () => w.state === 'activated' && d())); return x.scope; }, LAPTOP);
   assert.equal(r, `https://${HOST}/at/${LAPTOP}/`);
