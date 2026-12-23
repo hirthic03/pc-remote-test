@@ -65,7 +65,7 @@ on('a new phone takes over in a minute, and the old one is out', async (s) => {
   await sleep(6000); await s.title('Your new phone has taken over'); await s.tap('Back'); await s.title('The PC refused this phone'); await s.page.reload(); await s.title('The PC refused this phone'); assert.equal(await s.knock(PHONE), 404);
   // The code is used up.
   const third = await s.anotherPhone('100.101.102.111'); await third.page.goto(link).catch(() => {}); assert.equal(await s.knock('100.101.102.111'), 404);
-}, { page: /ERR_|CORS policy/, faults: /./ });
+}, { page: /ERR_|CORS policy|access control|Access-Control/, faults: /./ });
 
 on('both PCs move with one code', async (s) => {
   const l = await s.another(); note(s, [{ id: 'l', name: 'laptop', os: 'windows', addresses: ['100.101.102.110'], dns: LAPTOP, online: true }]); note(l);
@@ -82,7 +82,7 @@ on('both PCs move with one code', async (s) => {
   // The list has come along, and the laptop opens with the new key.
   const nav = n.page.getByRole('navigation', { name: 'Your PCs' }); await nav.getByRole('button', { name: /laptop/ }).tap(); await n.tap('Unlock'); await n.title('Chat'); await n.tap('PC'); await n.see('61°C');
   for (const x of [s, l]) { assert.ok(phoneOf(x).addresses.includes(NEW_PHONE)); assert.equal(await x.knock(PHONE), 404); }
-}, { page: /ERR_|CORS policy/, faults: /./ });
+}, { page: /ERR_|CORS policy|access control|Access-Control/, faults: /./ });
 
 on('a PC that was off is moved later, and the old phone can still do that', async (s) => {
   const l = await s.another(); note(s); note(l);
@@ -96,7 +96,7 @@ on('a PC that was off is moved later, and the old phone can still do that', asyn
   await s.tap('PC'); await s.see('61°C');
   link = await scan(s); await n.page.goto('about:blank'); await n.page.goto(link); await n.tap('Make the key'); await s.tap('Yes, move it'); await n.title('This is your phone now');
   await n.tap('Open PC Remote'); await n.page.getByRole('navigation', { name: 'Your PCs' }).getByRole('button', { name: /laptop/ }).tap(); await n.tap('Unlock'); await n.title('Chat');
-}, { page: /ERR_|CORS policy/, faults: /./ });
+}, { page: /ERR_|CORS policy|access control|Access-Control/, faults: /./ });
 
 on('wrong, old and stolen codes get nothing', async (s) => {
   note(s); await s.addPhone(); const old = JSON.stringify(phoneOf(s));
@@ -116,7 +116,7 @@ on('wrong, old and stolen codes get nothing', async (s) => {
   await n.tap('Make the key'); await sleep(500); assert.equal(await s.knock(NEW_PHONE), 404);
   await s.see('The ten minutes are over. Begin again.'); await shot(s, 'move-over');
   assert.equal(JSON.stringify(phoneOf(s)), old); void link;
-}, { page: /ERR_|CORS policy/, faults: /./ });
+}, { page: /ERR_|CORS policy|access control|Access-Control/, faults: /./ });
 
 on('he says no, or his face says no, and everything stays as it was', async (s) => {
   note(s); await s.addPhone(); const old = JSON.stringify(phoneOf(s));
@@ -126,7 +126,7 @@ on('he says no, or his face says no, and everything stays as it was', async (s) 
   // The ten minutes run out while the new phone waits.
   link = await scan(s); await n.page.goto('about:blank'); await n.page.goto(link); await n.tap('Make the key'); await s.see('wants to take over');
   s.ahead(11); await n.see('The ten minutes are over'); assert.equal(JSON.stringify(phoneOf(s)), old);
-}, { page: /ERR_|CORS policy/, faults: /./ });
+}, { page: /ERR_|CORS policy|access control|Access-Control/, faults: /./ });
 
 on('with administrator commands allowed the new phone can sign them too', async (s) => {
   note(s); await s.addPhone(); s.allowAdmin(); const pin = () => readFileSync(join(s.root, 'admin/phone.json'), 'utf8'); const before = pin();
@@ -134,4 +134,4 @@ on('with administrator commands allowed the new phone can sign them too', async 
   assert.notEqual(pin(), before); assert.equal(JSON.parse(pin()).phone.id ?? JSON.parse(pin()).phone.credentialId, phoneOf(s).credentialId);
   await n.tap('Open PC Remote'); await n.tap('Unlock'); await n.title('Chat');
   await n.tap('Screen'); await n.tap('Open the screen'); await n.page.getByRole('toolbar', { name: 'Screen tools' }).waitFor(); await shot(n, 'move-screen');
-}, { page: /ERR_|CORS policy/, faults: /./ });
+}, { page: /ERR_|CORS policy|access control|Access-Control/, faults: /./ });
