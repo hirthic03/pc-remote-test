@@ -6,19 +6,24 @@ namespace PcRemote.Gateway;
 /// <param name="Result">What the model reads.</param>
 public sealed record Outcome(string Line, string Result, int First, IReadOnlyList<string> Items, string? Undo, string? Picture = null);
 
+/// <summary>May a file that is there already be written anew? Yes: he asked for that, or it is the AI's own file of this chat. No: refused once, with a hint. Ask: he decides.</summary>
+public enum Over { Yes, No, Ask }
+
 /// <summary>
 /// The only way from a wish to a deed, for the AI and for saved buttons alike:
 /// first the plan, then the judge, then the owner if the judge says so, then the log, and only then it happens.
 /// </summary>
 public sealed class Doer(IToolbox toolbox, Approvals approvals, Trust trust, Undoer undoer, ChainedLog log, Pictures? pictures = null)
 {
+    public Task<IReadOnlyList<(string Path, bool Folder)>?> ExactAsync(string name, string? folder, CancellationToken stop) => toolbox.ExactAsync(name, folder, stop);
+
     /// <param name="outside">The conversation holds text that others may have written.</param>
     /// <param name="first">The number for the first thing in a list.</param>
     /// <param name="room">How many letters the result may have.</param>
     /// <param name="doubt">Numbers and dates it would write into a file, though they stand nowhere. Then the owner is asked in any case.</param>
     /// <param name="sure">The watcher found that he asked for exactly this.</param>
     /// <param name="careful">Why the watcher wants the owner to look at it in any case.</param>
-    public async Task<Outcome> DoAsync(TurnContext turn, ToolCall call, bool outside, int first, int room, CancellationToken stop, IReadOnlyList<string>? doubt = null, string? careful = null, bool sure = false)
+    public async Task<Outcome> DoAsync(TurnContext turn, ToolCall call, bool outside, int first, int room, CancellationToken stop, IReadOnlyList<string>? doubt = null, string? careful = null, bool sure = false, Over over = Over.Yes)
     {
         turn.State(call.Say());
         try
@@ -36,12 +41,12 @@ public sealed class Doer(IToolbox toolbox, Approvals approvals, Trust trust, Und
                 var seen = await toolbox.RunAsync(call, first, room, stop);
                 return new Outcome($"{call.Say()}: {seen.Brief}", seen.Text, first, seen.Items, null);
             }
-            return await ChangeAsync(turn, call, outside, doubt ?? [], careful, sure, stop);
+            return await ChangeAsync(turn, call, outside, doubt ?? [], careful, sure, over, stop);
         }
         catch (Exception e) when (e is PipeException or RefusedException) { return new Outcome($"{call.Say()}: {e.Message}", "Not done. " + e.Message + (e.Message.Contains("closed to the AI", StringComparison.Ordinal) ? " This is final, and there is no other way to it. Use answer now, and tell him that it is closed to you." : ""), 0, [], null); }
     }
 
-    private async Task<Outcome> ChangeAsync(TurnContext turn, ToolCall call, bool outside, IReadOnlyList<string> doubt, string? careful, bool sure, CancellationToken stop)
+    private async Task<Outcome> ChangeAsync(TurnContext turn, ToolCall call, bool outside, IReadOnlyList<string> doubt, string? careful, bool sure, Over over, CancellationToken stop)
     {
         var name = call.Tool.Name;
         var (say, why) = Judge.On(call.Tool, new Facts(outside, trust.Uses(name)));
@@ -50,8 +55,14 @@ public sealed class Doer(IToolbox toolbox, Approvals approvals, Trust trust, Und
         // He has said yes to all of this kind in this message. That holds only for what he asked for in so many words.
         if (say == Say.Tap && sure && turn.YesToAll.Contains(name)) (say, why) = (Say.Go, "You said yes to all of these in this message.");
         if (say == Say.Go && doubt.Count > 0) (say, why) = (Say.Tap, "This can be undone. It asks because of the numbers below.");
-        if (careful is not null) (say, why) = (say == Say.Go ? Say.Tap : say, say == Say.Go ? careful : $"{careful} {why}".Trim());
         var plan = await toolbox.PlanAsync(call, stop);
+        // The AI wants to write a file anew that is there already. He loses nothing, because the old one is kept, but it is not what he asked for.
+        if (call.Tool.Name == "write_file" && over != Over.Yes && plan.Lines.Any(l => l.StartsWith("Replace ", StringComparison.Ordinal)))
+        {
+            if (over == Over.No) throw new RefusedException($"{Path.GetFileName((call.Text("file") ?? "").Replace('\\', '/'))} is there already, and he did not ask to write it anew. To add something use add_to_file, to change words use edit_file.");
+            careful = $"That file is there already. It would be written anew, and the old one kept.";
+        }
+        if (careful is not null) (say, why) = (say == Say.Go ? Say.Tap : say, say == Say.Go ? careful : $"{careful} {why}".Trim());
         JsonObject? proof = null;
         // An administrator helper that asks for no signature would be a fault, so it counts as a no.
         if (say == Say.Passkey && plan.Sign is null) throw new RefusedException("The administrator helper did not ask for a signature, so nothing was done.");

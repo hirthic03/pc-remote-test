@@ -26,9 +26,12 @@ public sealed partial class Agent
         void Show() => turn.Tell("tasks", "", new JsonArray([.. parts.Select(p => (JsonNode)p.ToJson())]));
         Show();
         var language = AgentPrompts.Language(lines[^1].Text);
-        // To the AI it looks like a conversation in which he asks for one thing after the other. That is what it knows best.
-        var talk = lines.ToList();
-        talk.Add(new ChatLine(0, "ai", $"I do these one after the other:\n{string.Join('\n', parts.Select(p => $"{p.Order.N}. {Short(p.Order.Text)}"))}{(orders.Limits.Count > 0 ? "\nFor all of them: " + string.Join(" ", orders.Limits) : "")}", lines[^1].At, null));
+        // To the AI it looks like a conversation in which he asks for one thing after the other. The rest of his list is not shown to it, or it runs ahead and does two things at once.
+        // Only when the message holds more than the things to do, such as a mail that one of them speaks of, it sees all of it.
+        var talk = lines.SkipLast(1).ToList();
+        if (lines[^1].Text.Length - orders.All.Sum(o => o.Text.Length) - orders.Limits.Sum(l => l.Length) - 8 * orders.All.Count > 120)
+            talk.AddRange([lines[^1], new ChatLine(0, "ai", "I have read all of it. Tell me the things one after the other.", lines[^1].At, null)]);
+        if (orders.Limits.Count > 0) talk.AddRange([new ChatLine(0, "you", string.Join(" ", orders.Limits), lines[^1].At, null), new ChatLine(0, "ai", "I keep to that.", lines[^1].At, null)]);
         var (trouble, lost) = (new List<string>(), 0);
         var (facts, missing, quotes) = (0, new JsonArray(), new JsonArray());
         foreach (var p in parts)

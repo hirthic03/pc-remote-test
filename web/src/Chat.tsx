@@ -167,7 +167,7 @@ export function Chat({ fail }: { fail: (e: unknown) => boolean }) {
           {!live.ask && <p className="quiet" role="status">{live.state ?? (live.text ? 'Writing…' : 'Thinking…')}</p>}
         </article>}
         {thinking ? <Thinking job={thinking} here={thinking.chat === chat} onStop={() => pc.stopThink().then(look)} fail={fail} />
-          : chat && idle && last && <Harder p={last.proof!} think={think} said={think?.last?.chat === chat && think.last.n === last.n ? think.last.why : null} onAsk={() => pc.thinkHarder(chat, last.n).then(look)} fail={fail} />}
+          : chat && idle && last && !last.brain?.startsWith('PC Remote itself') && <Harder p={last.proof!} think={think} said={think?.last?.chat === chat && think.last.n === last.n ? think.last.why : null} onAsk={() => pc.thinkHarder(chat, last.n).then(look)} fail={fail} />}
         {(problem ?? why) && <p className="bad" role="alert">{problem ?? why}</p>}
         <div ref={end} />
       </div>

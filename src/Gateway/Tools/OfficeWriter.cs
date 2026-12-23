@@ -85,23 +85,28 @@ public static partial class OfficeWriter
 
     private static string[]? Row(string line) => line.StartsWith('|') && line.EndsWith('|') && line.Length > 2 ? [.. line[1..^1].Split('|').Select(c => c.Trim())] : null;
 
-    /// <summary>One line is one row. Cells are parted by |, a tab, or a comma. Numbers become numbers and "=" a formula.</summary>
-    public static byte[] Excel(string text)
+    private static List<string[]> Rows(string text)
     {
         var lines = Clean(text).ReplaceLineEndings("\n").Trim('\n').Split('\n');
         var parted = lines.Any(l => l.Contains('|', StringComparison.Ordinal)) ? '|' : lines.Any(l => l.Contains('\t', StringComparison.Ordinal)) ? '\t' : ',';
-        var rows = lines.Select(l => (parted == '|' ? l.Trim().Trim('|') : l).Split(parted)).Where(r => !(parted == '|' && r.All(c => c.Trim().Length > 0 && c.Trim().All(ch => ch is '-' or ':')))).ToList();
-        static string Name(int column) { var s = ""; for (var n = column + 1; n > 0; n = (n - 1) / 26) s = (char)('A' + (n - 1) % 26) + s; return s; }
-        static XElement? Cell(string raw, int row, int column)
-        {
-            var t = raw.Trim();
-            if (t.Length == 0) return null;
-            var at = new XAttribute("r", $"{Name(column)}{row}");
-            if (t.Length > 1 && t[0] == '=' && !Reaching().IsMatch(t)) return new XElement(S + "c", at, new XElement(S + "f", t[1..]));
-            // 007 and 0123456789 are numbers of a kind that must keep their first zero.
-            if (Amount().IsMatch(t) && !(t.Length > 1 && t[0] == '0' && t[1] != '.') && t.Length <= 15) return new XElement(S + "c", at, new XElement(S + "v", t.Replace(",", "", StringComparison.Ordinal)));
-            return new XElement(S + "c", at, new XAttribute("t", "inlineStr"), new XElement(S + "is", new XElement(S + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), t)));
-        }
+        return [.. lines.Select(l => (parted == '|' ? l.Trim().Trim('|') : l).Split(parted)).Where(r => !(parted == '|' && r.All(c => c.Trim().Length > 0 && c.Trim().All(ch => ch is '-' or ':'))))];
+    }
+    private static string Name(int column) { var s = ""; for (var n = column + 1; n > 0; n = (n - 1) / 26) s = (char)('A' + (n - 1) % 26) + s; return s; }
+    private static XElement? Cell(string raw, int row, int column)
+    {
+        var t = raw.Trim();
+        if (t.Length == 0) return null;
+        var at = new XAttribute("r", $"{Name(column)}{row}");
+        if (t.Length > 1 && t[0] == '=' && !Reaching().IsMatch(t)) return new XElement(S + "c", at, new XElement(S + "f", t[1..]));
+        // 007 and 0123456789 are numbers of a kind that must keep their first zero.
+        if (Amount().IsMatch(t) && !(t.Length > 1 && t[0] == '0' && t[1] != '.') && t.Length <= 15) return new XElement(S + "c", at, new XElement(S + "v", t.Replace(",", "", StringComparison.Ordinal)));
+        return new XElement(S + "c", at, new XAttribute("t", "inlineStr"), new XElement(S + "is", new XElement(S + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), t)));
+    }
+
+    /// <summary>One line is one row. Cells are parted by |, a tab, or a comma. Numbers become numbers and "=" a formula.</summary>
+    public static byte[] Excel(string text)
+    {
+        var rows = Rows(text);
         var widths = Enumerable.Range(0, rows.Max(r => r.Length)).Select(c => Math.Clamp(rows.Max(r => c < r.Length ? r[c].Trim().Length : 0) + 2, 9, 60));
         var sheet = new XElement(S + "worksheet", new XElement(S + "cols", widths.Select((w, i) => new XElement(S + "col", new XAttribute("min", i + 1), new XAttribute("max", i + 1), new XAttribute("width", w), new XAttribute("customWidth", 1)))),
             new XElement(S + "sheetData", rows.Select((r, i) => new XElement(S + "row", new XAttribute("r", i + 1), r.Select((c, k) => Cell(c, i + 1, k))))));
@@ -110,50 +115,131 @@ public static partial class OfficeWriter
             ("xl/_rels/workbook.xml.rels", Relations(("r1", "worksheet", "worksheets/sheet1.xml"))), ("xl/workbook.xml", book), ("xl/worksheets/sheet1.xml", sheet));
     }
 
-    /// <summary>Changes words that stand once in the document. Word cuts a sentence into many pieces, so the words may begin in one and end in another.</summary>
-    public static byte[] EditWord(byte[] file, string find, string replace)
+    /// <summary>Opens one part of a Word or Excel file, lets it be changed, and puts it back. Everything else in the file stays letter for letter.</summary>
+    private static byte[] Rework(byte[] file, Func<ZipArchive, string> which, Action<XDocument> change)
     {
-        find = find.ReplaceLineEndings("\n").Trim('\n');
-        if (find.Contains('\n', StringComparison.Ordinal)) throw new RefusedException("In a Word file, change one paragraph at a time.");
         using var m = new MemoryStream();
         m.Write(file);
         try
         {
             using (var z = new ZipArchive(m, ZipArchiveMode.Update, leaveOpen: true))
             {
-                var entry = z.GetEntry("word/document.xml") ?? throw new InvalidDataException();
-                if (entry.Length > 50_000_000) throw new RefusedException("That document is too large to edit.");
-                XDocument d;
-                using (var s = entry.Open()) using (var x = XmlReader.Create(s, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null })) d = XDocument.Load(x, LoadOptions.PreserveWhitespace);
-                var hits = new List<(List<XElement> Pieces, int At)>();
-                foreach (var p in d.Descendants(W + "p"))
-                {
-                    // Only the text of this paragraph itself, not of a text box inside it.
-                    var pieces = p.Descendants(W + "t").Where(t => t.Ancestors(W + "p").First() == p).ToList();
-                    var whole = string.Concat(pieces.Select(t => t.Value));
-                    for (var at = whole.IndexOf(find, StringComparison.Ordinal); at >= 0; at = whole.IndexOf(find, at + 1, StringComparison.Ordinal)) hits.Add((pieces, at));
-                }
-                if (hits.Count == 0) throw new RefusedException("The words to take out do not stand in the document exactly like that. Read the file and copy them letter by letter.");
-                if (hits.Count > 1) throw new RefusedException("Those words stand in the document more than once. Take a longer piece, so that it is clear which one is meant.");
-                var (parts, from) = hits[0];
-                var (pos, first) = (0, true);
-                foreach (var t in parts)
-                {
-                    var (start, end) = (Math.Max(from - pos, 0), Math.Min(from + find.Length - pos, t.Value.Length));
-                    pos += t.Value.Length;
-                    if (end <= start) continue;
-                    // The new words take the look of the place where the old ones began.
-                    t.Value = string.Concat(t.Value.AsSpan(0, start), first ? Clean(replace.ReplaceLineEndings(" ")) : "", t.Value.AsSpan(end));
-                    t.SetAttributeValue(XNamespace.Xml + "space", "preserve");
-                    first = false;
-                }
-                entry.Delete();
-                using var o = z.CreateEntry("word/document.xml", CompressionLevel.Optimal).Open();
+                var name = which(z);
+                var d = Load(z, name);
+                change(d);
+                z.GetEntry(name)!.Delete();
+                using var o = z.CreateEntry(name, CompressionLevel.Optimal).Open();
                 using var w = XmlWriter.Create(o, new XmlWriterSettings { Encoding = new UTF8Encoding(false) });
                 d.Save(w);
             }
             return m.ToArray();
         }
         catch (Exception e) when (e is InvalidDataException or XmlException) { throw new RefusedException("The document is damaged, so it was not changed."); }
+    }
+    private static XDocument Load(ZipArchive z, string name)
+    {
+        var entry = z.GetEntry(name) ?? throw new InvalidDataException();
+        if (entry.Length > 50_000_000) throw new RefusedException("That document is too large to edit.");
+        using var s = entry.Open();
+        using var x = XmlReader.Create(s, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+        return XDocument.Load(x, LoadOptions.PreserveWhitespace);
+    }
+
+    /// <summary>Puts new lines at the end of a Word file, or at its beginning. They look like the paragraph next to them.</summary>
+    public static byte[] AddToWord(byte[] file, string text, bool start) => Rework(file, static _ => "word/document.xml", d =>
+    {
+        var body = d.Root?.Element(W + "body") ?? throw new InvalidDataException();
+        var near = start ? body.Elements(W + "p").FirstOrDefault(Says) : body.Elements(W + "p").LastOrDefault(Says);
+        var (look, letters) = (near?.Element(W + "pPr"), near?.Descendants(W + "r").LastOrDefault(r => r.Element(W + "t") is not null)?.Element(W + "rPr"));
+        var fresh = Clean(text).ReplaceLineEndings("\n").Trim('\n').Split('\n').Select(l =>
+        {
+            var shape = look is null ? null : new XElement(look);
+            // A page or a part of the document that ends there must not end twice.
+            shape?.Elements(W + "sectPr").Remove();
+            return new XElement(W + "p", shape, new XElement(W + "r", letters is null ? null : new XElement(letters), new XElement(W + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), l)));
+        }).ToList();
+        if (start) { body.AddFirst(fresh); return; }
+        if (body.Elements().LastOrDefault() is { } last && last.Name == W + "sectPr") last.AddBeforeSelf(fresh); else body.Add(fresh);
+    });
+    private static bool Says(XElement p) => p.Descendants(W + "t").Any(t => t.Value.Trim().Length > 0);
+
+    /// <summary>The names of the sheets in a workbook and where they lie in it.</summary>
+    private static List<(string Name, string Part)> Sheets(ZipArchive z)
+    {
+        var parts = Load(z, "xl/_rels/workbook.xml.rels").Root!.Elements(Rels + "Relationship").ToDictionary(r => (string?)r.Attribute("Id") ?? "", r => ((string?)r.Attribute("Target") ?? "").TrimStart('/'));
+        return [.. Load(z, "xl/workbook.xml").Descendants(S + "sheet").Select(s => ((string?)s.Attribute("name") ?? "", parts.GetValueOrDefault((string?)s.Attribute(R + "id") ?? "") is { Length: > 0 } t ? t.StartsWith("xl/", StringComparison.Ordinal) ? t : "xl/" + t : "")).Where(s => s.Item2.Length > 0)];
+    }
+
+    /// <summary>Puts new rows below the last one of a sheet. Each cell takes the look of the one above it, and a date stays a date.</summary>
+    public static byte[] AddRows(byte[] file, string text, string? sheet) => Rework(file, z =>
+    {
+        var all = Sheets(z);
+        if (sheet is null) return all.Count == 1 ? all[0].Part : throw new RefusedException($"That workbook has several sheets: {string.Join(", ", all.Select(s => s.Name))}. Say which one with \"sheet\".");
+        return all.FirstOrDefault(s => s.Name.Equals(sheet.Trim(), StringComparison.OrdinalIgnoreCase)).Part ?? throw new RefusedException($"That workbook has no sheet \"{PathRules.Cut(sheet)}\". It has {string.Join(", ", all.Select(s => s.Name))}.");
+    }, d =>
+    {
+        var data = d.Root?.Element(S + "sheetData") ?? throw new InvalidDataException();
+        static bool Full(XElement c) => c.Element(S + "v") is not null || c.Element(S + "is") is not null || c.Element(S + "f") is not null;
+        static int Column(XElement c) { var n = 0; foreach (var ch in ((string?)c.Attribute("r") ?? "").TakeWhile(char.IsAsciiLetterUpper)) n = n * 26 + ch - 'A' + 1; return n - 1; }
+        var rows = data.Elements(S + "row").ToList();
+        var last = rows.LastOrDefault(r => r.Elements(S + "c").Any(Full));
+        if (last?.Elements(S + "c").Any(c => c.Element(S + "f") is not null) == true && !(rows.Count > 1 && rows[^2].Elements(S + "c").Any(c => c.Element(S + "f") is not null))) throw new RefusedException("The last row of that sheet holds a formula, most likely a total. A row below it would not be counted in, so nothing was added.");
+        var at = last is null ? 1 : (int?)last.Attribute("r") ?? throw new InvalidDataException();
+        var above = last?.Elements(S + "c").Where(c => c.Attribute("r") is not null).GroupBy(Column).ToDictionary(g => g.Key, g => g.First()) ?? [];
+        // Empty rows that only carry a look give way.
+        rows.Where(r => (int?)r.Attribute("r") > at && !r.Elements(S + "c").Any(Full)).Take(Rows(text).Count).ToList().ForEach(r => r.Remove());
+        var after = last;
+        var widest = 0;
+        foreach (var cells in Rows(text))
+        {
+            at++;
+            var row = new XElement(S + "row", new XAttribute("r", last is null ? at - 1 : at));
+            for (var i = 0; i < cells.Length; i++)
+            {
+                var model = above.GetValueOrDefault(i);
+                var words = cells[i].Trim();
+                // Excel keeps a day as a number. Where the cell above does so, the new one does too.
+                if (model is not null && model.Attribute("t") is null && model.Element(S + "v") is not null && !Amount().IsMatch(words) && DateTime.TryParse(words, new CultureInfo("en-GB"), DateTimeStyles.None, out var day)) words = day.ToOADate().ToString(CultureInfo.InvariantCulture);
+                if (Cell(words, last is null ? at - 1 : at, i) is not { } c) continue;
+                if ((string?)model?.Attribute("s") is { } look) c.SetAttributeValue("s", look);
+                row.Add(c);
+                widest = Math.Max(widest, i);
+            }
+            if (after is null) data.Add(row); else after.AddAfterSelf(row);
+            after = row;
+        }
+        if (d.Root!.Element(S + "dimension") is { } whole && last is not null) whole.SetAttributeValue("ref", $"A1:{Name(Math.Max(widest, above.Count > 0 ? above.Keys.Max() : 0))}{at}");
+    });
+
+    /// <summary>Changes words that stand once in the document. Word cuts a sentence into many pieces, so the words may begin in one and end in another.</summary>
+    public static byte[] EditWord(byte[] file, string find, string replace)
+    {
+        find = find.ReplaceLineEndings("\n").Trim('\n');
+        if (find.Contains('\n', StringComparison.Ordinal)) throw new RefusedException("In a Word file, change one paragraph at a time.");
+        return Rework(file, static _ => "word/document.xml", d =>
+        {
+            var hits = new List<(List<XElement> Pieces, int At)>();
+            foreach (var p in d.Descendants(W + "p"))
+            {
+                // Only the text of this paragraph itself, not of a text box inside it.
+                var pieces = p.Descendants(W + "t").Where(t => t.Ancestors(W + "p").First() == p).ToList();
+                var whole = string.Concat(pieces.Select(t => t.Value));
+                for (var at = whole.IndexOf(find, StringComparison.Ordinal); at >= 0; at = whole.IndexOf(find, at + 1, StringComparison.Ordinal)) hits.Add((pieces, at));
+            }
+            if (hits.Count == 0) throw new RefusedException("The words to take out do not stand in the document exactly like that. Read the file and copy them letter by letter.");
+            if (hits.Count > 1) throw new RefusedException("Those words stand in the document more than once. Take a longer piece, so that it is clear which one is meant.");
+            var (parts, from) = hits[0];
+            var (pos, first) = (0, true);
+            foreach (var t in parts)
+            {
+                var (start, end) = (Math.Max(from - pos, 0), Math.Min(from + find.Length - pos, t.Value.Length));
+                pos += t.Value.Length;
+                if (end <= start) continue;
+                // The new words take the look of the place where the old ones began.
+                t.Value = string.Concat(t.Value.AsSpan(0, start), first ? Clean(replace.ReplaceLineEndings(" ")) : "", t.Value.AsSpan(end));
+                t.SetAttributeValue(XNamespace.Xml + "space", "preserve");
+                first = false;
+            }
+        });
     }
 }

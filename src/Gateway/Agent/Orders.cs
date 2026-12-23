@@ -67,8 +67,11 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
     // ------------------------------------------------------------------ what belongs together
 
     /// <summary>"Find the lease and tell me when it ends" is one thing, and so is "find the old drafts and delete them". And a greeting before the first order is none.</summary>
+    [GeneratedRegex(@"^\s*(?:(?:tolong|sila|kemudian|lepas itu|boleh)\s+)*(?:buat|buatkan|selesaikan)\s+(?:semua\s+)?(?:perkara|tugasan|kerja|benda|yang)?\s*(?:ini|berikut|di bawah)\s*(?:ya|untuk saya|sekarang)?\s*:?\s*$", How)] private static partial Regex DoThese();
     private static void Join(List<(string Text, bool Listed)> parts)
     {
+        // "Do these things for me please:" is a heading above the list and nothing to do. Given to an AI as a wish of its own, it would mean everything and anything.
+        if (parts.Count > 1) parts.RemoveAll(p => p.Text.TrimEnd().EndsWith(':') && Heading().IsMatch(p.Text.TrimEnd().TrimEnd(':')) && ((Wishes.Of(p.Text) & ~Wish.Talk) == 0 || DoThese().IsMatch(p.Text)));
         if (parts.Count > 1 && !Asks(parts[0].Text)) { if (Heading().IsMatch(parts[0].Text.TrimEnd(':', ' ')) || Polite().IsMatch(parts[0].Text)) parts.RemoveAt(0); else { parts[1] = (parts[0].Text + " " + parts[1].Text, parts[1].Listed); parts.RemoveAt(0); } }
         for (var i = 0; i + 1 < parts.Count; i++)
         {
@@ -226,7 +229,7 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
     /// <summary>From here to the end of the sentence somebody else is spoken to.</summary>
     [GeneratedRegex(@"\b(?:saying|that says?|which says?|telling (?:him|her|them|\p{L}+)|asking (?:him|her|them|\p{L}+)|tell (?:him|her|them)|ask (?:him|her|them)|to say|stating|informing|reminding (?:him|her|them|\p{L}+)|with the (?:text|words|message)|so that|bertulis|mengatakan|memberitahu|supaya|minta (?:dia|mereka))\b|என்று", How)] private static partial Regex Said();
     [GeneratedRegex(@":(?=\s|$)")] private static partial Regex Colon();
-    [GeneratedRegex(@"\b(?:following|these|below|tasks?|things|to-?dos?|list of (?:things|tasks|jobs)|steps?|do|jobs?|berikut|perkara|tugasan|buat ini|need|want)\s*(?:things|tasks|for me|please|now|today|all|ones|one by one|in order|first)*\s*$|^\s*(?:tasks?|to-?dos?|today|now|please|first|ok(?:ay)?|hi|hello|hey|note|tugasan)\s*(?:\p{L}+\s*){0,3}$", How)] private static partial Regex Heading();
+    [GeneratedRegex(@"\b(?:following|these|below|tasks?|things|to-?dos?|list of (?:things|tasks|jobs)|steps?|do|jobs?|berikut|perkara|tugasan|buat ini|need|want)\s*(?:(?:things|tasks|jobs|for me|please|pls|now|today|all|ones|one by one|in order|first|then|ya)\b[\s,]*)*$|^\s*(?:tasks?|to-?dos?|today|now|please|first|ok(?:ay)?|hi|hello|hey|note|tugasan)\s*(?:\p{L}+\s*){0,3}$", How)] private static partial Regex Heading();
     [GeneratedRegex(@"^\s*(?:(?:hi|hello|hey|dear|good (?:morning|afternoon|evening|night)|thanks?(?: you)?|ok(?:ay)?|alright|please|claude|assistant|there|bro|salam|selamat (?:pagi|petang|malam)|terima kasih|வணக்கம்|நன்றி|so|now|well|today|first|firstly)\b[\s,.!:]*)+$", How)] private static partial Regex Polite();
     /// <summary>Words that say a text of its own follows.</summary>
     [GeneratedRegex(@"\b(?:write|type|draft|letter|e-?mail|mail|message|text|note|says?|saying|reply|answer (?:him|her|them)|content|contents|words|lines?|add|append|insert|put|file|document|list|named?|called|titled?|heading|summari[sz]e|translate|rewrite|correct|proofread|check|explain|improve|shorten|tulis|taip|surat|mesej|nota|emel|kandungan|senarai|tambah|terjemah\w*|ringkas\w*|betulkan|karang\w*|fail)\b[^:]*$|எழுது|கடித|மொழிபெயர்", How)] private static partial Regex Texts();

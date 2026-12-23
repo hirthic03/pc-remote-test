@@ -15,6 +15,8 @@ public interface IToolbox
 {
     /// <summary>For tools that only look.</summary>
     Task<Seen> RunAsync(ToolCall call, int first, int room, CancellationToken stop);
+    /// <summary>What is called exactly so. Null when that could not be found out for certain.</summary>
+    Task<IReadOnlyList<(string Path, bool Folder)>?> ExactAsync(string name, string? folder, CancellationToken stop) => Task.FromResult<IReadOnlyList<(string, bool)>?>(null);
     Task<Planned> PlanAsync(ToolCall call, CancellationToken stop);
     Task<Carried> CarryOutAsync(ToolCall call, Planned plan, JsonObject? proof, CancellationToken stop);
     Task<string> UndoAsync(string id, CancellationToken stop);
@@ -46,6 +48,16 @@ public sealed class Toolbox(AppPaths paths, Telemetry telemetry) : IToolbox
         var body = new JsonObject { ["tool"] = call.Tool.Name, ["args"] = call.Args.DeepClone(), ["first"] = first, ["room"] = room };
         var reply = await Pipe.AskAsync(paths.Pipe(call.Tool.Where), "do", body, TimeSpan.FromSeconds(100), Absent, stop);
         return new Seen(reply!["text"]!.GetValue<string>(), [.. reply["items"]!.AsArray().Select(i => i!.GetValue<string>())], reply["brief"]!.GetValue<string>());
+    }
+
+    public async Task<IReadOnlyList<(string Path, bool Folder)>?> ExactAsync(string name, string? folder, CancellationToken stop)
+    {
+        try
+        {
+            var r = await Pipe.AskAsync(paths.Pipe("hands"), "exact", new JsonObject { ["name"] = name, ["folder"] = folder }, TimeSpan.FromSeconds(60), Absent, stop);
+            return r!["whole"]!.GetValue<bool>() ? [.. r["hits"]!.AsArray().Select(h => (h!["path"]!.GetValue<string>(), h["folder"]!.GetValue<bool>()))] : null;
+        }
+        catch (PipeException) { return null; }
     }
 
     private string AbsentOf(ToolCall call) => call.Tool.Where == "admin" ? "The administrator helper is not running on the PC." : Absent;

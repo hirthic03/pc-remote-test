@@ -184,7 +184,7 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
     /// <summary>Numbers and dates in a new text that stand neither in what was read nor in what the owner wrote.</summary>
     internal static IReadOnlyList<string> Invented(string text, IReadOnlyList<ChatLine> lines, TimeProvider time) => text.Trim().Length == 0 ? [] : Proof.Of(text, Reads(lines, deeds: false), Asked(lines), Clock(lines, time)).Missing;
     /// <summary>The words that an action puts into a file.</summary>
-    internal static string Written(string? tool, JsonNode? args) => tool switch { "write_file" => args?["text"]?.ToString() ?? "", "edit_file" => args?["replace"]?.ToString() ?? "", _ => "" };
+    internal static string Written(string? tool, JsonNode? args) => tool switch { "write_file" or "add_to_file" => args?["text"]?.ToString() ?? "", "edit_file" => args?["replace"]?.ToString() ?? "", _ => "" };
 
     private static string Asked(IReadOnlyList<ChatLine> lines) => string.Join('\n', lines.Where(l => l.Who == "you").Select(l => l.Text));
     private static DateTimeOffset Clock(IReadOnlyList<ChatLine> lines, TimeProvider time) => TimeZoneInfo.ConvertTime(lines.LastOrDefault(l => l.Who == "you")?.At is { } at && at != default ? at : time.GetUtcNow(), time.LocalTimeZone);

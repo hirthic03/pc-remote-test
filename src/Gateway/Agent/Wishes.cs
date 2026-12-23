@@ -25,8 +25,12 @@ internal static partial class Wishes
         var free = Orders.Mask(text);
         var all = Wish.None;
         foreach (var (kind, words) in Book) foreach (Match m in words.Matches(free)) if (!Negated(free, m)) { all |= kind; break; }
+        // "Create a folder" is no wish to write a file.
+        if (all.HasFlag(Wish.Folder | Wish.Write) && !Papers().IsMatch(free) && !Watch.Names(text).Any(Path.HasExtension) && !Writing().IsMatch(free)) all &= ~Wish.Write;
         return all;
     }
+    [GeneratedRegex(@"\b(?:files?|documents?|notes?|letters?|lists?|reports?|summar(?:y|ies)|tables?|sheets?|workbooks?|emails?|drafts?|texts?|readme|index|fail|dokumen|surat|senarai|nota|laporan|jadual)\b|கோப்பு(?!றை)|கடிதம்", How)] private static partial Regex Papers();
+    [GeneratedRegex(@"\b(?:write|draft|note(?: down)?|jot|record|log|compose|tulis\w*|karang\w*|catat\w*)\b|எழுது|எழுதி", How)] private static partial Regex Writing();
 
     /// <summary>What he says must not happen.</summary>
     public static Wish Forbidden(string text)
@@ -37,6 +41,10 @@ internal static partial class Wishes
         if (Nothing().IsMatch(free)) all |= Wish.Change;
         return all & Wish.Change;
     }
+
+    /// <summary>"Don't touch anything else" forbids nothing that he asks for. It says what the watcher sees to anyway: only that, and nothing more.</summary>
+    public static bool OnlyThat(string text) => Else().IsMatch(text);
+    [GeneratedRegex(@"\b(?:else|other|others|the rest|besides|apart from|lain|selain|yang lain)\b|வேறு|மற்ற", How)] private static partial Regex Else();
 
     /// <summary>Does a text begin with a word of doing or asking?</summary>
     public static bool Starts(string text) => Book.Any(b => b.Words.Match(text) is { Success: true, Index: 0 }) || Asking().IsMatch(text);

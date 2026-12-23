@@ -128,6 +128,32 @@ public sealed class FileEyes(PathRules rules, Func<string, CancellationToken, Ta
         return new Seen(b.ToString().TrimEnd(), items, hits.Count > 0 ? $"{hits.Count} files" : $"some of the words in {items.Count} files");
     }
 
+    /// <summary>Everything that is called exactly so, with or without its ending. For a wish in which he names a thing himself: then no other one may be taken, however similar.</summary>
+    /// <returns>Whole is false when the search took too long, so there may be more.</returns>
+    public (IReadOnlyList<(string Path, bool Folder)> Hits, bool Whole) Exact(string name, string? folder, CancellationToken stop)
+    {
+        var leaf = name.Trim().Trim('"', '\'', '`').Trim();
+        if (leaf.Length == 0 || leaf.IndexOfAny(['\\', '/', ':', '*', '?']) >= 0) return ([], true);
+        bool Is(FileSystemInfo f) => f.Name.Equals(leaf, StringComparison.OrdinalIgnoreCase) || f is FileInfo && Path.GetFileNameWithoutExtension(f.Name).Equals(leaf, StringComparison.OrdinalIgnoreCase);
+        var hits = new List<FileSystemInfo>();
+        // What lies in the folder that he named is meant, and not something of the same name deep below it.
+        if (!string.IsNullOrWhiteSpace(folder) && rules.Look(folder) is var at && Directory.Exists(at))
+        {
+            hits = [.. Guarded(() => new DirectoryInfo(at).EnumerateFileSystemInfos("*", new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System }).Where(f => Is(f) && Open(f)).ToList())];
+            if (hits.Count > 0) return (Best(hits), true);
+        }
+        var whole = Within(limit => { foreach (var f in Walk(folder, limit)) if (Is(f)) hits.Add(f); }, stop);
+        return (Best(hits), whole);
+
+        // "report.txt" is that file, even if a folder is called "report".
+        IReadOnlyList<(string, bool)> Best(List<FileSystemInfo> all)
+        {
+            var one = all.DistinctBy(f => f.FullName).ToList();
+            var same = one.Where(f => f.Name.Equals(leaf, StringComparison.OrdinalIgnoreCase)).ToList();
+            return [.. (same.Count > 0 ? same : one).Take(20).Select(f => (f.FullName, f is DirectoryInfo))];
+        }
+    }
+
     private static readonly HashSet<string> Small = new(StringComparer.OrdinalIgnoreCase) { "the", "of", "for", "and", "an", "in", "on", "to", "is", "are", "was", "did", "does", "do", "what", "how", "much", "many", "when", "who", "which", "my", "our", "his", "with", "from", "at", "by", "dan", "yang", "di", "ke", "dari", "untuk", "dengan", "berapa", "bila", "siapa", "apa" };
 
     private Seen FindIn(string words, string? folder, int first, int room, CancellationToken stop)

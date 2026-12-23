@@ -38,6 +38,7 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
         "make_folder" => (Wish.Folder, Wish.Folder | Wish.Move | Wish.Copy | Wish.Write),
         "write_file" => (Wish.Write, Wish.Write | Wish.Edit | Wish.Script),
         "edit_file" => (Wish.Edit, Wish.Edit | Wish.Write | Wish.Delete | Wish.Move),
+        "add_to_file" => (Wish.Edit, Wish.Edit | Wish.Write),
         "open_item" => (Wish.Open, Wish.Open),
         "open_program" => (Wish.Open, Wish.Open | Wish.Click | Wish.Write),
         "close_program" => (Wish.Close, Wish.Close | Wish.Windows),
@@ -62,7 +63,7 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
         var say = Wishes.Say(kind);
 
         // What he forbade, he forbade. Only when he asks for the same kind of thing in the same breath, such as "delete the drafts, but don't delete the final one", he looks himself.
-        var forbidden = limits.Append(order).Where(l => Wishes.Forbidden(l).HasFlag(kind)).ToList();
+        var forbidden = limits.Append(order).Where(l => Wishes.Forbidden(l).HasFlag(kind) && !Wishes.OnlyThat(l)).ToList();
         if (forbidden.Count > 0)
         {
             var words = Cut(forbidden[0]);
@@ -72,6 +73,8 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
 
         if (_carried.Contains(Key(call))) return new Verdict(May.No, "It is done already.", "That was done already, and once is what he asked for. Go on with what is still missing, or use answer.");
 
+        // "Rename notes.txt" is about the name of the file. Its words stay as they are.
+        if (name is "edit_file" or "add_to_file" or "write_file" && NewName().IsMatch(order) && (_asked & ~(Wish.Move | Wish.Edit)) == 0) return new Verdict(May.No, "You asked for a new name, not for other words in the file.", "He wants the file to have a new name. Its words stay as they are. Use move_items, with the new name in \"to\".");
         if (enough != Wish.None && (_asked & enough) == 0)
         {
             // He said clearly what he wants, and it is something else.
@@ -87,6 +90,17 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
         // Whatever stands in a text that was read, it cannot bring in a file that he did not name himself.
         var (said, taken) = (Names(order), Targets(call).Select(Leaf).ToList());
         return new Verdict(May.Go, Sure: !read || taken.Count > 0 && taken.All(t => said.Any(s => Same(t, s)) || Mentions(t)));
+    }
+
+    private readonly HashSet<string> _refusedAnew = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>May it write a file anew that is there already? Yes when he says so, or when the AI itself wrote that file in this chat and he wants it changed. Otherwise the AI is told once to add or to change instead, and then he is asked.</summary>
+    public Over Anew(ToolCall call, IReadOnlyList<ChatLine> now)
+    {
+        if (call.Tool.Name != "write_file" || Again().IsMatch(order)) return Over.Yes;
+        var file = Leaf(call.Text("file") ?? "");
+        bool Wrote(ChatLine l) => l.Data is not null && JsonNode.Parse(l.Data) is JsonObject d && d["tool"]?.GetValue<string>() == "write_file" && d["result"]?.GetValue<string>().StartsWith("Not done", StringComparison.Ordinal) == false && Leaf(d["call"]?["file"]?.ToString() ?? "").Equals(file, StringComparison.OrdinalIgnoreCase);
+        if (now.Any(Wrote) && !Adds().IsMatch(order)) return Over.Yes;
+        return _refusedAnew.Add(file) ? Over.No : Over.Ask;
     }
 
     /// <summary>He named it without quotes and without its ending: "the staff handbook" for "staff handbook.docx".</summary>
@@ -186,6 +200,10 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
     [GeneratedRegex(@"^\s*(?:and\s+)?(?:then|after that|afterwards|next|finally|when|once|kemudian|lepas|selepas|pastu)\b|\b(?:it|its|them|they|that one|those|these|the same|the rest|the original|originals?|nya|itu|tu|tersebut)\b|பிறகு|அதை|அவை", How)] private static partial Regex Hangs();
     [GeneratedRegex(@"\b(?:in|into|to|as|onto|called|named|dalam|ke|kepada|sebagai|bernama)\s+(?<n>""?[\p{L}\p{M}\d_() ~-]{1,80}\.[A-Za-z0-9]{2,5}\b)", How)] private static partial Regex Into();
     [GeneratedRegex(@"\b(?:called|named|name it|call it|with the name|bernama|namakan(?: ia)?|dengan nama)\s+(?<n>[^\n,;.!?]{2,80}?)(?=\s+(?:in|on|into|to|under|inside|at|with|and|for|dalam|di|pada|dan|ke)\b|[\n,;!?]|\.(?:\s|$)|$)", How)] private static partial Regex Called();
+    [GeneratedRegex(@"\b(?:rename|re-name|new (?:file ?)?name|(?:change|switch) (?:the |its |their )?(?:file ?)?names?|tukar nama|ubah nama|namakan)\b|பெயர்? ?மாற்ற|பெயரை மாற்று", How)] private static partial Regex NewName();
+    /// <summary>Words that say: the old one may go.</summary>
+    [GeneratedRegex(@"\b(?:overwrite|over-write|replace (?:it|that|this|the (?:file|old|whole|existing|content)|its? content)|rewrite|re-write|write (?:\p{L}+ ){0,4}(?:anew|again|new)|start (?:over|again|anew)|from scratch|new version|redo|tulis semula|ganti(?:kan)?(?: fail| yang lama)?|timpa)\b|மீண்டும் எழுது", How)] private static partial Regex Again();
+    [GeneratedRegex(@"\b(?:add|append|insert|tambah\w*|masukkan|also put|include)\b|சேர்", How)] private static partial Regex Adds();
     [GeneratedRegex(@"does not exist|not found|outside the folders|no number \d+ in|not stand in the file|more than once|He asked to|He wrote|is another one")] private static partial Regex Astray();
     [GeneratedRegex(@"\b(?:all|every|each|everything|whole|entire|any|others?|rest|similar|like|semua|setiap|segala|lain)\b|எல்லா|அனைத்து|மற்ற", How)] private static partial Regex Many();
     [GeneratedRegex(@"^\s*(?:what|when|where|who|whom|whose|which|why|how|is|are|was|were|do|does|did|has|have|apa\w*|bila\w*|siapa\w*|mana|berapa\w*|kenapa|ada\w*)\b", How)] private static partial Regex Asking();

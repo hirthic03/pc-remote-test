@@ -312,11 +312,14 @@ public sealed class AgentTests : IDisposable
     [Fact]
     public async Task What_was_taken_back_is_not_done_once_more()
     {
-        var (brain, tools, steps, answer) = await AskAsync("Undo that please", [Box("change"), Act("undo"), "It is back.", Act("delete_items", """{"items":"documents/a.txt"}""")]);
+        var (brain, tools, steps, answer) = await AskAsync("Bring back what you have just changed", [Box("change"), Act("undo"), "It is back.", Act("delete_items", """{"items":"documents/a.txt"}""")]);
         Assert.Empty(tools.Did);
         Assert.Single(steps);
         Assert.Equal("It is back.", answer);
         Assert.Equal(3, brain.Asked.Count);
+        // In plain words no AI is asked at all.
+        (brain, tools, steps, answer) = await AskAsync("Undo that please", [Act("delete_items", """{"items":"documents/a.txt"}""")]);
+        Assert.Empty(brain.Asked); Assert.Empty(tools.Did); Assert.Single(steps); Assert.Equal("That was not done: Nothing was changed in this chat that could be undone.", answer);
     }
 
     [Fact]
@@ -789,7 +792,7 @@ public sealed class AgentTests : IDisposable
 
     [Theory]
     [InlineData("Tidy up my Downloads folder. Don't delete anything.", "delete_items", """{"items":"downloads/a.txt"}""")]
-    [InlineData("Move the bills into Bills but do not rename a.txt, and never close Chrome", "close_program", """{"name":"Chrome"}""")]
+    [InlineData("Tidy up the bills but do not rename anything, and never close Chrome", "close_program", """{"name":"Chrome"}""")]
     [InlineData("Kemas folder Downloads. Jangan padam apa-apa.", "delete_items", """{"items":"downloads/a.txt"}""")]
     [InlineData("Only read the lease and don't change anything", "write_file", """{"file":"documents/x.txt","text":"x"}""")]
     public async Task What_he_forbade_is_never_done_and_he_is_not_even_asked(string message, string tool, string args)
@@ -840,12 +843,12 @@ public sealed class AgentTests : IDisposable
     public async Task A_message_with_several_things_is_worked_through_one_by_one_and_counted_by_code()
     {
         var (brain, did, answer) = await OrderAsync("1. Make a folder Bills 2027 on my desktop\n2. Copy lease.pdf into it\n3. How much is the rent?",
-            [Box("change"), Act("make_folder", """{"folder":"desktop/Bills 2027"}"""), Act("answer"), "The folder was made.", Box("change"), Act("copy_items", """{"items":"documents/lease.pdf","to":"desktop/Bills 2027"}"""), Act("answer"), "The lease was copied.", Box("files"), Act("read_file", """{"file":"documents/lease.pdf"}"""), Act("answer"), "The rent is RM 4,800 a month."],
+            [Box("change"), Act("make_folder", """{"folder":"desktop/Bills 2027"}"""), Act("answer"), "The folder was made.", Act("copy_items", """{"items":"documents/lease.pdf","to":"desktop/Bills 2027"}"""), Act("answer"), "The lease was copied.", Box("files"), Act("read_file", """{"file":"documents/lease.pdf"}"""), Act("answer"), "The rent is RM 4,800 a month."],
             c => c.Tool.Name == "read_file" ? "Rent: RM 4,800 a month" : "");
         Assert.Equal(["make_folder desktop/Bills 2027", "copy_items documents/lease.pdf desktop/Bills 2027"], did); Assert.Equal(["done", "done", "done"], States); Assert.Empty(_asks);
         Assert.StartsWith("**All 3 done.**", answer); Assert.Contains("**2. Copy lease.pdf into it** ✓\nThe lease was copied.", answer); Assert.Contains("RM 4,800", answer);
         // The AI sees one thing at a time, with what came before it.
-        Assert.EndsWith("2. Copy lease.pdf into it", brain.Asked[4].Rest.Split("Newest message: ")[0].Contains("1. Make a folder", StringComparison.Ordinal) ? "2. Copy lease.pdf into it" : ""); Assert.Contains("Newest message: Copy lease.pdf into it<", brain.Asked[4].Rest, StringComparison.Ordinal); Assert.Contains("The folder was made.", brain.Asked[5].Rest, StringComparison.Ordinal);
+        Assert.DoesNotContain("How much is the rent", brain.Asked[4].Rest, StringComparison.Ordinal); Assert.DoesNotContain("one after the other", brain.Asked[4].Rest, StringComparison.Ordinal); Assert.Contains("Copy lease.pdf into it<", brain.Asked[4].Rest, StringComparison.Ordinal); Assert.Contains("The folder was made.", brain.Asked[5].Rest, StringComparison.Ordinal);
         // The phone sees the list move on.
         var lists = _events.Where(e => e.Kind == "tasks").Select(e => string.Join(' ', e.Data!.AsArray().Select(t => t!["state"]!.ToString()))).ToList(); Assert.Equal(["waiting waiting waiting", "doing waiting waiting", "done waiting waiting", "done doing waiting", "done done waiting", "done done doing", "done done done"], lists);
         Assert.Equal(1, _proof!["found"]!.GetValue<int>()); Assert.Equal("Rent: RM 4,800 a month", _proof["lines"]![0]!["text"]!.GetValue<string>());

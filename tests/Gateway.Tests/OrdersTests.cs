@@ -60,6 +60,12 @@ public sealed class OrdersTests
     [InlineData("Delete the drafts. Don't forget the ones in Downloads.", null)]
     public void What_must_not_happen_is_a_limit_and_no_order(string message, string? limit) => Assert.Equal(limit is null ? [] : [limit], Orders.Of(message).Limits);
 
+    [Theory]
+    [InlineData("Do these things for me please:")] [InlineData("Hi, please do these:")] [InlineData("Do these things please:")] [InlineData("Please do the following tasks:")] [InlineData("Things to do today:")] [InlineData("Tolong buat perkara berikut:")] [InlineData("Can you do these for me:")] [InlineData("Tasks:")] [InlineData("I need you to do these things now:")]
+    public void A_heading_above_a_list_is_nothing_to_do(string heading) => Assert.Equal(["Copy a.txt to my desktop", "Rename b.txt to c.txt"], Cut($"{heading}\n1. Copy a.txt to my desktop\n2. Rename b.txt to c.txt"));
+    [Fact]
+    public void But_a_heading_that_says_what_to_do_is_kept() => Assert.Contains("Delete these files", Cut("Delete these files:\n- a.txt\n- b.txt")[0]);
+
     [Fact]
     public void Nothing_gets_lost_in_a_long_message()
     {

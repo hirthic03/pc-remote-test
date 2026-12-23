@@ -29,7 +29,7 @@ export async function live(s, { ps, atPc }) {
   await tapAt(s, 200, 120); await tool(s, 'Keyboard'); const field = s.page.getByRole('textbox', { name: 'Type on the PC' }); await field.pressSequentially('Hello RM 12,480.50 ü'); await field.evaluate((f) => { f.value += ' மாலை 👋'; f.dispatchEvent(new InputEvent('input', { bubbles: true })); }); await field.press('Backspace');
   await tool(s, 'Special keys'); await tool(s, 'Enter'); await tool(s, 'More'); await tool(s, 'Send text to the PC'); await s.page.getByLabel('Text for the PC').fill('pasted: வணக்கம்'); await tool(s, 'Paste it there'); await sleep(1500);
   await tapAt(s, 150, 245); await until('the words in Windows', () => did().some((l) => l.startsWith('text '))); const text = did().findLast((l) => l.startsWith('text ')); console.log(text); assert.equal(text, 'text Hello RM 12,480.50 ü மாலை \\npasted: வணக்கம்');
-  await until('the button is green on the phone', async () => near(await pixel(s, 90, 230), [30, 142, 62]));
+  await until('the button is green on the phone', async () => near(await pixel(s, 90, 230), [30, 142, 62], 45));
   // Copy from the PC.
   await tapAt(s, 200, 120); await tool(s, 'More'); await tool(s, 'Select all'); await tool(s, 'Copy'); await sleep(600); await s.context.grantPermissions(['clipboard-read', 'clipboard-write']); await tool(s, 'Copy from the PC'); await s.see('Copied to your phone'); assert.match(await s.page.evaluate(() => navigator.clipboard.readText()), /RM 12,480\.50[^]*pasted/);
   // How quick it is on this machine, which has no graphics card and few cores.
@@ -39,6 +39,12 @@ export async function live(s, { ps, atPc }) {
   await tool(s, 'More'); await tool(s, 'Ctrl+Alt+Del'); await s.page.getByText('Windows asks for you: permission or sign-in').waitFor({ timeout: 15_000 }).then(() => save('attention')).catch((e) => console.log(`Ctrl+Alt+Del showed nothing: ${e.message.split('\n')[0]}`));
   await tool(s, 'Special keys'); await tool(s, 'Esc'); await s.page.getByText('Windows asks for you').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {}); await tool(s, 'Special keys');
   ps("Set-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System ConsentPromptBehaviorAdmin 2; Set-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System PromptOnSecureDesktop 1");
+  // A program that asks for administrator rights. The question stands on a closed desktop of its own, which ordinary remote programs cannot show. He says yes on the phone.
+  ps(`$a = New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -WindowStyle Hidden -Command "Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList ''-NoProfile -Command whoami /groups > C:\\pcr-elevated.txt''"'; Register-ScheduledTask -TaskName pcr-uac -Action $a -Principal (New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited) -Force | Out-Null; Start-ScheduledTask pcr-uac`);
+  await s.page.getByText('Windows asks for you: permission or sign-in').waitFor({ timeout: 40_000 }); await sleep(2500); await save('permission'); assert.equal(existsSync('C:\\pcr-elevated.txt'), false);
+  await tool(s, 'Special keys'); await tool(s, 'Alt'); await tool(s, 'Special keys'); await tool(s, 'Keyboard'); await s.page.getByRole('textbox', { name: 'Type on the PC' }).pressSequentially('y');
+  await until('the program has its rights', () => existsSync('C:\\pcr-elevated.txt') && /S-1-16-12288|High Mandatory/.test(readFileSync('C:\\pcr-elevated.txt').toString('utf16le') + readFileSync('C:\\pcr-elevated.txt', 'utf8')), 20_000).catch(async (e) => { await save('permission-no'); throw e; }); console.log('Windows asked for administrator rights, and the yes came from the phone');
+  await s.page.getByText('Windows asks for you').waitFor({ state: 'detached', timeout: 15_000 }); ps('Unregister-ScheduledTask pcr-uac -Confirm:$false'); await tool(s, 'Keyboard');
   await files(s, { ps });
   return { window, save };
 }

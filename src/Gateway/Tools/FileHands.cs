@@ -89,6 +89,25 @@ public sealed class FileHands(PathRules rules, string store, TimeProvider time)
                 lines.Add(replace.Length == 0 ? "and put nothing in its place" : $"Put in its place:\n{Short(replace)}");
                 break;
             }
+            case "add_to_file":
+            {
+                var p = Exists(c.Text("file")!, folders: false);
+                var (text, start) = (c.Text("text")!, c.Text("where") == "start");
+                if (new FileInfo(p).Length > 20_000_000) throw new RefusedException("That file is too large to edit.");
+                byte[] old; using (var s = rules.Open(p)) { old = new byte[s.Length]; s.ReadExactly(old); }
+                var kind = Path.GetExtension(p).ToLowerInvariant();
+                if (kind == ".xlsx" && start) throw new RefusedException("In an Excel file new rows go below the last one.");
+                var content = kind switch
+                {
+                    ".docx" => OfficeWriter.AddToWord(old, text, start),
+                    ".xlsx" => OfficeWriter.AddRows(old, text, c.Text("sheet")),
+                    var e when !Writable.Contains(e) => throw new RefusedException($"Files of the kind {e} are not edited by the AI."),
+                    _ => AddText(old, text, start),
+                };
+                Put(steps, lines, id, p, content, $"Change {p} (the old version is kept)");
+                lines.Add($"Add at the {(start ? "beginning" : "end")}:\n{Short(text)}");
+                break;
+            }
             case "move_items" or "copy_items" or "delete_items":
             {
                 var items = Items(c);
@@ -266,15 +285,31 @@ public sealed class FileHands(PathRules rules, string store, TimeProvider time)
         return Convert.ToHexStringLower(h.GetHashAndReset());
     }
 
-    private static byte[] EditText(byte[] old, string find, string replace)
+    /// <summary>The words of a text file, with the mark at its beginning and the kind of its line ends. The file keeps both.</summary>
+    private static (string Text, bool Mark, string Ends) Plainly(byte[] old)
     {
         var bom = old.AsSpan().StartsWith<byte>([0xEF, 0xBB, 0xBF]);
         string text;
         try { text = new UTF8Encoding(false, true).GetString(bom ? old.AsSpan(3) : old); }
         catch (DecoderFallbackException) { throw new RefusedException("This file is written in an old way that cannot be edited safely."); }
         if (text.Contains('\0', StringComparison.Ordinal)) throw new RefusedException("This file is written in a way that cannot be edited safely.");
+        return (text, bom, text.Contains("\r\n", StringComparison.Ordinal) || OperatingSystem.IsWindows() && !text.Contains('\n', StringComparison.Ordinal) ? "\r\n" : "\n");
+    }
+
+    private static byte[] AddText(byte[] old, string more, bool start)
+    {
+        var (text, bom, ends) = Plainly(old);
+        more = more.ReplaceLineEndings("\n").Trim('\n').ReplaceLineEndings(ends);
+        // The new words always get lines of their own, and what stood there stays exactly as it was.
+        var whole = text.Length == 0 ? more + ends : start ? more + ends + text : text.EndsWith('\n') ? text + more + ends : text + ends + more;
+        var bytes = new UTF8Encoding(false).GetBytes(whole);
+        return bom ? [0xEF, 0xBB, 0xBF, .. bytes] : bytes;
+    }
+
+    private static byte[] EditText(byte[] old, string find, string replace)
+    {
         // The model sees and writes plain line ends. The file keeps its own.
-        var ends = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var (text, bom, ends) = Plainly(old);
         (find, replace) = (find.ReplaceLineEndings(ends), replace.ReplaceLineEndings(ends));
         var at = text.IndexOf(find, StringComparison.Ordinal);
         if (at < 0) throw new RefusedException("The words to take out do not stand in the file exactly like that. Read the file and copy them letter by letter.");

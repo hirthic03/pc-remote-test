@@ -77,6 +77,11 @@ public sealed class HandsService(AppPaths paths, TimeProvider time, ILogger<Hand
                     return new JsonObject { ["undone"] = undone, ["left"] = new JsonArray([.. left.Select(l => (JsonNode)l)]) };
                 }
                 case "piece": return Piece(body);
+                case "exact":
+                {
+                    var (hits, whole) = _files.Exact(body["name"]?.GetValue<string>() ?? "", body["folder"]?.GetValue<string>(), stop);
+                    return new JsonObject { ["whole"] = whole, ["hits"] = new JsonArray([.. hits.Select(h => (JsonNode)new JsonObject { ["path"] = h.Path, ["folder"] = h.Folder })]) };
+                }
                 case "do": break;
                 default: throw new RefusedException("The helper does not know that.");
             }

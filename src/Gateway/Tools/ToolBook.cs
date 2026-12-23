@@ -45,10 +45,12 @@ public static class ToolBook
         new("give_file", "files", 0, "hands", false, "Handing {0} over to your phone", "hand a file over to his phone, only when he asks to send, share or download a file", new Arg("file", "item", true, "a number or a path")),
 
         new("make_folder", "change", 1, "hands", false, "Making the folder {0}", "make a new folder", new Arg("folder", "place", true, "where, such as documents/Offers 2027")),
-        new("write_file", "change", 1, "hands", false, "Writing {0}", "write a new text, Word (.docx) or Excel (.xlsx) file", new Arg("file", "place", true, "where, with its ending, such as documents/letter.docx"),
+        new("write_file", "change", 1, "hands", false, "Writing {0}", "write a new text, Word (.docx) or Excel (.xlsx) file. Never for a file that is there already", new Arg("file", "place", true, "where, with its ending, such as documents/letter.docx"),
             new Arg("text", "text", true, "the whole content. In Word # makes a heading and - a point. In Excel one line is one row, with | between the cells")),
         new("edit_file", "change", 1, "hands", false, "Changing {0}", "change words in a text or Word file. Read it first", new Arg("file", "item", true, "a number or a path"), new Arg("find", "text", true, "the exact words to take out, long enough to stand there only once"),
             new Arg("replace", "text", false, "the words to put there")),
+        new("add_to_file", "change", 1, "hands", false, "Adding to {0}", "add lines to a text or Word file, or rows to an Excel file. What stands there stays", new Arg("file", "item", true, "a number or a path"), new Arg("text", "text", true, "only the new lines. In Excel one line is one row, with | between the cells"),
+            new Arg("where", "end|start", false, "end if not given"), new Arg("sheet", "text", false, "for Excel, the name of the sheet")),
         new("move_items", "change", 1, "hands", false, "Moving {0} to {1}", "move files or folders, or give one a new name", new Arg("items", "items", true, "one number, a list of numbers like [2,3], or a path"), new Arg("to", "place", true, "the folder to put them in, or the new path of one thing")),
         new("copy_items", "change", 1, "hands", false, "Copying {0} to {1}", "copy files or folders", new Arg("items", "items", true, "one number, a list of numbers, or a path"), new Arg("to", "place", true, "the folder to put them in, or the new path of one thing")),
         new("delete_items", "change", 2, "hands", false, "Deleting {0}", "delete files or folders. They can be brought back", new Arg("items", "items", true, "one number, a list of numbers, or a path")),

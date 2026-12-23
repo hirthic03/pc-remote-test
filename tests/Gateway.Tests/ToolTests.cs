@@ -230,7 +230,7 @@ public sealed class ToolTests : IDisposable
             """{"tool":"read_file","args":{"file":"a","part":"two"}}""", """{"tool":"read_file","args":{"file":"a","as":"admin"}}""", """{"tool":"list_programs","args":{"sort":"color"}}""", """{"tool":"find_files","args":{"words":5}}""" })
             Assert.Throws<RefusedException>(() => Do(bad));
         Assert.Equal(ToolBook.All.Count, ToolBook.All.Select(t => t.Name).Distinct().Count());
-        Assert.All(ToolBook.Boxes.Keys, b => Assert.InRange(ToolBook.All.Count(t => t.In(b)), 1, 11));
+        Assert.All(ToolBook.Boxes.Keys, b => Assert.InRange(ToolBook.All.Count(t => t.In(b)), 1, 12));
         Assert.All(ToolBook.All, t => { Assert.All(t.Box.Split(' '), b => Assert.Contains(b, ToolBook.Boxes.Keys)); Assert.Contains(t.Where, new[] { "gateway", "hands", "admin" });  Assert.True(t.Level < 3 || t.Where == "admin"); });
     }
 

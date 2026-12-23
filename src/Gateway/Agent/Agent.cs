@@ -97,7 +97,9 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         var brain = await lanes.PickAsync(wantMain: true, turn.State, stop);
         if (Prompt.Tokens(lines[^1].Text) > brain.Context - 5400) turn.Stop("Your message is longer than the AI on the PC can read at once. It read the beginning and the end of it, and not the middle");
         if (Hard.Wished(lines[^1].Text)) lines = [.. lines.SkipLast(1), lines[^1] with { Text = Hard.Plain(lines[^1].Text) }];
-        var box = await RouteAsync(turn, lines, stop);
+        // An order in plain words needs no AI at all. It is quicker, and it cannot be misunderstood.
+        if (await DirectAsync(turn, lines, limits, trouble, stop) is { } done) return done;
+        var box = Sorted(lines[^1].Text) ?? await RouteAsync(turn, lines, stop);
         if (box == "talk")
         {
             if (await talker.WorkAsync(turn, lines, stop, mayLook: true))
@@ -151,6 +153,15 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             return said.ToString();
         }
         catch (ModelException) { return null; }
+    }
+
+    /// <summary>Something is to be done to a file or a folder that he names. Then code knows which tools are needed, and the AI is not asked. Null when it is not that clear.</summary>
+    private static string? Sorted(string order)
+    {
+        if (order.Contains('?', StringComparison.Ordinal)) return null;
+        var wish = Wishes.Of(order);
+        const Wish Files = Wish.Delete | Wish.Move | Wish.Copy | Wish.Folder | Wish.Write | Wish.Edit;
+        return (wish & Files) != 0 && (wish & (Wish.Click | Wish.Windows | Wish.Script | Wish.Look | Wish.Give | Wish.Open | Wish.Close)) == 0 && Watch.Names(order).Any(Path.HasExtension) ? "change" : null;
     }
 
     private async Task<string> RouteAsync(TurnContext turn, IReadOnlyList<ChatLine> lines, CancellationToken stop)
@@ -230,6 +241,25 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             await AnswerAsync(stop);
         }
 
+        /// <summary>One deed that code has worked out, through the same watcher, rules and taps as every other. Returns why it was not done, or null.</summary>
+        public async Task<string?> DoAsync(string tool, JsonObject args, CancellationToken stop)
+        {
+            var stopped = turn.Stopped.Count;
+            await ActAsync(new JsonObject { ["tool"] = tool, ["args"] = args }, 2400, stop);
+            var last = _lines[^1];
+            var result = JsonNode.Parse(last.Data ?? "{}")?["result"]?.GetValue<string>() ?? "";
+            if (!result.StartsWith("Not done", StringComparison.Ordinal) && !result.StartsWith("It is not known", StringComparison.Ordinal)) return null;
+            // What the watcher tells him, and not what it tells an AI.
+            if (turn.Stopped.Count > stopped) return turn.Stopped[^1];
+            return last.Text.IndexOf(": ", StringComparison.Ordinal) is > 0 and var at ? last.Text[(at + 2)..] : last.Text;
+        }
+        /// <summary>Things whose names are close to what he wrote, at most five.</summary>
+        public async Task<IReadOnlyList<string>> NearAsync(string words, CancellationToken stop)
+        {
+            await ActAsync(new JsonObject { ["tool"] = "find_files", ["args"] = new JsonObject { ["words"] = words } }, 2400, stop);
+            return [.. _items.Values.TakeLast(12).Select(p => p.TrimEnd('/', '\\').Split('/', '\\')[^1]).Distinct(StringComparer.OrdinalIgnoreCase).Take(5)];
+        }
+
         private bool _again;
         private string? _compared;
 
@@ -300,9 +330,10 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
                 return;
             }
             var careful = verdict.Say == May.Ask ? verdict.Why : null;
-            var o = await agent.Doing.DoAsync(turn, call, _outside, first, room, stop, doubt, careful, verdict.Sure);
+            var over = _watch.Anew(call, _lines);
+            var o = await agent.Doing.DoAsync(turn, call, _outside, first, room, stop, doubt, careful, verdict.Sure, over);
             // Only when there is no such place: the same path with another year in it may be a real one.
-            if (o.Result.StartsWith("Not done.", StringComparison.Ordinal) && Missing.Any(m => o.Result.Contains(m, StringComparison.Ordinal)) && Mended(call) is { } right) o = await agent.Doing.DoAsync(turn, call = right, _outside, first, room, stop, doubt, careful, verdict.Sure);
+            if (o.Result.StartsWith("Not done.", StringComparison.Ordinal) && Missing.Any(m => o.Result.Contains(m, StringComparison.Ordinal)) && Mended(call) is { } right) o = await agent.Doing.DoAsync(turn, call = right, _outside, first, room, stop, doubt, careful, verdict.Sure, over);
             _watch.Did(call, o);
             if (o.Result.StartsWith("Not done.", StringComparison.Ordinal)) { _refused++; if (call.Tool.Level > 0) _refusedChange++; }
             if (_onlyLooks && o.Result.Contains("closed to the AI", StringComparison.Ordinal) && Text(call) is { Length: > 3 } wish && !Question.Contains(wish, StringComparison.OrdinalIgnoreCase) && ReadOf(wish)) _ordered = true;

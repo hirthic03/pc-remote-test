@@ -66,7 +66,7 @@ on('several things at once: one card, one yes, one undo, and "undo that" works i
 on('deleted things come back, and a changed file is not run over', async (s) => {
   writeFileSync(doc(s, 'old.txt'), 'precious'); await s.addPhone('chat');
   s.ai([{ if: '.', say: 'Deleted.' }], { boxes: BOX, acts: [{ if: 'Done:', say: act('answer') }, { if: '.', say: act('delete_items', { items: 'documents/old.txt' }) }] });
-  await say(s, 'delete old.txt'); await card(s).waitFor({ timeout: 20_000 }); assert.match(await card(s).innerText(), /can be brought back/); await s.tap('Yes, do it'); await s.see('Deleted.'); await idle(s); assert.equal(existsSync(doc(s, 'old.txt')), false);
+  await say(s, 'get rid of old.txt'); await card(s).waitFor({ timeout: 20_000 }); assert.match(await card(s).innerText(), /can be brought back/); await s.tap('Yes, do it'); await s.see('Deleted.'); await idle(s); assert.equal(existsSync(doc(s, 'old.txt')), false);
   writeFileSync(doc(s, 'old.txt'), 'something newer'); await s.tap('Undo'); await s.see(/Partly undone/); assert.equal(readFileSync(doc(s, 'old.txt'), 'utf8'), 'something newer');
 });
 
