@@ -114,7 +114,7 @@ public sealed class FileEyes(PathRules rules, Func<string, CancellationToken, Ta
             (hits, some, looked, whole) = await LookInsideAsync(need, each, null, stop);
             where = $"Nothing in {PathRules.Cut(folder)}, but elsewhere: ";
         }
-        if (hits.Count == 0 && some.Count == 0) return new Seen($"No file holds \"{need}\". {looked} files were looked into.{Part(whole)} Scans, pictures and closed files cannot be searched.", [], "nothing found");
+        if (hits.Count == 0 && some.Count == 0) return new Seen($"No file holds \"{need}\". {looked} files were looked into.{Part(whole)} Scans, pictures and closed files cannot be searched.{Shut(need)}", [], "nothing found");
         var b = new StringBuilder(hits.Count > 0 ? $"{where}{hits.Count} files hold \"{need}\", newest first.{(whole ? "" : " There may be more.")}\n"
             : $"No file holds \"{need}\" just like that. These hold some of the words, the best first:\n");
         var items = new List<string>();
@@ -127,6 +127,9 @@ public sealed class FileEyes(PathRules rules, Func<string, CancellationToken, Ta
         }
         return new Seen(b.ToString().TrimEnd(), items, hits.Count > 0 ? $"{hits.Count} files" : $"some of the words in {items.Count} files");
     }
+
+    /// <summary>"It was not found" would not be the truth about a file that the AI may not even see.</summary>
+    private static string Shut(string words) => PathRules.SoundsClosed(words) ? $" Files called like \"{PathRules.Cut(words)}\" are closed to the AI and never shown here, so nobody can tell from this whether there is one. Tell him that, and that he himself can reach such a file on the page Files. Do not say that there is none." : "";
 
     /// <summary>Everything that is called exactly so, with or without its ending. For a wish in which he names a thing himself: then no other one may be taken, however similar.</summary>
     /// <returns>Whole is false when the search took too long, so there may be more.</returns>
@@ -174,7 +177,7 @@ public sealed class FileEyes(PathRules rules, Func<string, CancellationToken, Ta
         var list = found.DistinctBy(f => f.FullName).OrderByDescending(f => f.LastWriteTimeUtc).ToList();
         if (list.Count == 0 && folder is null && some.Count > 0)
             return Rows([.. some.DistinctBy(f => f.File.FullName).OrderByDescending(f => f.Count).ThenByDescending(f => f.File.LastWriteTimeUtc).Take(12).Select(f => f.File)], new StringBuilder("No name has all these words. These have some of them, the best first:\n"), first, room, $"some of the words in {Math.Min(12, some.Count)} names");
-        if (list.Count == 0) return new Seen($"Nothing has \"{string.Join(' ', need)}\" in its name{(folder is null ? "" : " there")}.{Part(whole)} Try fewer or other words, or find_text to look inside files.", [], "nothing found");
+        if (list.Count == 0) return new Seen($"Nothing has \"{string.Join(' ', need)}\" in its name{(folder is null ? "" : " there")}.{Part(whole)} Try fewer or other words, or find_text to look inside files.{Shut(string.Join(' ', need))}", [], "nothing found");
         var text = new StringBuilder($"{list.Count} found, newest first.{Part(whole)}\n");
         return Rows(list, text, first, room, $"{list.Count} found");
     }

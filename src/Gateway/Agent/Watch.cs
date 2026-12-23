@@ -13,6 +13,10 @@ internal sealed record Verdict(May Say, string Why = "", string Told = "", bool 
     public static readonly Verdict Fine = new(May.Go);
 }
 
+/// <summary>Where a click or a key goes to.</summary>
+/// <param name="Window">All that is known of the window: its title and its program.</param>
+internal sealed record Aim(string Window);
+
 /// <summary>
 /// Watches the AI at every step. Before it changes anything, this compares the deed with his own words: did he ask for this kind of thing, for this very file, and did he not forbid it?
 /// It is plain code and no second AI, so nothing that stands in a file or a window can talk it round. What it cannot judge, it asks him.
@@ -51,7 +55,8 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
 
     /// <param name="known">The files and folders that the tools have named so far.</param>
     /// <param name="read">Words were read that others may have written, not only names of files.</param>
-    public Verdict On(ToolCall call, IReadOnlyCollection<string> known, bool read = false)
+    /// <param name="aim">For clicks and keys: the window.</param>
+    public Verdict On(ToolCall call, IReadOnlyCollection<string> known, bool read = false, Aim? aim = null)
     {
         var name = call.Tool.Name;
         var (kind, enough) = Of(name);
@@ -71,6 +76,7 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
             return new Verdict(May.Ask, $"You also wrote: “{words}” Look closely whether this fits.");
         }
 
+        if (kind == Wish.Click && Elsewhere(call, aim) is { } astray) return astray;
         if (_carried.Contains(Key(call))) return new Verdict(May.No, "It is done already.", "That was done already, and once is what he asked for. Go on with what is still missing, or use answer.");
 
         // He wants a certain file, or something done to his files. A script works on copies and puts what it makes into a folder of its own, so that would be something else.
@@ -129,6 +135,46 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
         return all & Wish.Change;
     }
 
+    // ------------------------------------------------------------------ the right window
+
+    private readonly Dictionary<string, int> _pressed = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Clicks and keys go where he said, or nowhere. The small model once looked for his bank window, found none, and pressed "down" seven times in his mail.</summary>
+    private Verdict? Elsewhere(ToolCall call, Aim? aim)
+    {
+        if (trouble.LastOrDefault(AgentPrompts.SpeaksOfScreen) is { } gone) return new Verdict(May.No, $"“{Cut(gone)}” was not done before this.", $"\"{Cut(gone)}\" was not done, so nothing is clicked or pressed after it. Use answer and say so.");
+        var said = Spoken(order) is { Count: > 0 } own ? own : before.LastOrDefault(l => l.Who == "you") is { } last ? Spoken(last.Text) : [];
+        if (said.Count > 0 && aim is { Window.Length: > 0 } && !said.Any(w => Fits(w, aim.Window)))
+            return new Verdict(May.No, $"You spoke of “{said[0]}”, and this is the window “{Cut(aim.Window.Split('\n')[0])}”.", $"He spoke of \"{said[0]}\", and this is another window. Click, press and type nowhere else. If his window is not open, use answer and say so.");
+        if (call.Tool.Name != "press_key" || call.Text("key") is not { } key) return null;
+        if (_pressed.GetValueOrDefault(Key(call)) >= 3 && !Often().IsMatch(order)) return new Verdict(May.No, "That key was pressed three times already.", "That key was pressed three times already and does not help. Do something else, or use answer and say what is not done.");
+        if (!Meant(key).IsMatch(order))
+            return _warned.Add("key " + key) ? new Verdict(May.No, $"You did not ask for the key “{key}”.", $"He did not ask for the key \"{key}\". Do only what he asked for: \"{Cut(order)}\" If that button or field is not there, use answer and say so.") : new Verdict(May.Ask, $"You did not ask for the key “{key}”.");
+        return null;
+    }
+
+    /// <summary>The windows and programs that he names: "bank" in "look into my bank window", "Excel" in "type it into Excel".</summary>
+    internal static List<string> Spoken(string text)
+    {
+        var all = new List<string>();
+        foreach (Match m in WindowOf().Matches(text))
+        {
+            // Back from the word "window" to the first small word.
+            foreach (var w in m.Groups["w"].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Reverse())
+            {
+                var bare = w.Trim(',', '.', '"', '“', '”', '\'', '(', ')');
+                if (bare.Length == 0 || AgentPrompts.IsSmallWord(bare) || Wishes.Of(bare) != Wish.None || Little().IsMatch(bare)) break;
+                if (!AnyWindow().IsMatch(bare)) all.Add(bare);
+            }
+        }
+        all.AddRange(Programs().Matches(text).Select(m => m.Groups["w"].Value));
+        return [.. all.Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+    private static bool Fits(string word, string window) => window.Contains(word, StringComparison.OrdinalIgnoreCase) || word.ToLowerInvariant() switch
+    {
+        "browser" or "pelayar" or "web" or "internet" => Browsers().IsMatch(window), "mail" or "email" or "e-mail" or "emel" or "inbox" => Mails().IsMatch(window), _ => false,
+    } || word.Length >= 5 && Words().Matches(window).Any(m => Agent.Apart(m.Value.ToUpperInvariant(), word.ToUpperInvariant()) <= 2);
+
     // ------------------------------------------------------------------ the right file
 
     /// <summary>He wrote "offer 1.docx", that file was found, and the AI takes another one.</summary>
@@ -167,6 +213,7 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
     {
         // Pressing a key twice can be just what he wants.
         if (call.Tool.Level > 0 && !o.Result.StartsWith("Not done", StringComparison.Ordinal) && call.Tool.Name is not ("press_key" or "click_control" or "type_text" or "take_picture" or "run_script" or "admin_command")) _carried.Add(Key(call));
+        if (call.Tool.Name == "press_key") _pressed[Key(call)] = _pressed.GetValueOrDefault(Key(call)) + 1;
     }
 
     /// <summary>What he asked for and what is still missing when the AI wants to stop. Null when nothing is. The AI is told once.</summary>
@@ -207,6 +254,30 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
     [GeneratedRegex(@"\b(?:in|into|to|as|onto|called|named|dalam|ke|kepada|sebagai|bernama)\s+(?<n>""?[\p{L}\p{M}\d_() ~-]{1,80}\.[A-Za-z0-9]{2,5}\b)", How)] private static partial Regex Into();
     [GeneratedRegex(@"\b(?:called|named|name it|call it|with the name|bernama|namakan(?: ia)?|dengan nama)\s+(?<n>[^\n,;.!?]{2,80}?)(?=\s+(?:in|on|into|to|under|inside|at|with|and|for|dalam|di|pada|dan|ke)\b|[\n,;!?]|\.(?:\s|$)|$)", How)] private static partial Regex Called();
     [GeneratedRegex(@"\b(?:rename|re-name|new (?:file ?)?name|(?:change|switch) (?:the |its |their )?(?:file ?)?names?|tukar nama|ubah nama|namakan)\b|பெயர்? ?மாற்ற|பெயரை மாற்று", How)] private static partial Regex NewName();
+    [GeneratedRegex(@"(?<w>(?:[\p{L}\p{M}\d.&'’_""“”-]+\s+){1,5})(?:windows?|apps?|applications?|dialogue?|tabs?|programs?|programmes?)\b|\b(?:tetingkap|aplikasi|program)\s+(?<w>[\p{L}\d.&_-]+)", How)] private static partial Regex WindowOf();
+    [GeneratedRegex(@"\b(?:in|into|inside|on|to|from|dalam|di|ke)\s+(?:(?:my|the|an?|open)\s+)*(?<w>excel|word|powerpoint|notepad|chrome|edge|firefox|brave|opera|outlook|whatsapp|telegram|teams|zoom|slack|discord|gmail|zoho|calculator|paint)\b", How)] private static partial Regex Programs();
+    [GeneratedRegex(@"^(?:into|onto|inside|at|by|if|then|also|now|just|here|look|go|ok(?:ay)?|yes|no|its|his|her|their|your|these|those|every|each|some|di|ke|se)$", How)] private static partial Regex Little();
+    /// <summary>Words that name no certain window.</summary>
+    [GeneratedRegex(@"^(?:open|opened|front|current|active|other|others|top|first|second|third|last|same|new|main|small|big|large|whole|next|previous|right|left|correct|pop-?up|single|only|two|three|terbuka|semua|lain|pertama|kedua|ini|itu|saya)$", How)] private static partial Regex AnyWindow();
+    [GeneratedRegex(@"chrome|edge|firefox|brave|opera|browser", How)] private static partial Regex Browsers();
+    [GeneratedRegex(@"mail|outlook|inbox|thunderbird", How)] private static partial Regex Mails();
+    [GeneratedRegex(@"[\p{L}\p{M}\d]+")] private static partial Regex Words();
+    [GeneratedRegex(@"\b(?:times|twice|until|till|scroll\w*|again|keep|repeat\w*|\d+|four|five|six|seven|eight|nine|ten|kali|sehingga|hingga|tatal|ulang\w*)\b", How)] private static partial Regex Often();
+    private static Regex Meant(string key) => key.ToLowerInvariant() switch
+    {
+        "enter" => KeyEnter(), "escape" => KeyEscape(), "tab" => KeyTab(), "space" => KeySpace(), "f5" => KeyFresh(), "ctrl+s" => KeySave(), "ctrl+z" => KeyBack(), "ctrl+a" => KeyAll(), "ctrl+f" => KeyFind(), "ctrl+p" => KeyPrint(), _ => KeyWay(),
+    };
+    [GeneratedRegex(@"\b(?:enter|return|submit|send|confirm|ok(?:ay)?|search|go|new line|next line|hantar|cari|sahkan)\b|அனுப்பு", How)] private static partial Regex KeyEnter();
+    [GeneratedRegex(@"\b(?:esc|escape|cancel|close|dismiss|leave|exit|batal|tutup|keluar)\b|மூடு|ரத்து", How)] private static partial Regex KeyEscape();
+    [GeneratedRegex(@"\btab\b|\bnext (?:field|box|cell)\b", How)] private static partial Regex KeyTab();
+    [GeneratedRegex(@"\b(?:space(?: ?bar)?|play|pause|tick|main|jeda)\b", How)] private static partial Regex KeySpace();
+    [GeneratedRegex(@"\b(?:f5|refresh|reload|muat semula|segar\w*)\b", How)] private static partial Regex KeyFresh();
+    [GeneratedRegex(@"\b(?:save|ctrl|control|simpan)\b|சேமி", How)] private static partial Regex KeySave();
+    [GeneratedRegex(@"\b(?:undo|ctrl|control|back|batal)\b", How)] private static partial Regex KeyBack();
+    [GeneratedRegex(@"\b(?:all|everything|ctrl|control|semua)\b", How)] private static partial Regex KeyAll();
+    [GeneratedRegex(@"\b(?:find|search|ctrl|control|cari)\b", How)] private static partial Regex KeyFind();
+    [GeneratedRegex(@"\b(?:print|ctrl|control|cetak)\b", How)] private static partial Regex KeyPrint();
+    [GeneratedRegex(@"\b(?:scroll\w*|page|down|up|left|right|top|bottom|next|previous|arrows?|start|end|home|beginning|tatal|bawah|atas|kiri|kanan|hujung)\b", How)] private static partial Regex KeyWay();
     /// <summary>Words that say: the old one may go.</summary>
     [GeneratedRegex(@"\b(?:overwrite|over-write|replace (?:it|that|this|the (?:file|old|whole|existing|content)|its? content)|rewrite|re-write|write (?:\p{L}+ ){0,4}(?:anew|again|new)|start (?:over|again|anew)|from scratch|new version|redo|tulis semula|ganti(?:kan)?(?: fail| yang lama)?|timpa)\b|மீண்டும் எழுது", How)] private static partial Regex Again();
     [GeneratedRegex(@"\b(?:add|append|insert|tambah\w*|masukkan|also put|include)\b|சேர்", How)] private static partial Regex Adds();

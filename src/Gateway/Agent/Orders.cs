@@ -85,6 +85,8 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
             var (first, second) = (Wishes.Of(a.Text), Wishes.Of(b.Text));
             var looks = (first & Wish.Change) == 0;
             var opens = (first & Wish.Change) == Wish.Open;
+            // "Look into my bank window and press Pay": it is pressed in that window or not at all.
+            if ((first & Wish.Look) != 0 && (first & Wish.Change & ~Wish.Open) == 0 && (second & Wish.Click) != 0 && AgentPrompts.SpeaksOfScreen(a.Text) && Watch.Spoken(b.Text).Count == 0) { parts[i] = (a.Text + " and " + b.Text, false); parts.RemoveAt(i + 1); i--; continue; }
             // He looks something up, and then says what for.
             if ((looks || opens) && (Back().IsMatch(b.Text) || looks && (second & Wish.Change) == 0 && Tells().IsMatch(b.Text) && !Tells().IsMatch(a.Text)) && !(opens && (second & Wish.Change) != 0)) { parts[i] = (a.Text + " and " + b.Text, false); parts.RemoveAt(i + 1); i--; }
         }

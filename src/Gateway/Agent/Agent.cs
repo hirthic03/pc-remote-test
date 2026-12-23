@@ -162,10 +162,12 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
     private static string? Sorted(string order)
     {
         var wish = Wishes.Of(order);
+        const Wish Files = Wish.Delete | Wish.Move | Wish.Copy | Wish.Folder | Wish.Write | Wish.Edit;
         // "Send me the lease as a file": that begins with finding it.
         if (wish.HasFlag(Wish.Give) && (wish & (Wish.Change & ~(Wish.Click | Wish.Copy | Wish.Move | Wish.Open))) == 0 && Sends().IsMatch(order)) return "files";
         if (order.Contains('?', StringComparison.Ordinal)) return null;
-        const Wish Files = Wish.Delete | Wish.Move | Wish.Copy | Wish.Folder | Wish.Write | Wish.Edit;
+        // "Look into my bank window and press Pay" begins with looking and is an order to click all the same.
+        if (Presses().IsMatch(order) && AgentPrompts.SpeaksOfScreen(order) && (wish & (Files & ~(Wish.Write | Wish.Edit) | Wish.Open | Wish.Close | Wish.Windows)) == 0) return "click";
         if ((wish & Files) == 0 || (wish & (Wish.Click | Wish.Windows | Wish.Script | Wish.Give | Wish.Open | Wish.Close)) != 0 || !Watch.Names(order).Any(Path.HasExtension)) return null;
         // "Read both offers. Then write comparison.txt" has to begin somewhere with the word of doing. "Tell me what a.txt says about the move" has not.
         return (wish & Wish.Look) == 0 || DoesIt().IsMatch(order) ? "change" : null;
@@ -174,6 +176,8 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
     [GeneratedRegex(@"(?:^|[.;,:\n]|\b(?:and|then|also|please|dan|kemudian|lalu|tolong))\s*(?:(?:and|then|also|please|after that|dan|kemudian|lepas itu|tolong),?\s+)*(?:write|create|make|save|copy|move|rename|delete|add|append|put|replace|change|update|edit|tulis|buat|simpan|salin|pindah\w*|padam|tambah|tukar|ubah)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex DoesIt();
 
     [GeneratedRegex(@"\b(?:send|download|share|transfer|hantar\w*|muat turun|kongsi)\b(?![^.!?\n]*\b(?:screen|screenshot|picture of|window|skrin|e-?mail|message|whatsapp|mesej|emel)\b)[^.!?\n]{0,80}\b(?:me|my phone|phone|telefon|saya)\b|\bdownload (?:the|my|that|it|this)\b|\bmuat turun\b|பதிவிறக்க", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Sends();
+
+    [GeneratedRegex(@"\b(?:click|double-?click|press|tap|klik|tekan)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Presses();
 
     private async Task<string> RouteAsync(TurnContext turn, IReadOnlyList<ChatLine> lines, CancellationToken stop)
     {
@@ -337,7 +341,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             var first = _items.Count == 0 ? 1 : _items.Keys.Max() + 1;
             // What it is about to write is compared before the owner is asked, so that he sees at the card what stands nowhere.
             var doubt = Checker.Invented(Checker.Written(name, call.Args), _lines, agent.Time);
-            var verdict = _watch.On(call, _items.Values, _read);
+            var verdict = _watch.On(call, _items.Values, _read, AimOf(call));
             if (verdict.Say == May.No)
             {
                 turn.Stop($"{call.Say()}. {verdict.Why}");
@@ -363,6 +367,22 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             if (Unsearched(call, _searched, Question, nothing: o.Items.Count == 0) is { } hint) data["hint"] = hint;
             _lines.Add(new ChatLine(0, "did", o.Line, default, null, data.ToJsonString()));
             turn.Did(o.Line, data);
+        }
+
+        /// <summary>The window that a click or a key goes to, with all that the tools have said about it: "Prices.xlsx - Excel (EXCEL)".</summary>
+        private Aim? AimOf(ToolCall call)
+        {
+            if (call.Tool.Name is not ("click_control" or "type_text" or "press_key")) return null;
+            var (window, control) = (call.Text("window"), call.Text("control"));
+            var all = new List<string>();
+            foreach (var d in _lines.Where(l => l.Data is not null).Select(l => JsonNode.Parse(l.Data!) as JsonObject).OfType<JsonObject>())
+            {
+                if (d["result"]?.GetValue<string>() is not { } text) continue;
+                if (d["tool"]?.GetValue<string>() == "read_window" && text.StartsWith("Window ", StringComparison.Ordinal) && (control is not null ? d["items"] is JsonArray items && items.Any(i => i?.GetValue<string>() == control) : window is not null && text.Split('\n')[0].Contains(window, StringComparison.OrdinalIgnoreCase))) all.Add(text.Split('\n')[0]);
+                else if (d["tool"]?.GetValue<string>() == "list_windows" && window is not null) all.AddRange(text.Split('\n').Where(r => r.StartsWith("- ", StringComparison.Ordinal) && r.Contains(window, StringComparison.OrdinalIgnoreCase)));
+            }
+            if (all.Count == 0 && window is not null) all.Add(window);
+            return all.Count == 0 ? null : new Aim(string.Join('\n', all.AsEnumerable().Reverse().Distinct()));
         }
 
         private readonly StringBuilder _searched = new();

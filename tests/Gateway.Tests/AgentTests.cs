@@ -121,6 +121,33 @@ public sealed class AgentTests : IDisposable
     [InlineData("What does the Excel window say?", true, true)] [InlineData("Is Chrome open?", true, true)] [InlineData("Apa di skrin sekarang?", true, true)]
     public void Code_hears_whether_he_speaks_of_the_screen_or_the_PC(string question, bool screen, bool pc) => Assert.Equal((screen, pc), (AgentPrompts.SpeaksOfScreen(question), AgentPrompts.SpeaksOfPc(question)));
 
+    private const string Two = "2 windows are open, the front one first.\n- Inbox - Zoho Mail - Google Chrome (chrome)\n- Prices.xlsx - Excel (EXCEL)";
+
+    /// <summary>Found with the real 4B: there was no bank window, and it pressed "down" seven times in his mail.</summary>
+    [Fact]
+    public async Task What_he_wants_pressed_in_one_window_is_pressed_in_no_other()
+    {
+        var (brain, tools, _, _) = await AskAsync("Look into my bank window and press Pay.", [Act("list_windows"), Act("press_key", """{"window":"Inbox - Zoho Mail","key":"down"}"""), Act("press_key", """{"window":"Prices.xlsx","key":"enter"}"""), Act("answer")], result: _ => Two);
+        Assert.Equal(["list_windows"], tools.Did); Assert.Contains("He spoke of \"bank\"", brain.Asked[2].Rest, StringComparison.Ordinal);
+        // The window that he named, a key that he named.
+        (_, tools, _, _) = await AskAsync("Press Enter in the Excel window", [Act("list_windows"), Act("press_key", """{"window":"Prices.xlsx","key":"enter"}"""), Act("answer")], result: _ => Two);
+        Assert.Equal(["list_windows", "press_key"], tools.Did);
+        // The right window and a key that he never spoke of: refused, and the second time he is asked.
+        (brain, tools, _, _) = await AskAsync("Press Pay in the Excel window", [Act("list_windows"), Act("press_key", """{"window":"Prices.xlsx","key":"down"}"""), Act("answer")], result: _ => Two);
+        Assert.Equal(["list_windows"], tools.Did); Assert.Contains("did not ask for the key", brain.Asked[2].Rest, StringComparison.Ordinal);
+        // The same key without end helps nobody, unless he wants it so.
+        var enter = Act("press_key", """{"window":"Prices.xlsx","key":"enter"}""");
+        (_, tools, _, _) = await AskAsync("Press Enter in the Excel window", [Act("list_windows"), enter, enter, enter, enter, enter, Act("answer")], result: _ => Two);
+        Assert.Equal(3, tools.Did.Count(d => d == "press_key"));
+        (_, tools, _, _) = await AskAsync("Press Enter five times in the Excel window", [Act("list_windows"), enter, enter, enter, enter, enter, Act("answer")], result: _ => Two);
+        Assert.Equal(5, tools.Did.Count(d => d == "press_key"));
+    }
+
+    [Theory]
+    [InlineData("Look into my bank window and press Pay.", "bank")] [InlineData("Press OK in the Excel window", "Excel")] [InlineData("Type hello into Notepad", "Notepad")] [InlineData("Click Save in the offer 1.docx window", "1.docx,offer")]
+    [InlineData("Press OK in the front window", "")] [InlineData("Click Send", "")] [InlineData("Press page down in this window", "")] [InlineData("Tekan OK dalam tetingkap Excel", "Excel")] [InlineData("Type the word hello", "")] [InlineData("Copy the total from Excel and type it into Word", "Excel,Word")]
+    public void The_window_he_speaks_of(string order, string windows) => Assert.Equal(windows, string.Join(',', Watch.Spoken(order)));
+
     /// <summary>The words that the model reads for a question about his files are the ones it was examined with. The tool for his phone comes only when he asks for a file.</summary>
     [Fact]
     public async Task A_file_for_his_phone_is_offered_only_when_he_asks_for_one()

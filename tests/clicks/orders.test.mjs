@@ -118,7 +118,7 @@ on('plain orders that cannot be done as he said: nothing is done, and he hears w
   const before = () => JSON.stringify([readdirSync(home(s, 'Documents')).sort(), readdirSync(home(s, 'Desktop')).sort(), readFileSync(home(s, 'Documents/a.txt'), 'utf8'), readFileSync(home(s, 'Documents/b.txt'), 'utf8')]); const was = before();
   for (const [order, why] of [
     ['Rename a.txt to c.txt', /There are 2 things called “a\.txt”, so nothing was done[^]*Documents\/a\.txt[^]*|Desktop\/a\.txt/], ['Rename b.txt to a.txt', /something called “a\.txt” in that place already/], ['Copy "offer 1.docx" to my desktop', /no file or folder called “offer 1\.docx”[^]*Similar names: [^]*offer 2\.docx/],
-    ['Delete passwords.txt', /no file or folder called “passwords\.txt”/], ['Write a file b.txt in Documents with this text: new', /a file called “b\.txt” already/], ['Delete core.txt', /That was not done/], ['undo that', /Nothing was changed in this chat/], ['Open nothing.pdf on the PC', /no file or folder called “nothing\.pdf”/],
+    ['Delete passwords.txt', /“passwords\.txt” looks like something secret[^]*page Files/], ['Write a file b.txt in Documents with this text: new', /a file called “b\.txt” already/], ['Delete core.txt', /That was not done/], ['undo that', /Nothing was changed in this chat/], ['Open nothing.pdf on the PC', /no file or folder called “nothing\.pdf”/],
   ]) { await say(s, order); await idle(s); assert.match(await last(s), why, order); assert.equal(before(), was, order); }
   assert.equal(await card(s).count(), 0); assert.equal(s.asked().length, 0);
 });

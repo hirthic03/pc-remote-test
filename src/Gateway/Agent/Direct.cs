@@ -78,6 +78,8 @@ public sealed partial class Agent
         var paths = new List<string>();
         foreach (var name in p.Names)
         {
+            // "There is none" would not be the truth: code does not even look for these.
+            if (PathRules.SoundsClosed(name)) return new NoWay([$"“{name}” looks like something secret. Such files are closed to the AI and to orders in the chat, so nothing was done. You can reach them yourself on the page Files.", $"“{name}” nampak seperti sesuatu yang rahsia. Fail begitu tertutup kepada AI dan arahan dalam sembang, jadi tiada apa yang dibuat. Anda boleh membukanya sendiri di halaman Files.", $"“{name}” ரகசியமானது போல் உள்ளது. அத்தகைய கோப்புகள் AI க்கும் உரையாடல் கட்டளைகளுக்கும் மூடப்பட்டுள்ளன, எனவே எதுவும் செய்யப்படவில்லை. Files பக்கத்தில் நீங்களே அதைத் திறக்கலாம்."]);
             if (await doer.ExactAsync(name, in_, stop) is not { } hits) return null;
             // Several words without quotes may be more than a name, such as "the last line of a.txt". Then the AI reads the sentence.
             if (hits.Count == 0 && name.Contains(' ', StringComparison.Ordinal) && !Watch.Names(Orders.Mask(order)).Contains(name, StringComparer.OrdinalIgnoreCase) && !order.Contains($"\"{name}\"", StringComparison.Ordinal) && !order.Contains($"“{name}”", StringComparison.Ordinal) && !order.Contains($"'{name}'", StringComparison.Ordinal)) return null;

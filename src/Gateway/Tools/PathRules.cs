@@ -44,6 +44,8 @@ public sealed partial class PathRules
         | frozen | hold-?out | sealed[\-_ ]?(exam|set|paper|file|test) | split[\-_ ]?record | (^|[^a-z0-9])(acme1|acmx)([^a-z0-9]|$) | ^night[\ \-_]?hq($|[^a-z0-9])
         """, RegexOptions.IgnoreCase | RegexOptions.IgnorePatternWhitespace | RegexOptions.CultureInvariant)]
     private static partial Regex ClosedName();
+    /// <summary>Would a file with such a name be closed to the AI? "seed phrase" are two words and one name.</summary>
+    public static bool SoundsClosed(string words) => NamesClosedFile(words) || ClosedName().IsMatch(words);
     /// <summary>Does the title of a window name a file that is closed to the AI?</summary>
     public static bool NamesClosedFile(string title) => title.Split(['\\', '/', '*', '|', '"', '[', ']', '(', ')', ' '], StringSplitOptions.RemoveEmptyEntries).Any(p => ClosedName().IsMatch(p));
 

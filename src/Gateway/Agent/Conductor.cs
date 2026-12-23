@@ -55,7 +55,7 @@ public sealed partial class Agent
             // Nothing was done, and the AI says something else. Then its words are not passed on, only the reason.
             if (p.State == Bad && !Deeds.Denies(p.Answer)) p.Answer = "";
             turn.Brain = one.Brain ?? turn.Brain;
-            if (p.State is Bad or Half) trouble.Add(Short(p.Order.Text));
+            if (p.State is Bad or Half or Empty_) trouble.Add(Short(p.Order.Text));
             if (one.Proof is { } proof)
             {
                 if (p.State == Good && (proof["told"] ?? proof["deeds"])?.GetValue<string>() is { } note) p.Why = note;
@@ -96,6 +96,7 @@ public sealed partial class Agent
         var asked = Wishes.Of(order.Text) & Wish.Change & ~Wish.Script;
         // The AI tried something in a wrong way and then in the right one. Only what stayed undone counts.
         var left = bad.Where(b => !good.Any(g => g.Data["tool"]?.ToString() == b.Data["tool"]?.ToString())).ToList();
+        if (good.Count > 0 && one.Proof?["deeds"]?.GetValue<string>() is { } open && open.Contains("not finished", StringComparison.Ordinal)) return (Half, open);
         if (good.Count > 0) return left.Count > 0 ? (Half, left[^1].Text) : (Good, "");
         if (left.Count > 0) return (Bad, left[^1].Text);
         // He wanted something done, and nothing was. A question that sounds like a deed ("make a sum") was answered all the same.

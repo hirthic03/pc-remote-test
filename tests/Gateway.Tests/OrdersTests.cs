@@ -78,6 +78,10 @@ public sealed class OrdersTests
     public void A_heading_above_a_list_is_nothing_to_do(string heading) => Assert.Equal(["Copy a.txt to my desktop", "Rename b.txt to c.txt"], Cut($"{heading}\n1. Copy a.txt to my desktop\n2. Rename b.txt to c.txt"));
     [Theory] [InlineData("Sort these files by date:")] [InlineData("Move these into the Archive folder:")] [InlineData("Go through these invoices and add them up:")]
     public void And_so_is_a_wish_for_what_stands_below(string heading) => Assert.StartsWith(heading, Cut($"{heading}\n- a.pdf\n- b.pdf")[0], StringComparison.Ordinal);
+    [Theory]
+    [InlineData("Look into my bank window and press Pay.", 1)] [InlineData("Read the open window, then click OK", 1)] [InlineData("Read the mail window and then click OK in the Excel window", 2)] [InlineData("Find the lease and tell me when it ends. Press Enter in Notepad.", 2)]
+    public void What_is_pressed_belongs_to_the_window_that_was_looked_into(string message, int orders) => Assert.Equal(orders, Cut(message).Length);
+
     [Fact]
     public void After_a_text_in_quotes_he_goes_on_ordering() => Assert.Equal(["Create these folders in Documents: Clients, Suppliers and Taxes 2027.", "Then write a file called index.txt in Documents/Clients with this text: \"Binaan Jaya, Maju Bina\".", "Then copy TNB bill Nov 2026.pdf from Downloads to Documents/Suppliers.", "Then add \"Folders are ready\" to todo.txt on the desktop.", "Then tell me the amount of the TNB bill."],
         Cut("Create these folders in Documents: Clients, Suppliers and Taxes 2027. Then write a file called index.txt in Documents/Clients with this text: \"Binaan Jaya, Maju Bina\". Then copy TNB bill Nov 2026.pdf from Downloads to Documents/Suppliers. Then add \"Folders are ready\" to todo.txt on the desktop. Then tell me the amount of the TNB bill."));
