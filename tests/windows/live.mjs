@@ -50,18 +50,20 @@ export async function part(name, run, save) { try { await run(); console.log(`PA
 /** A program that asks for administrator rights. The question stands on a closed desktop of its own, which ordinary remote programs cannot show. He says yes on the phone.
  *  Windows never asks the built-in Administrator who runs this machine, so the program is started by an ordinary administrator, as on his PC. */
 async function permission(s, { ps, save }) {
-  const policy = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System', word = `Pcr-${randomBytes(8).toString('hex')}-9`, proof = 'C:\\Users\\Public\\pcr-elevated.txt', who = 'C:\\Users\\Public\\pcr-before.txt';
-  ps(`Set-ItemProperty ${policy} ConsentPromptBehaviorAdmin 2; Set-ItemProperty ${policy} PromptOnSecureDesktop 1; $p = ConvertTo-SecureString '${word}' -AsPlainText -Force; New-LocalUser -Name pcrboss -Password $p | Out-Null; Add-LocalGroupMember -Group Administrators -Member pcrboss`);
-  const ask = () => ps(`$c = New-Object Management.Automation.PSCredential ('pcrboss', (ConvertTo-SecureString '${word}' -AsPlainText -Force)); Start-Process powershell.exe -Credential $c -WorkingDirectory C:\\ -WindowStyle Hidden -ArgumentList '-NoProfile -Command "whoami /groups > ${who}; Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList ''-NoProfile -Command whoami /groups > ${proof}''"'`);
-  const text = (f) => existsSync(f) ? readFileSync(f).toString('utf16le') + readFileSync(f, 'utf8') : '';
-  const shown = () => s.page.getByText('Windows asks for you: permission or sign-in').waitFor({ timeout: 40_000 }), away = () => s.page.getByText('Windows asks for you').waitFor({ state: 'detached', timeout: 20_000 });
+  const policy = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System', word = `Pcr-${randomBytes(8).toString('hex')}-9`, at = 'C:\\Users\\Public';
+  const text = (f) => existsSync(`${at}\\${f}`) ? readFileSync(`${at}\\${f}`, 'utf8') : '';
+  ps(`Set-ItemProperty ${policy} ConsentPromptBehaviorAdmin 2; Set-ItemProperty ${policy} PromptOnSecureDesktop 1; $p = ConvertTo-SecureString '${word}' -AsPlainText -Force; New-LocalUser -Name pcrboss -Password $p | Out-Null; Add-LocalGroupMember -Group Administrators -Member pcrboss; Copy-Item tests\\windows\\asker.ps1 ${at}\\pcr-asker.ps1; Start-Process powershell.exe -Credential (New-Object Management.Automation.PSCredential ('pcrboss', $p)) -WorkingDirectory C:\\ -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File ${at}\\pcr-asker.ps1 -At ${at}'`);
+  const red = () => until('the program that needs rights', async () => near(await pixel(s, 300, 560), [192, 57, 43], 3), 60_000); await red();
+  assert.match(text('pcr-before.txt'), /S-1-16-8192/, 'it runs with ordinary rights');
+  const say = () => `asked: ${text('pcr-asked.txt')}, Appinfo ${ps("(Get-Service Appinfo).Status; (Get-Process consent -ErrorAction SilentlyContinue | Out-String)")}`;
+  const shown = () => s.page.getByText('Windows asks for you: permission or sign-in').waitFor({ timeout: 40_000 }).catch((e) => { console.log(say()); throw e; }), away = () => s.page.getByText('Windows asks for you').waitFor({ state: 'detached', timeout: 20_000 });
   // First a no: Esc on the phone, and the program gets nothing.
-  ask(); await shown().catch((e) => { console.log('before:', text(who).slice(0, 3000)); throw e; }); assert.match(text(who), /S-1-16-8192/, 'it starts with ordinary rights'); await sleep(2500); await save('permission'); assert.equal(existsSync(proof), false);
-  await tool(s, 'Special keys'); await tool(s, 'Esc'); await away(); await sleep(3000); assert.equal(existsSync(proof), false, 'a no is a no'); console.log('Windows asked for administrator rights, and the no came from the phone');
+  await tapAt(s, 300, 560); await shown(); await sleep(2500); await save('permission'); assert.equal(text('pcr-elevated.txt'), '');
+  await tool(s, 'Special keys'); await tool(s, 'Esc'); await away(); await until('the program hears the no', () => /no:/.test(text('pcr-asked.txt')), 15_000); assert.equal(text('pcr-elevated.txt'), '', 'a no is a no'); console.log('Windows asked for administrator rights, and the no came from the phone');
   // Then a yes.
-  ask(); await shown(); await sleep(2500); await tool(s, 'Alt'); await tool(s, 'Special keys'); await tool(s, 'Keyboard'); await s.page.getByRole('textbox', { name: 'Type on the PC' }).pressSequentially('y');
-  await until('the program has its rights', () => /S-1-16-12288/.test(text(proof)), 20_000).catch(async (e) => { await save('permission-no'); throw e; }); console.log('Windows asked for administrator rights, and the yes came from the phone');
-  await away(); await tool(s, 'Keyboard'); ps('Remove-LocalUser -Name pcrboss');
+  await tool(s, 'Special keys'); await red(); await tapAt(s, 300, 560); await shown(); await sleep(2500); await tool(s, 'Special keys'); await tool(s, 'Alt'); await tool(s, 'Special keys'); await tool(s, 'Keyboard'); await s.page.getByRole('textbox', { name: 'Type on the PC' }).pressSequentially('y');
+  await until('the program has its rights', () => /S-1-16-12288/.test(text('pcr-elevated.txt')), 20_000).catch(async (e) => { console.log(say()); await save('permission-no'); throw e; }); console.log('Windows asked for administrator rights, and the yes came from the phone');
+  await away(); await tool(s, 'Keyboard'); writeFileSync(`${at}\\pcr-end.txt`, ''); await sleep(1500); ps('Remove-LocalUser -Name pcrboss');
 }
 
 /** Every file: also one that a program locks, one that is closed to its own owner, and the one that Windows itself holds most firmly. */
@@ -76,7 +78,7 @@ async function files(s, { ps }) {
   assert.throws(() => readFileSync(`${docs}\\held.pst`)); const h = await fetchAll(`${docs}\\held.pst`); assert.equal(h.sum, sum(held), JSON.stringify(h)); console.log('a file that a program keeps locked arrives whole');
   const zip = await ask('pack', { paths: [docs] }); let z; for (let i = 0; i < 240 && !(z = await ask('packed', { id: zip.id })).url; i++) await sleep(1000); assert.equal(z.left, 0, 'also the locked one is in the zip'); console.log(`the folder as a zip: ${z.size} bytes`); holder.kill();
   // Closed to the owner by its rights, and the heart of Windows, which is both closed and locked.
-  writeFileSync(`${docs}\\closed.txt`, 'only with the rights of Windows'); ps(`icacls '${docs}\\closed.txt' /inheritance:r /grant:r 'NT AUTHORITY\\SYSTEM:(R)' | Out-Null`); assert.equal(ps(`try { [IO.File]::ReadAllText('${docs}\\closed.txt') } catch { 'closed to its owner' }`), 'closed to its owner'); const c = await fetchAll(`${docs}\\closed.txt`); assert.equal(c.sum, sum(Buffer.from('only with the rights of Windows')), JSON.stringify(c));
+  writeFileSync(`${docs}\\closed.txt`, 'only with the rights of Windows'); console.log(ps(`$a = New-Object Security.AccessControl.FileSecurity; $a.SetAccessRuleProtection($true, $false); $a.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule('NT AUTHORITY\\SYSTEM', 'Read', 'Allow'))); [IO.File]::SetAccessControl('${docs}\\closed.txt', $a); (& icacls.exe '${docs}\\closed.txt') -join ' '; ((& whoami.exe /priv) -match 'Enabled') -join '; '`)); assert.equal(ps(`try { [IO.File]::ReadAllText('${docs}\\closed.txt') } catch { 'closed to its owner' }`), 'closed to its owner'); const c = await fetchAll(`${docs}\\closed.txt`); assert.equal(c.sum, sum(Buffer.from('only with the rights of Windows')), JSON.stringify(c));
   const sam = await fetchAll('C:\\Windows\\System32\\config\\SAM'); assert.equal(sam.head, 'regf', JSON.stringify(sam)); console.log('closed files arrive too, even the one that Windows guards most');
   assert.equal(ps('@(Get-CimInstance Win32_ShadowCopy).Count'), '0', 'no snapshot is left behind');
   // Names, the recycle bin, and a file from the phone.
@@ -94,8 +96,8 @@ export async function lock(s, { ps, icon, window, save }) {
   await s.tap('Screen'); await s.title('Screen'); await s.tap('Open the screen'); await s.page.getByRole('application').waitFor(); await until('the window again', async () => near(await pixel(s, 300, 400), [244, 180, 0]), 30_000);
   await tool(s, 'More'); await tool(s, 'Lock the PC'); await s.page.getByText('Windows asks for you: permission or sign-in').waitFor({ timeout: 30_000 }); await sleep(3000); await save('locked');
   const locked = () => ps("@(Get-Process LogonUI -ErrorAction SilentlyContinue).Count"); assert.notEqual(locked(), '0', 'the sign-in screen is there');
-  // Any key brings the field for the password.
-  await tool(s, 'Special keys'); await tool(s, 'Enter'); await sleep(2500); await tool(s, 'Special keys'); await tool(s, 'Keyboard'); await s.page.getByRole('textbox', { name: 'Type on the PC' }).pressSequentially(password, { delay: 40 }); await sleep(500); await save('typed'); await tool(s, 'Special keys'); await tool(s, 'Enter');
+  // Any key brings the field for the password. This server edition wants Ctrl+Alt+Del for it.
+  await tool(s, 'More'); await tool(s, 'Ctrl+Alt+Del'); await sleep(3000); await save('password'); await tool(s, 'Keyboard'); await s.page.getByRole('textbox', { name: 'Type on the PC' }).pressSequentially(password, { delay: 40 }); await sleep(500); await save('typed'); await tool(s, 'Special keys'); await tool(s, 'Enter');
   await until('the desktop is open again', async () => near(await pixel(s, 300, 400), [244, 180, 0]), 40_000).catch(async (e) => { await save('not-open'); throw e; }); await save('open-again'); console.log('locked and opened again from the phone');
   // Somebody at the PC takes the screen away with the icon near the clock. The phone is told, and the program is gone.
   const gone = () => until('the program has ended', () => ps("@(Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%PcRemote.Gateway.exe% live %'\").Count") === '0', 20_000);

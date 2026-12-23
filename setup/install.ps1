@@ -320,7 +320,7 @@ try {
         Write-Host "     Is this your second PC or laptop? Then open PC Remote on your phone as always: page PC, Add a PC or laptop."
         Write-Host "  3. Type this code:  $($code.Out.Trim())   (it works for 20 minutes)" -ForegroundColor Green
         Write-Host '  4. Add the page to your Home Screen, open it from there, and turn on alerts on the page PC.'
-        Write-Host '  5. If you want administrator commands from your phone: double-click "Allow admin" here afterwards.'
+        Write-Host '  5. Then double-click "Allow admin" here. The live screen, your files and administrator commands need it.'
     } else { Say 'Your phone from before still works. Nothing to do there.' }
     Write-Host ''
     if ($aiProblem) { Write-Host "Done, but the AI is not ready: $aiProblem" -ForegroundColor Yellow } else { Write-Host 'Done.' -ForegroundColor Green }

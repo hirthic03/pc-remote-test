@@ -3,7 +3,8 @@ PC REMOTE
   Install          installs it, or updates it
   New code         makes a code to add your phone
   Remove phone     locks the added phone out (lost phone; for a new one see below)
-  Allow admin      lets your phone sign administrator commands with Face ID or fingerprint; off until you do this
+  Allow admin      lets your phone open the live screen and your files, and sign administrator commands, each with Face ID or
+                   fingerprint; off until you do this
   Deny admin       switches that off again
   Open door        opens the door again after you closed it from the phone
   New log          starts a new log if the old one is damaged; the old one is kept
