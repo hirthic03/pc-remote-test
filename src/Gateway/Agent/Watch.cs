@@ -93,6 +93,9 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
         }
         if ((WrongNumber(call, known) ?? OtherOne(call, known)) is { } other) return other;
         if (Misspelt(call) is { } wrong) return wrong;
+        // "Before you delete it, copy it": in one order with both, the copy comes first, whatever the AI begins with.
+        if (name == "delete_items" && _asked.HasFlag(Wish.Copy) && !_carried.Any(c => c.StartsWith("copy_items ", StringComparison.Ordinal)))
+            return _warned.Add("copy first") ? new Verdict(May.No, "You also asked for a copy, and that comes first.", "He asked for a copy as well, and it was not made yet. Copy first, and delete after that.") : new Verdict(May.Ask, "You also asked for a copy, and it was not made yet.");
         // "Back it up, then delete it": without the first, the second would do harm.
         if (trouble.LastOrDefault(Matters) is { } gone && (kind & (Wish.Delete | Wish.Move | Wish.Edit | Wish.Close | Wish.Windows)) != 0) return new Verdict(May.Ask, $"Careful: “{Cut(gone)}” was not done before this.");
         if ((_asked & enough) == 0) return Verdict.Fine;
@@ -300,7 +303,7 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
         });
     }
 
-    private static int? Month(string word) => Array.FindIndex(Months, m => m.Contains(word, StringComparer.OrdinalIgnoreCase)) is >= 0 and var i ? i + 1 : null;
+    internal static int? Month(string word) => Array.FindIndex(Months, m => m.Contains(word, StringComparer.OrdinalIgnoreCase)) is >= 0 and var i ? i + 1 : null;
     private static readonly string[][] Months = [["January", "Januari"], ["February", "Februari"], ["March", "Mac"], ["April"], ["May", "Mei"], ["June", "Jun"], ["July", "Julai"], ["August", "Ogos"], ["September"], ["October", "Oktober"], ["November"], ["December", "Disember"]];
 
     internal static List<long> NumbersIn(string leaf) => [.. AnyNumber().Matches(leaf).Where(m => m.Length <= 9).Select(m => long.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture))];

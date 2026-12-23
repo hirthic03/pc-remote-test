@@ -259,6 +259,7 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
             }
             else if (deeds) all.Add(new Quote(l.Text, $"{l.Text}\n{text}", Shown: false));
         }
+        all.AddRange(Sums.Facts(lines, Asked(lines)).Select(f => new Quote(Proof.WorkedOut, f, Rounded: true, Result: true)));
         return all;
     }
     private static string Name(string path) => path.Split('\\', '/')[^1];

@@ -100,6 +100,8 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
         if (parts.Count > 1 && !parts[0].Listed && SortThese().Match(parts[0].Text) is { Success: true, Index: > 0 } cut) context = parts[0].Text[..cut.Index].Trim(' ', '.') + ".";
         if (parts.Count > 1) parts.RemoveAll(p => ListHead().IsMatch(p.Text) || p.Text.TrimEnd().EndsWith(':') && (Heading().IsMatch(p.Text.TrimEnd().TrimEnd(':')) || SortThese().IsMatch(p.Text)) && ((Wishes.Of(p.Text) & ~Wish.Talk) == 0 || DoThese().IsMatch(p.Text) || SortThese().Match(p.Text) is { Success: true } m && (Wishes.Of(m.Groups["more"].Value) & ~Wish.Talk) == 0));
         if (parts.Count > 1 && !Asks(parts[0].Text)) { if (!Heading().IsMatch(parts[0].Text.TrimEnd(':', ' ')) && !Polite().IsMatch(parts[0].Text)) context = $"{context} {parts[0].Text}".Trim(); parts.RemoveAt(0); }
+        // "Empty the Downloads folder. But first copy the bill to Finance": the second comes first, or the bill is gone.
+        for (var i = 1; i < parts.Count; i++) if (Earlier().IsMatch(parts[i].Text)) (parts[i - 1], parts[i]) = (parts[i], parts[i - 1]);
         for (var i = 0; i + 1 < parts.Count; i++)
         {
             var (a, b) = (parts[i], parts[i + 1]);
@@ -245,7 +247,7 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
             var before = free[from..m.Index];
             // "Find and replace", "copy and paste": one thing. Something must have been said before the word that joins.
             var after = free[(m.Index + m.Length)..];
-            if (Words().Count(before) < 2 || !Asks(before) || !StartsWithVerb(after)) continue;
+            if (Words().Count(before) < 2 || !Asks(before) || !StartsWithVerb(Earlier().Replace(after, ""))) continue;
             // "Copy it to my desktop and call it winner.docx": the name belongs to the copy.
             if (NamesIt().IsMatch(after)) continue;
             // "What do they charge, and who is cheaper?" is one question.
@@ -278,11 +280,13 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
         \s*,?\s+(?:and\s+then|then\s+also|and\s+also|and\s+after\s+that|and\s+finally|and\s+lastly|after\s+that|afterwards|then|also|finally|lastly|next|plus|and|&|dan\s+kemudian|dan\s+juga|kemudian|lepas\s+(?:itu|tu)|selepas\s+itu|pastu|lalu|akhir\s+sekali|juga|dan|மற்றும்|பிறகு|பின்னர்|அப்புறம்)\s*,?\s+ | \s*,\s+
         """, How | RegexOptions.IgnorePatternWhitespace)] private static partial Regex Joint();
     [GeneratedRegex(@"^\s*(?:(?:please|kindly|also|then|and|can you|could you|i want you to|i need you to|you|just|quickly|immediately|tolong|sila|juga|terus|தயவுசெய்து)\s+)*(?<v>[\p{L}\p{M}'-]+(?:\s+(?:up|out|away|off|down|rid|me|back|over))?)", How)] private static partial Regex Begin();
-    [GeneratedRegex(@"^\s*(?:and\s+|but\s+|tapi\s+|please\s+|also,?\s+)*(?:if|when|whenever|once|unless|before|after(?!\s+(?:that|this)\b(?!\s+(?:is|was|has|happens)\b))|as soon as|while|until|in case|kalau|jika|bila|apabila|sebelum|selepas(?!\s+(?:itu|ini)\b)|sekiranya)\b", How)] private static partial Regex Condition();
+    [GeneratedRegex(@"^\s*(?:and\s+|but\s+|tapi\s+|please\s+|also,?\s+)*(?:if|when|whenever|once|unless|before(?!\s+(?:that|this)\b)|after(?!\s+(?:that|this)\b(?!\s+(?:is|was|has|happens)\b))|as soon as|while|until|in case|kalau|jika|bila|apabila|sebelum|selepas(?!\s+(?:itu|ini)\b)|sekiranya)\b", How)] private static partial Regex Condition();
     /// <summary>From here to the end of the sentence somebody else is spoken to.</summary>
     [GeneratedRegex(@"\b(?:saying|that says?|which says?|telling (?:him|her|them|\p{L}+)|asking (?:him|her|them|\p{L}+)|tell (?:him|her|them)|ask (?:him|her|them)|to say|stating|informing|reminding (?:him|her|them|\p{L}+)|with the (?:text|words|message)|so that|bertulis|mengatakan|memberitahu|supaya|minta (?:dia|mereka))\b|என்று", How)] private static partial Regex Said();
     [GeneratedRegex(@"^\s*(?:then\s+|please\s+)*(?:call|name|rename|label|title|save|namakan|tukar nama)\s+(?:it|them|that|this|the\s+(?:copy|copies|new\s+(?:one|file|folder)|file|folder)|ia|nya|fail itu|salinan itu)\b|^\s*namakan\b", How)] private static partial Regex NamesIt();
     [GeneratedRegex(@"^\s*(?:(?:but|and|please|only|just|as|hanya)\s+)*(?:(?:the |a )?cop(?:y|ies)\b[^.!?]{0,30}\b(?:not|instead|rather)\b|cop(?:y|ies) only\b|salinan (?:sahaja|saja)|bukan (?:yang )?asal|not the originals?\b|in (?:that|this) order\b|one (?:by one|after the other|at a time)\b|the originals? (?:stay|stays|must stay|should stay|remain)\b)[^.!?]{0,60}[.! ]*$", How)] private static partial Regex Manner();
+    /// <summary>"But first ...", "before that ...": this has to be done before what he said just before.</summary>
+    [GeneratedRegex(@"^\s*(?:(?:but|and|oh|well|tapi|tetapi|dan|however)\b[\s,]*)+(?:please\s+)?(?:first(?:\s+of\s+all)?|before\s+(?:that|this|you\s+do(?:\s+(?:that|this|it|so))?|doing\s+(?:that|this|it|so))|beforehand|prior\s+to\s+that|sebelum\s+(?:itu|tu)|dahulu|dulu)\b[\s,]*|^\s*(?:before\s+(?:that|you\s+do(?:\s+(?:that|this|it|so))|doing\s+(?:that|so))|beforehand|prior\s+to\s+that|sebelum\s+(?:itu|tu))\b[\s,]*", How)] private static partial Regex Earlier();
     /// <summary>He changes his mind in the middle of the message.</summary>
     [GeneratedRegex(@"^\s*(?:(?:oh|ah|eh|oops|sorry|hmm+|um+|but|and|well|maaf|alamak|jap)\b[\s,.!-]*)*(?:(?:no|nah|nope|tak|bukan)\b[\s,.!-]*(?:no\b[\s,.!-]*)?(?:wait|sorry|actually|stop|i mean(?:t)?|not that|scratch|hold on|leave (?:it|that)|forget (?:that|it|about)|never ?mind|don['’]?t|do not|instead|rather|better|just)|wait\b[\s,.!-]*(?:no|not|actually|don['’]?t|do not|sorry|better|rather)|hold on|actually\b[\s,.!-]*(?:no|not|don['’]?t|do not|rather|better|forget|leave|make (?:it|that)|just|instead|move|copy|keep|delete|put)|scratch (?:that|it|the last)|strike that|forget (?:that|it|the last|about (?:that|it|the last))|never ?mind|on second thoughts?|changed my mind|i['’]?(?:ve)? ?changed my mind|correction|i mean(?:t)?\b|cancel (?:that|it|the last (?:one|thing|part))|take that back|ignore that|tak jadi|tunggu|silap|bukan yang itu|batalkan (?:itu|yang tadi)|maksud saya)\b", How)] private static partial Regex Correction();
     [GeneratedRegex(@"\b(?:i mean(?:t)?|correction|sorry|not that|maksud saya|silap|bukan)\b", How)] private static partial Regex Means();

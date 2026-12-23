@@ -1,0 +1,173 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace PcRemote.Gateway;
+
+/// <summary>
+/// The tables in his files are added up by code, sheet by sheet and column by column, before an AI says a word about them.
+/// Asked for the total of two months and how much of it was rent, the small model added up the rent and called it the total. A sum that nobody labelled proves nothing.
+/// </summary>
+internal static partial class Sums
+{
+    private sealed record Sheet(string Name, IReadOnlyList<string> Head, IReadOnlyList<IReadOnlyList<string>> Rows);
+    private sealed record Column(Sheet Of, string Name, IReadOnlyList<(decimal Amount, string Row)> Cells) { public decimal Sum => Cells.Sum(c => c.Amount); }
+
+    /// <summary>What the tables give, each in words of its own, or nothing when there is no table with numbers to add.</summary>
+    /// <param name="files">Files that were read to their end, with their words.</param>
+    /// <param name="asked">What he wrote, so that the months and things that he names are added up as well.</param>
+    public static List<string> Facts(IEnumerable<(string Name, string Text)> files, string asked)
+    {
+        var all = new List<string>();
+        foreach (var (name, text) in files)
+        {
+            var columns = Read(name, text).SelectMany(Numbers).ToList();
+            if (columns.Count is 0 or > 40) continue;
+            foreach (var same in columns.GroupBy(c => c.Name.ToUpperInvariant()))
+            {
+                var list = same.ToList();
+                var what = list[0].Name.Length > 0 ? $"column {list[0].Name}" : "the numbers";
+                foreach (var c in list.Take(14)) all.Add($"{Place(c.Of, name)}, {what}: all {c.Cells.Count} rows together are {Say(c.Sum)}");
+                if (list.Count > 1)
+                {
+                    var named = list.Where(c => Named(c.Of.Name, asked)).ToList();
+                    if (named.Count > 1 && named.Count < list.Count) all.Add($"{string.Join(" and ", named.Select(c => c.Of.Name))} together, {what}: {Say(named.Sum(c => c.Sum))}");
+                    all.Add($"{(list.Count == 2 ? $"{list[0].Of.Name} and {list[1].Of.Name}" : $"All {list.Count} sheets")} together, {what}: {Say(list.Sum(c => c.Sum))}");
+                    if (Average().IsMatch(asked)) all.Add($"The average of the {list.Count} sheets, {what}: {Say(Math.Round(list.Average(c => c.Sum), 2))}");
+                }
+                // The things that he names: "how much of that was rent?"
+                foreach (var thing in Things(list, asked).Take(6))
+                {
+                    var hits = list.Select(c => (c.Of.Name, Amounts: c.Cells.Where(x => Has(x.Row, thing)).Select(x => x.Amount).ToList())).Where(h => h.Amounts.Count > 0).ToList();
+                    if (hits.Sum(h => h.Amounts.Count) < 2) continue;
+                    var sum = hits.Sum(h => h.Amounts.Sum());
+                    all.Add($"Only the rows with \"{thing}\", {what}: {string.Join(", ", hits.Take(14).Select(h => $"{(h.Name.Length > 0 ? h.Name + " " : "")}{Say(h.Amounts.Sum())}"))}{(hits.Count > 1 ? $", together {Say(sum)}" : "")}");
+                }
+            }
+        }
+        return all.Count > 30 ? all[..30] : all;
+    }
+
+    /// <summary>The same for the files that were read to their end in this chat.</summary>
+    public static List<string> Facts(IReadOnlyList<ChatLine> lines, string asked) => Facts(Whole(lines), asked);
+
+    private static IEnumerable<(string Name, string Text)> Whole(IReadOnlyList<ChatLine> lines)
+    {
+        var files = lines.Where(l => l.Who == "did" && l.Data is not null).Select(l => JsonNode.Parse(l.Data!) as JsonObject).OfType<JsonObject>()
+            .Where(d => d["tool"]?.GetValue<string>() == "read_file" && d["result"]?.GetValue<string>() is { } r && !r.StartsWith("Not done", StringComparison.Ordinal)).Select(d => (File: d["call"]?["file"]?.ToString() ?? "", Text: d["result"]!.GetValue<string>()));
+        foreach (var file in files.GroupBy(f => f.File, StringComparer.OrdinalIgnoreCase))
+        {
+            var name = file.Key.Split('/', '\\')[^1];
+            if (!Path.GetExtension(name).ToLowerInvariant().StartsWith(".xls", StringComparison.Ordinal) && !name.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)) continue;
+            var last = file.Last().Text;
+            if (Evidence.PartOf(last) is not { } p) { yield return (name, Body(last)); continue; }
+            // In several parts: only when all of them are there.
+            var parts = file.Select(f => (Part: Evidence.PartOf(f.Text), f.Text)).Where(f => f.Part?.Of == p.Of).GroupBy(f => f.Part!.Value.Part).OrderBy(g => g.Key).Select(g => Body(g.Last().Text)).ToList();
+            if (parts.Count == p.Of) yield return (name, string.Concat(parts));
+        }
+        static string Body(string result) => result.IndexOf('\n', StringComparison.Ordinal) is > 0 and var i ? Goes().Replace(result[(i + 1)..], "") : "";
+    }
+    [GeneratedRegex(@"\n\(Part \d+ goes on from here\.\)$")] private static partial Regex Goes();
+
+    /// <summary>Does he ask for something that a sum may answer?</summary>
+    public static bool Wanted(string question) => Asks().IsMatch(question);
+    /// <summary>Does it need more than adding up?</summary>
+    public static bool More(string question) => Other().IsMatch(question);
+    [GeneratedRegex(@"\b(?:totals?|sum|how much|how many|spen[dt]\w*|expen[sc]\w*|costs?|paid|pay|altogether|together|combined|average|amount|budget|belanja\w*|perbelanjaan|jumlah\w*|berapa|kos|bayar\w*|purata|semua sekali)\b|மொத்த|எவ்வளவு|செலவு", How)] private static partial Regex Asks();
+    [GeneratedRegex(@"\b(?:difference|per ?cent|half|double|twice|remain\w*|left over|more than|less than|cheaper|dearer|save[ds]?|beza|selisih|peratus|baki|minus|without|except|excluding|tanpa|kecuali)\b|%|\bhow much (?:more|less)\b", How)] private static partial Regex Other();
+
+    /// <summary>Said to the model below what it has read.</summary>
+    public static string Hint(IReadOnlyList<string> facts) => facts.Count == 0 ? "" : $"The PC has added up this table, and every one of these is right: {string.Join(". ", facts)}. Take the sum that he asks for from here and add up nothing yourself.";
+
+    private static string Say(decimal d) => Calculator.Number(d);
+    private static string Place(Sheet s, string file) => s.Name.Length > 0 ? $"{s.Name}" : file;
+
+    // ------------------------------------------------------------------ reading
+
+    private static readonly char[] Between = [';', '\t', ','];
+
+    private static List<Sheet> Read(string file, string text)
+    {
+        var all = new List<Sheet>();
+        var lines = text.ReplaceLineEndings("\n").Split('\n');
+        if (Path.GetExtension(file).Equals(".csv", StringComparison.OrdinalIgnoreCase))
+        {
+            var rows = lines.Where(l => l.Trim().Length > 0).ToList();
+            if (rows.Count < 2) return all;
+            var by = Between.MaxBy(c => rows[0].Count(x => x == c));
+            Add("", [.. rows.Select(r => Cells(r, by))]);
+            return all;
+        }
+        var (name, now) = ("", new List<IReadOnlyList<string>>());
+        foreach (var l in lines)
+        {
+            if (SheetName().Match(l) is { Success: true } s) { Add(name, now); (name, now) = (s.Groups["n"].Value, []); continue; }
+            if (Row().Match(l) is { Success: true } r) now.Add([.. r.Groups["c"].Value.Split(" | ").Select(c => c.Trim())]);
+        }
+        Add(name, now);
+        return all;
+
+        void Add(string sheet, List<IReadOnlyList<string>> rows)
+        {
+            if (rows.Count < 2) return;
+            // The first row with words and without a number in it says what the columns are.
+            var head = rows.Take(6).ToList().FindIndex(r => r.Count(c => c.Length > 0) >= 2 && r.All(c => Number(c) is null));
+            all.Add(new Sheet(sheet, head < 0 ? [] : rows[head], [.. rows.Skip(head + 1)]));
+        }
+    }
+
+    private static List<string> Cells(string row, char by)
+    {
+        var (all, now, quoted) = (new List<string>(), new System.Text.StringBuilder(), false);
+        foreach (var c in row) if (c == '"') quoted = !quoted; else if (c == by && !quoted) { all.Add(now.ToString().Trim()); now.Clear(); } else now.Append(c);
+        all.Add(now.ToString().Trim());
+        return all;
+    }
+
+    /// <summary>The columns in which only numbers stand that can be added: no dates, years, telephone numbers or running numbers. A row that is itself a total is left out.</summary>
+    private static IEnumerable<Column> Numbers(Sheet s)
+    {
+        for (var i = 0; i < s.Rows.Max(r => r.Count); i++)
+        {
+            var name = i < s.Head.Count ? s.Head[i] : "";
+            if (NoSum().IsMatch(name)) continue;
+            var cells = s.Rows.Where(r => i < r.Count && r[i].Length > 0 && !r.Any(c => TotalRow().IsMatch(c))).Select(r => (Amount: Number(r[i]), Row: string.Join(" | ", r.Where((_, n) => n != i)))).ToList();
+            if (cells.Count == 0 || cells.Any(c => c.Amount is null)) continue;
+            // 1, 2, 3 are numbers of rows.
+            if (cells.Count > 1 && cells.Select((c, n) => c.Amount == cells[0].Amount + n).All(x => x)) continue;
+            yield return new Column(s, name, [.. cells.Select(c => (c.Amount!.Value, c.Row))]);
+        }
+    }
+
+    internal static decimal? Number(string cell)
+    {
+        var plain = Money().Replace(cell.Trim(), "").Trim();
+        var minus = plain.StartsWith('(') && plain.EndsWith(')');
+        if (minus) plain = plain[1..^1];
+        return plain.Length is > 0 and < 20 && Plain().IsMatch(plain) && decimal.TryParse(plain, NumberStyles.AllowThousands | NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var d) ? minus ? -d : d : null;
+    }
+
+    // ------------------------------------------------------------------ what he names
+
+    private static bool Named(string sheet, string asked) => sheet.Length > 0 && (asked.Contains(sheet, StringComparison.OrdinalIgnoreCase)
+        || Word().Matches(sheet).Select(m => Watch.Month(m.Value)).FirstOrDefault(m => m is not null) is { } month && Word().Matches(asked).Any(w => Watch.Month(w.Value) == month));
+
+    /// <summary>Words of his that stand in the rows, in English also when he wrote them in Malay: "sewa" is "rent".</summary>
+    private static IEnumerable<string> Things(List<Column> columns, string asked)
+    {
+        var language = AgentPrompts.Language(asked);
+        foreach (var w in Agent.Telling(asked).SelectMany(w => Glossary.English(w, language) is { } english ? [w, english] : new[] { w }).Distinct(StringComparer.OrdinalIgnoreCase))
+            if (w.Length >= 3 && Watch.Month(w) is null && columns.Any(c => c.Cells.Any(x => Has(x.Row, w)))) yield return w;
+    }
+    private static bool Has(string row, string word) => Regex.IsMatch(row, $@"(?<![\p{{L}}\d]){Regex.Escape(word.Length > 4 && word.EndsWith('s') ? word[..^1] : word)}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    private const RegexOptions How = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+    [GeneratedRegex(@"^\[sheet (?<n>.+)\]$", How)] private static partial Regex SheetName();
+    [GeneratedRegex(@"^\d+: (?<c>.*)$")] private static partial Regex Row();
+    [GeneratedRegex(@"^(?:RM|MYR|USD|SGD|EUR|\$|€|£)\s*|\s*(?:RM|MYR|USD|SGD|EUR)$", How)] private static partial Regex Money();
+    [GeneratedRegex(@"^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$|^-?\d+(?:\.\d+)?$")] private static partial Regex Plain();
+    [GeneratedRegex(@"^\s*(?:no\.?|#|nr\.?|id|code|kod|year|tahun|month|bulan|day|hari|date|tarikh|phone|tel\w*|telefon|mobile|fax|postcode|poskod|ic|account|akaun|invoice(?: no\.?)?|ref\w*|rujukan|page|row|baris|lot|unit no\.?|serial\w*|percent|%|rate|price per .*|unit price|harga seunit)\s*$", How)] private static partial Regex NoSum();
+    [GeneratedRegex(@"^\s*(?:grand |sub-?)?(?:total|sum|jumlah(?: besar)?)\b", How)] private static partial Regex TotalRow();
+    [GeneratedRegex(@"\b(?:average|mean|purata|per month|a month|sebulan|monthly)\b", How)] private static partial Regex Average();
+    [GeneratedRegex(@"\p{L}{3,}")] private static partial Regex Word();
+}

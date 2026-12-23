@@ -12,11 +12,16 @@ internal sealed record Reckoned(Ranking? Order, string? Sum, decimal? Result, IR
     public IReadOnlyList<string> Shares { get; init; } = [];
     /// <summary>"Which reports between 1 and 12 are still there?": counted by code out of the names. The small model named the 7 and the 12 and forgot the 11.</summary>
     public Counted? Range { get; init; }
+    /// <summary>What the tables that were read give, added up by code.</summary>
+    public IReadOnlyList<string> Tables { get; init; } = [];
+    /// <summary>He asks for two things at once. Then one sum is not the whole answer, and nobody knows to which of the two it belongs.</summary>
+    public bool Several { get; init; }
     public string SharesHint => Shares.Count == 0 ? "" : $" The PC has worked out the percent for every price that was read: {string.Join("; ", Shares)}. Take the one that he asks for, and work out no other.";
     public static readonly Reckoned Nothing = new(null, null, null, [], Deeds.None);
 
     /// <summary>Said to the model before it answers.</summary>
-    public string Hint => (Order is null ? "" : $" The PC has compared the values, and this is right: {Order.Text}.") + (Sum is null ? "" : $" The PC has worked it out, and this is right: {Sum}. Give that result.")
+    public string Hint => (Order is null ? "" : $" The PC has compared the values, and this is right: {Order.Text}.") + (Sum is null ? "" : Several ? $" The PC has worked this out: {Sum}. Say exactly what it is the result of." : $" The PC has worked it out, and this is right: {Sum}. Give that result.")
+        + (Tables.Count == 0 ? "" : " " + Sums.Hint(Tables))
         + (Range is null ? "" : $" {Range.Text} Name exactly these.") + SharesHint + (Calendar.Count == 0 ? "" : " The calendar says: " + string.Join(' ', Calendar)) + Deeds.Hint;
     /// <summary>What proves an answer beside the files. A sum may be rounded in an answer.</summary>
     public IEnumerable<Quote> Proofs => [.. Order is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Order.Text)], .. Sum is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Sum, Rounded: true, Result: true)], .. Shares.Select(s => new Quote(Proof.WorkedOut, s, Rounded: true, Result: true)), .. Calendar.Select(c => new Quote(Proof.WorkedOut, c, Result: true))];
@@ -26,7 +31,7 @@ internal sealed record Reckoned(Ranking? Order, string? Sum, decimal? Result, IR
     /// <summary>The same, said to the owner.</summary>
     public string? Told(string answer) => Order?.Fault(answer) is not null ? $"the PC compared the values, {Order.Text}" : Range is { } r && !r.Told(answer) ? $"the PC counted the names. {r.Text}" : GivesResult(answer) ? null : $"the PC worked it out, {Sum}";
 
-    private bool GivesResult(string answer) => Result is not { } r || FactReader.Of(answer).Any(f => f.StandsIn(Fact.Number(r.ToString("0.############", CultureInfo.InvariantCulture), ""), rounded: true));
+    private bool GivesResult(string answer) => Several || Result is not { } r || FactReader.Of(answer).Any(f => f.StandsIn(Fact.Number(r.ToString("0.############", CultureInfo.InvariantCulture), ""), rounded: true));
 }
 
 /// <summary>Things with a number in their name, within the numbers that he asked about.</summary>
@@ -59,6 +64,8 @@ internal sealed partial record Counted(long From, long To, IReadOnlyList<(long N
 internal static partial class Reckoner
 {
     public static bool AsksForSum(string question) => Sum().IsMatch(question);
+    public static bool AsksSeveral(string question) => Asking().Count(question) > 1;
+    [GeneratedRegex(@"\b(?:how much|how many|what|which|when|berapa|apa|bila|mana)\b|(?:,|\band\b)\s*(?:the\s+)?(?:total|sum|average|difference)\b|எவ்வளவு|எத்தனை", How)] private static partial Regex Asking();
     public static bool AsksForDays(string question) => Days().IsMatch(question);
 
     /// <summary>More than one price goes into it: "the total of both with 6% tax".</summary>

@@ -376,7 +376,8 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             _read |= call.Tool.Outside && name is not ("list_folder" or "find_files" or "list_programs" or "list_services" or "list_windows");
             if (name is "find_text" or "find_files" && (call.Text("folder") is null || o.Result.StartsWith("No", StringComparison.Ordinal))) _everywhere.Add($"{name} {call.Text("words")}");
             var data = Data(args, call.Args, name!, o);
-            if ((fewer?.Told ?? Unsearched(call, _searched, Question, nothing: o.Items.Count == 0)) is { } hint) data["hint"] = hint;
+            var sums = name == "read_file" && Sums.Wanted(Question) ? Sums.Hint(Sums.Facts([.. _lines, new ChatLine(0, "did", o.Line, default, null, data.ToJsonString())], Question)) : "";
+            if ((fewer?.Told ?? (sums.Length > 0 ? sums : null) ?? Unsearched(call, _searched, Question, nothing: o.Items.Count == 0)) is { } hint) data["hint"] = hint;
             _lines.Add(new ChatLine(0, "did", o.Line, default, null, data.ToJsonString()));
             turn.Did(o.Line, data);
         }
@@ -485,13 +486,15 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             var order = await RankAsync(stop);
             (string Text, decimal Result)? sum = null;
             var shares = Reckoner.Percents(Question, Checker.Reads(_lines, deeds: false).Where(r => r.Shown).Select(r => (r.From, r.Text)));
-            if (Reckoner.AsksForSum(Question) && (shares.Count == 0 || Reckoner.Joins(Question)))
+            // What a table gives was added up by code already. A model is asked for a way only when it takes more than that.
+            var tables = Sums.Wanted(Question) ? Sums.Facts(_lines, Question) : [];
+            if (Reckoner.AsksForSum(Question) && (shares.Count == 0 || Reckoner.Joins(Question)) && (tables.Count == 0 || Sums.More(Question)))
             {
                 turn.State("Working it out");
                 var grounds = Checker.Grounds(_lines);
                 sum = await Reckoner.WorkOutAsync(w => agent.WordsAsync(turn, Words, b => Rest(b, Reckoner.Way), w, stop), grounds);
             }
-            return new Reckoned(order, sum?.Text, sum?.Result, Reckoner.AsksForDays(Question) ? Checker.Calendar(_lines, agent.Time) : [], deeds) { Shares = shares, Range = Counted.Of(Question, Listed()) };
+            return new Reckoned(order, sum?.Text, sum?.Result, Reckoner.AsksForDays(Question) ? Checker.Calendar(_lines, agent.Time) : [], deeds) { Tables = tables, Several = Reckoner.AsksSeveral(Question), Shares = shares, Range = Counted.Of(Question, Listed()) };
         }
 
         /// <summary>The model lists what is to be compared, and code compares.</summary>

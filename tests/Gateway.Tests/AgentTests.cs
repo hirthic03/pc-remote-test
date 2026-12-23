@@ -264,6 +264,56 @@ public sealed class AgentTests : IDisposable
         Assert.Empty(d.Refused); Assert.Single(d.Done); Assert.Null(d.Told);
     }
 
+    [Fact]
+    public void In_one_order_the_copy_comes_before_the_delete()
+    {
+        var watch = new Watch("Before you delete a.txt, copy it to my desktop.", [], [], []);
+        var (delete, copy) = (ToolBook.Check("delete_items", new JsonObject { ["items"] = @"C:\x\a.txt" }), ToolBook.Check("copy_items", new JsonObject { ["items"] = @"C:\x\a.txt", ["to"] = "desktop" }));
+        Assert.Contains("copy", watch.On(delete, []).Why, StringComparison.Ordinal); Assert.Equal(May.Go, watch.On(copy, []).Say);
+        watch.Did(copy, new Outcome("Copying a.txt: done", "Done.", 0, [], null)); Assert.Equal(May.Go, watch.On(delete, []).Say);
+    }
+
+    [Fact]
+    public void What_was_done_in_another_way_after_all_is_not_told_as_missing()
+    {
+        ChatLine Did(string tool, string call, string result) => new(0, "did", tool, default, null, $$"""{"tool":"{{tool}}","call":{{call}},"result":"{{result}}"}""");
+        Deeds Of(params ChatLine[] l) => Deeds.Of([new ChatLine(1, "you", "x", default, null), .. l], true);
+        Assert.Null(Of(Did("write_file", """{"file":"desktop/todo.txt"}""", "Not done. It is there."), Did("add_to_file", """{"file":"C:/x/Desktop/todo.txt"}""", "Done.")).Told);
+        Assert.Null(Of(Did("copy_items", """{"items":["a/x.txt"]}""", "Not done."), Did("copy_items", """{"items":["b/x.txt","b/y.txt"]}""", "Done.")).Told);
+        Assert.Equal("1 done, 1 not done.", Of(Did("copy_items", """{"items":["a/x.txt"]}""", "Not done."), Did("copy_items", """{"items":["b/y.txt"]}""", "Done.")).Told);
+        Assert.Equal("1 done, 1 not done.", Of(Did("delete_items", """{"items":"x.txt"}""", "Not done."), Did("copy_items", """{"items":"x.txt"}""", "Done.")).Told);
+    }
+
+    private const string Book = "Expenses.xlsx (6 KB, today), the whole file:\n[sheet October]\n1: Date | What | RM\n2: 2026-10-03 | Rent | 2400\n3: 2026-10-09 | Internet | 189\n\n[sheet November]\n1: Date | What | RM\n2: 2026-11-03 | Rent | 2400\n3: 2026-11-12 | Laptop repair | 560\n4: 2026-11-20 | Travel Johor | 312.5\n5: | Total | 3272.5";
+
+    /// <summary>Found with the real 4B on 24 December: "the total of October and November, and how much of that was rent?" became RM 4,800 for both. It is 5,861.50 and 4,800.</summary>
+    [Fact]
+    public void A_table_is_added_up_by_code()
+    {
+        var facts = Sums.Facts([("Expenses.xlsx", Book[(Book.IndexOf('\n') + 1)..])], "Total of October and November expenses together, please, and how much of that was rent?");
+        Assert.Equal(["October, column RM: all 2 rows together are 2,589", "November, column RM: all 3 rows together are 3,272.50", "October and November together, column RM: 5,861.50", "Only the rows with \"rent\", column RM: October 2,400, November 2,400, together 4,800"], facts);
+        // Three months, and he names two of them, one in Malay.
+        var more = Book[(Book.IndexOf('\n') + 1)..] + "\n[sheet December]\n1: Date | What | RM\n2: 2026-12-03 | Rent | 2400";
+        facts = Sums.Facts([("Expenses.xlsx", more)], "Berapa jumlah Oktober dan Disember?");
+        Assert.Contains("October and December together, column RM: 4,989", facts); Assert.Contains("All 3 sheets together, column RM: 8,261.50", facts);
+    }
+
+    [Theory]
+    [InlineData("prices.csv", "item,price\npipe,88.40\nvalve,\"1,250.00\"", "prices.csv, column price: all 2 rows together are 1,338.40")] [InlineData("a.csv", "No;Name;Year;Amount\n1;x;2026;10\n2;y;2027;20", "a.csv, column Amount: all 2 rows together are 30")]
+    [InlineData("a.xlsx", "[sheet A]\n1: Name | Phone\n2: Tan | 0123456789", "")] [InlineData("a.xlsx", "[sheet A]\n1: What | RM\n2: Fee | RM 1,200.00\n3: Refund | (200.00)\n4: Later | ", "A, column RM: all 2 rows together are 1,000")] [InlineData("a.xlsx", "[sheet A]\n1: What | RM\n2: Fee | about 12\n3: More | 5", "")] [InlineData("a.csv", "x", "")]
+    public void Only_what_can_be_added_is_added(string name, string text, string fact) => Assert.Equal(fact, string.Join('|', Sums.Facts([(name, text)], "total")));
+
+    [Fact]
+    public async Task The_sums_of_a_table_reach_the_AI_and_prove_the_answer()
+    {
+        const string Question = "Total of October and November expenses together, please, and how much of that was rent?";
+        var (brain, _, _, answer) = await AskAsync(Question, [Box("files"), Act("read_file", """{"file":"documents/Expenses.xlsx"}"""), Act("answer"), "Together you spent RM 5,861.50, and RM 4,800 of it was rent."], _ => Book);
+        Assert.Equal("Together you spent RM 5,861.50, and RM 4,800 of it was rent.", answer); Assert.Contains("October and November together, column RM: 5,861.50", brain.Asked[^1].Rest, StringComparison.Ordinal); Assert.Empty(_proof!["missing"]!.AsArray()); Assert.Equal(0, brain.Sums);
+        // Only a part of the file was read: then nothing is added up.
+        (brain, _, _, _) = await AskAsync(Question, [Box("files"), Act("read_file", """{"file":"documents/Expenses.xlsx"}"""), Act("answer"), "RM 2,589."], _ => Book.Replace(", the whole file:", ", part 1 of 3:", StringComparison.Ordinal));
+        Assert.DoesNotContain(brain.Asked, a => a.Rest.Contains("added up this table", StringComparison.Ordinal));
+    }
+
     /// <summary>Found with the real 4B on 24 December: "the bond" was taken for the folder Bonds.</summary>
     [Fact]
     public void A_folder_that_is_called_nearly_the_same_is_not_the_file()

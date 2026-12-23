@@ -29,6 +29,16 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
     /// <summary>Said to the AI when it has used up its steps. Every other word to it is no sign that the work is unfinished.</summary>
     public const string Enough = "That is enough. No more actions for this question.";
 
+    private static readonly string[] Aims = ["items", "file", "folder", "item"];
+    /// <summary>The same kind of thing was done to the same file or files after all.</summary>
+    private static bool Healed(JsonObject refused, JsonObject done)
+    {
+        static string Kind(JsonObject d) => d["tool"]?.GetValue<string>() is { } t ? t is "write_file" or "add_to_file" or "edit_file" ? "words" : t : "";
+        static HashSet<string> On(JsonObject d) => [.. Aims.Select(a => d["call"]?[a]).SelectMany(n => n switch { JsonArray l => l.Select(i => i!.ToString()), null => [], var one => new[] { one.ToString() } }).Select(p => p.TrimEnd('/', '\\').Split('/', '\\')[^1].ToUpperInvariant())];
+        var his = On(refused);
+        return Kind(refused) == Kind(done) && his.Count > 0 && his.IsSubsetOf(On(done));
+    }
+
     /// <summary>The folder that it wanted to make is there already. That is as good as made, and nothing was refused.</summary>
     internal static bool ThereAlready(JsonObject d) => d["tool"]?.GetValue<string>() == "make_folder" && d["result"]?.GetValue<string>().Contains("folder exists already", StringComparison.Ordinal) == true;
 
@@ -36,7 +46,8 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
     public static Deeds Of(IReadOnlyList<ChatLine> lines, bool wanted)
     {
         var last = lines.Select((l, i) => (l, i)).LastOrDefault(x => x.l.Who == "you").i;
-        var (done, refused, cut) = (new List<string>(), new List<string>(), false);
+        var (done, refused, cut) = (new List<string>(), new List<(string Text, JsonObject Data)>(), false);
+        var good = new List<JsonObject>();
         foreach (var l in lines.Skip(last + 1).Where(l => l.Who == "did" && l.Data is not null))
         {
             if (JsonNode.Parse(l.Data!) is not JsonObject d) continue;
@@ -44,9 +55,12 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
             if (ToolBook.Find(d["tool"]?.GetValue<string>()) is not { } tool || tool.Level == 0 && tool.Name != "undo") continue;
             var result = d["result"]?.GetValue<string>() ?? "";
             if (ThereAlready(d)) continue;
-            (result.StartsWith("Not done", StringComparison.Ordinal) || result.StartsWith("It is not known", StringComparison.Ordinal) ? refused : done).Add(l.Text.Length > 200 ? l.Text[..200] + "…" : l.Text);
+            var said = l.Text.Length > 200 ? l.Text[..200] + "…" : l.Text;
+            if (result.StartsWith("Not done", StringComparison.Ordinal) || result.StartsWith("It is not known", StringComparison.Ordinal)) refused.Add((said, d)); else { done.Add(said); good.Add(d); }
         }
-        return new Deeds(done, refused, cut && done.Count + refused.Count > 0, wanted);
+        // "Write todo.txt anew" was refused, and "add to todo.txt" was done: then nothing is missing.
+        var open = refused.Where(r => !good.Any(g => Healed(r.Data, g))).Select(r => r.Text).ToList();
+        return new Deeds(done, open, cut && done.Count + open.Count > 0, wanted);
     }
 
     private bool Partly => Refused.Count > 0 || Cut || Left.Count > 0;
