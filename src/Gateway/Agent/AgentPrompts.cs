@@ -31,6 +31,7 @@ internal static partial class AgentPrompts
         "Apa dalam folder Downloads?" {"box":"files"}
         "Bila mesyuarat dengan Encik Razak?" {"box":"files"}
         "Read the second one" {"box":"files"}
+        "Send me the lease as a file" {"box":"files"}
         "And how much was it last month?" {"box":"files"}
         "What do the three suppliers charge together?" {"box":"files"}
         "How many hours did Razif work in May and June?" {"box":"files"}

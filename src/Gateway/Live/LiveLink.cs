@@ -41,7 +41,7 @@ public sealed class LiveLink(AppPaths paths, Sessions sessions, PhoneStore phone
 
     /// <summary>A download that the phone was given. Whoever has this long random name may fetch it, so that also the phone's own download program can do it. Only this phone gets as far as here.</summary>
     public const string NotOpen = "Open the PC first, with your face or finger.";
-    private sealed class Ticket { public required string Mark, Name; public required long Size; public required string Id; public string? Path, Written; public DateTimeOffset Until; }
+    private sealed class Ticket { public required string Mark, Name; public required long Size; public required string Id; public string? Path, Written; public DateTimeOffset Until; /* Handed over in the chat: then the helper of the AI reads it, by its rules, and the PC need not be open. */ public bool Given; }
     private readonly Dictionary<string, Ticket> _tickets = [];
     private static readonly TimeSpan TicketLife = TimeSpan.FromMinutes(20);
 
@@ -54,12 +54,19 @@ public sealed class LiveLink(AppPaths paths, Sessions sessions, PhoneStore phone
         return await Pipe.AskAsync(new PipeAddress(LiveHost.FilesOf(pipe), owner), verb, body, TimeSpan.FromMinutes(4), NotOpen, stop);
     }
 
-    public async Task<JsonObject> OfferAsync(JsonObject opened)
+    /// <summary>A file that he asked for in the chat.</summary>
+    public async Task<JsonObject> OfferGivenAsync(string path, CancellationToken stop)
     {
-        await Task.CompletedTask;
-        lock (_gate) if (_pipe is null) throw new PipeException(NotOpen);
+        var o = await GivenAsync(new JsonObject { ["path"] = path }, stop);
+        return Offer(new JsonObject { ["id"] = "", ["name"] = o!["name"]!.DeepClone(), ["size"] = o["size"]!.DeepClone(), ["path"] = path, ["written"] = o["written"]!.DeepClone() }, given: true);
+    }
+    private Task<JsonNode?> GivenAsync(JsonObject body, CancellationToken stop) => Pipe.AskAsync(paths.Pipe("hands"), "piece", body, TimeSpan.FromMinutes(2), "The helper in your Windows session is not running. It starts when you sign in to Windows.", stop);
+
+    public JsonObject Offer(JsonObject opened, bool given = false)
+    {
+        lock (_gate) if (_pipe is null && !given) throw new PipeException(NotOpen);
         var name = Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
-        var t = new Ticket { Mark = name[..16], Id = opened["id"]!.GetValue<string>(), Name = opened["name"]!.GetValue<string>(), Size = opened["size"]!.GetValue<long>(), Path = opened["path"]?.GetValue<string>(), Written = opened["written"]?.GetValue<string>(), Until = time.GetUtcNow() + TicketLife };
+        var t = new Ticket { Mark = name[..16], Id = opened["id"]!.GetValue<string>(), Name = opened["name"]!.GetValue<string>(), Size = opened["size"]!.GetValue<long>(), Path = opened["path"]?.GetValue<string>(), Written = opened["written"]?.GetValue<string>(), Until = time.GetUtcNow() + TicketLife, Given = given };
         lock (_gate)
         {
             foreach (var old in _tickets.Where(x => x.Value.Until < time.GetUtcNow()).Select(x => x.Key).ToList()) _tickets.Remove(old);
@@ -97,6 +104,7 @@ public sealed class LiveLink(AppPaths paths, Sessions sessions, PhoneStore phone
         if (t.Size == 0 || HttpMethods.IsHead(http.Request.Method)) return;
         async Task<JsonNode?> Next(long at)
         {
+            if (t.Given) return await GivenAsync(new JsonObject { ["path"] = t.Path, ["written"] = t.Written, ["size"] = t.Size, ["from"] = at, ["count"] = (int)Math.Min(LiveFiles.Chunk, to - at + 1) }, http.RequestAborted);
             Task<JsonNode?> Ask() => FilesAsync("read", new JsonObject { ["id"] = t.Id, ["from"] = at, ["count"] = (int)Math.Min(LiveFiles.Chunk, to - at + 1) }, http.RequestAborted);
             try { return await Ask(); }
             catch (PipeException e) when (e.Message == LiveFiles.Unknown && t.Path is not null)
@@ -234,9 +242,11 @@ internal static class LiveApi
                 if (verb == "begin") log.Write("file", $"from the phone: {Named("name")} into {Named("folder")}");
                 var said = await live.FilesAsync(verb == "download" ? "open" : verb, body, http.RequestAborted);
                 // Both a file and a finished zip are fetched the same way.
-                return verb == "download" || verb == "packed" && said?["id"] is not null ? await live.OfferAsync((JsonObject)said!) : said;
+                return verb == "download" || verb == "packed" && said?["id"] is not null ? live.Offer((JsonObject)said!) : said;
             });
         });
+        signedIn.MapPost("/chats/{id}/give/{n:long}", (string id, long n, ChatStore chats, LiveLink live, HttpContext http) =>
+            chats.Line(id, n)?.GivenPath is { } path ? TryAsync(async () => await live.OfferGivenAsync(path, http.RequestAborted)) : Task.FromResult(Api.Say(404, "That file is not offered any more.")));
         signedIn.MapPost("/files/put/{id}/{from:long}", async (string id, long from, LiveLink live, HttpContext http) =>
         {
             if (http.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } most) most.MaxRequestBodySize = LiveFiles.Chunk;

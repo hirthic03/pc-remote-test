@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { answerAsk, deleteChat, getThink, stopThink, thinkHarder, meaningOf, saveRecipe, signAsk, follow, listChats, newChat, openChat, say, sayWhy, stopTurn, undo, wakeBrain, type Ask, type ChatHead, type ChatLine, type Proof, type ThinkJob, type ThinkView, type TurnEvent } from './api';
+import { takeGiven, answerAsk, deleteChat, getThink, stopThink, thinkHarder, meaningOf, saveRecipe, signAsk, follow, listChats, newChat, openChat, say, sayWhy, stopTurn, undo, wakeBrain, type Ask, type ChatHead, type ChatLine, type Fetched, type Proof, type Task, type ThinkJob, type ThinkView, type TurnEvent } from './api';
 import { Words } from './Words';
 import { useAction } from './App';
+import { Loading, Ready, useTake } from './Take';
 
-interface Live { text: string; state: string | null; brain: string | null; steps: { n: number; text: string; undo: boolean; picture: string | null }[]; ask: (Ask & { title: string }) | null }
+interface Live { text: string; state: string | null; brain: string | null; steps: { n: number; text: string; undo: boolean; picture: string | null; give?: string | null }[]; ask: (Ask & { title: string }) | null; tasks?: Task[]; watch?: string[] }
 const NOTHING: Live = { text: '', state: null, brain: null, steps: [], ask: null };
 const LAST = 'pcr.chat';
 export const remember = (id: string | null) => { try { if (id) localStorage.setItem(LAST, id); else localStorage.removeItem(LAST); } catch { /* It then opens the newest chat. */ } };
@@ -38,8 +39,10 @@ export function Chat({ fail }: { fail: (e: unknown) => boolean }) {
           setProblem(null);
           if (e.kind === 'text') setLive((l) => ({ ...(l ?? NOTHING), text: (l?.text ?? '') + e.text, state: null }));
           else if (e.kind === 'clear') setLive((l) => ({ ...(l ?? NOTHING), text: '' }));
-          else if (e.kind === 'step') setLive((l) => ({ ...(l ?? NOTHING), steps: [...(l?.steps ?? []), { text: e.text, ...(e.data as { n: number; undo: boolean; picture: string | null }) }], state: null }));
+          else if (e.kind === 'step') setLive((l) => ({ ...(l ?? NOTHING), steps: [...(l?.steps ?? []), { text: e.text, ...(e.data as { n: number; undo: boolean; picture: string | null; give: string | null }) }], state: null }));
           else if (e.kind === 'ask') setLive((l) => ({ ...(l ?? NOTHING), ask: { title: e.text, ...(e.data as Ask) } }));
+          else if (e.kind === 'tasks') setLive((l) => ({ ...(l ?? NOTHING), tasks: e.data as Task[] }));
+          else if (e.kind === 'watch') setLive((l) => ({ ...(l ?? NOTHING), watch: [...(l?.watch ?? []), e.text] }));
           else if (e.kind === 'answered') setLive((l) => ({ ...(l ?? NOTHING), ask: null }));
           else if (e.kind === 'state') setLive((l) => ({ ...(l ?? NOTHING), state: e.text }));
           else if (e.kind === 'brain') setLive((l) => ({ ...(l ?? NOTHING), brain: e.text, state: null }));
@@ -152,9 +155,11 @@ export function Chat({ fail }: { fail: (e: unknown) => boolean }) {
       </header>
       <div className="thread" role="log" aria-label="Conversation" tabIndex={0}>
         {lines.length === 0 && !live && <p className="quiet hello">Ask anything, also about your files and the PC. The AI on your own PC answers, and nothing leaves your private network.</p>}
-        {shown.map((l) => <Line key={`${l.n} ${l.at}`} l={l} onUndo={chat && l.undo && !live ? () => undo(chat, l.n).then(() => open(chat)) : undefined} onSave={chat && l.save && !live ? (name) => saveRecipe(chat, l.n, name).then(() => undefined) : undefined} fail={fail} />)}
+        {shown.map((l) => <Line key={`${l.n} ${l.at}`} l={l} chat={chat} onUndo={chat && l.undo && !live ? () => undo(chat, l.n).then(() => open(chat)) : undefined} onSave={chat && l.save && !live ? (name) => saveRecipe(chat, l.n, name).then(() => undefined) : undefined} fail={fail} />)}
         {live && <article className="ai" aria-busy="true">
-          {live.steps.map((t) => <Step key={t.n} text={t.text} picture={t.picture} />)}
+          {live.tasks && <Tasks all={live.tasks} />}
+          {live.steps.map((t) => <Step key={t.n} text={t.text} picture={t.picture} give={t.give && chat ? { name: t.give, take: () => takeGiven(chat, t.n) } : null} fail={fail} />)}
+          {live.watch && <Watched what={live.watch} />}
           {live.ask && <AskCard key={live.ask.id} a={live.ask} fail={fail} />}
           {live.text ? <Words text={live.text} /> : null}
           {!live.ask && <p className="quiet" role="status">{live.state ?? (live.text ? 'Writing…' : 'Thinking…')}</p>}
@@ -165,7 +170,7 @@ export function Chat({ fail }: { fail: (e: unknown) => boolean }) {
         <div ref={end} />
       </div>
       <form className="say" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-        <textarea ref={box} rows={1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={key} maxLength={8000} aria-label="Message" placeholder="Message" enterKeyHint="send" />
+        <textarea ref={box} rows={1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={key} aria-label="Message" placeholder="Message" enterKeyHint="send" />
         {live ? <button type="button" className="stop" onClick={() => { stopTurn().catch(show); }}>Stop</button> : <button className="main" disabled={busy || !text.trim()}>Send</button>}
       </form>
     </main>
@@ -173,8 +178,8 @@ export function Chat({ fail }: { fail: (e: unknown) => boolean }) {
 }
 
 /** Something the AI did or looked at on the PC. */
-interface StepProps { text: string; picture: string | null; onUndo?: (() => Promise<void>) | undefined; onSave?: ((name: string) => Promise<void>) | undefined; fail?: (e: unknown) => boolean }
-function Step({ text, picture, onUndo, onSave, fail }: StepProps) {
+interface StepProps { text: string; picture: string | null; give?: { name: string; take: () => Promise<Fetched> } | null; onUndo?: (() => Promise<void>) | undefined; onSave?: ((name: string) => Promise<void>) | undefined; fail?: (e: unknown) => boolean }
+function Step({ text, picture, give, onUndo, onSave, fail }: StepProps) {
   const { busy, why, run } = useAction();
   const [naming, setNaming] = useState<'no' | 'yes' | 'saved'>('no');
   const [name, setName] = useState('');
@@ -188,7 +193,38 @@ function Step({ text, picture, onUndo, onSave, fail }: StepProps) {
     {naming === 'saved' && <p className="quiet" role="status">Saved. You find it on the page PC.</p>}
     {picture && !gone && <button className={big ? 'shot big' : 'shot'} aria-label={big ? 'Make the picture small again' : 'Make the picture large'} onClick={() => setBig(!big)}><img src={`/api/pictures/${picture}`} alt="Picture of the PC's screen" onError={() => setGone(true)} /></button>}
     {picture && gone && <p className="quiet">The picture is gone. Pictures are kept for half an hour.</p>}
+    {give && <Given name={give.name} take={give.take} fail={fail} />}
     {why && <p className="bad" role="alert">{why}</p>}</div>;
+}
+
+/** A file that he asked for: one tap, and it is on this phone. */
+function Given({ name, take, fail }: { name: string; take: () => Promise<Fetched>; fail?: ((e: unknown) => boolean) | undefined }) {
+  const { busy, why, run } = useAction();
+  const { work, ready, setReady, offer } = useTake();
+  const [said, setSaid] = useState<string | null>(null);
+  const off = (e: unknown) => fail?.(e) ?? false;
+  return <div className="given">
+    {!ready && !work && <button className="main" disabled={busy} onClick={() => run(async () => { setSaid(null); await offer(await take()); }, off)}>Get {name}</button>}
+    {work && <Loading w={work} />}
+    {ready && <Ready d={ready} busy={busy} run={run} off={off} onSaid={setSaid} onDone={() => setReady(null)} />}
+    {said && <p className="quiet" role="status">{said}</p>}
+    {why && <p className="bad" role="alert">{why}</p>}
+  </div>;
+}
+
+/** The things he asked for, and how far the PC is with them. */
+function Tasks({ all }: { all: Task[] }) {
+  const done = all.filter((t) => t.state !== 'waiting' && t.state !== 'doing').length;
+  return <section className="tasks" aria-label="Your list">
+    <h2>{done} of {all.length} worked through</h2>
+    <div className="track"><i style={{ width: `${100 * done / all.length}%` }} /></div>
+    <ol>{all.map((t) => <li key={t.n} data-state={t.state}><i aria-hidden="true" /><span className="wrap">{t.text}</span><span className="quiet">{{ waiting: 'waits', doing: 'now', done: 'done', partly: 'partly', 'not done': 'not done', 'not found': 'not found' }[t.state]}</span></li>)}</ol>
+  </section>;
+}
+
+/** What the AI wanted and did not get. He sees it in any case, so nothing happens behind his back. */
+function Watched({ what }: { what: string[] }) {
+  return <details className="proof watched"><summary>The watcher stopped {what.length === 1 ? 'one step' : `${what.length} steps`}</summary><ul>{what.map((w, i) => <li key={i} className="wrap">{w}</li>)}</ul></details>;
 }
 
 /** What is about to happen, word for word, and the two buttons. */
@@ -196,7 +232,7 @@ function AskCard({ a, fail }: { a: Ask & { title: string }; fail: (e: unknown) =
   const { busy, why, run } = useAction();
   const [meaning, setMeaning] = useState<{ honest: boolean; code: string } | null>(null);
   useEffect(() => { if (a.sign) void meaningOf(a).then(setMeaning); }, [a]);
-  const answer = (yes: boolean) => run(async () => { await (yes && a.sign ? signAsk(a) : answerAsk(a.id, yes)); }, fail);
+  const answer = (yes: boolean, all = false) => run(async () => { await (yes && a.sign ? signAsk(a) : answerAsk(a.id, yes, undefined, all)); }, fail);
   const lie = a.sign !== null && meaning !== null && !meaning.honest;
   return (
     <div className="ask card" role="alertdialog" aria-label={a.title}>
@@ -207,17 +243,18 @@ function AskCard({ a, fail }: { a: Ask & { title: string }; fail: (e: unknown) =
       {a.sign && meaning?.honest && <p>Code <b className="code">{meaning.code}</b>. If alerts are on, the one on your phone must show the same. If it shows another one, tap No. It is valid for two minutes.</p>}
       {lie && <p className="bad" role="alert">The words above are not what the PC wants to have signed. Do not go on. Close the door and look at the PC.</p>}
       {!lie && <button className="main" disabled={busy || (a.sign !== null && !meaning)} onClick={() => answer(true)}>{a.sign ? 'Yes, sign it' : 'Yes, do it'}</button>}
+      {a.all && <button className="small" disabled={busy} onClick={() => answer(true, true)}>Yes to all of these in this message</button>}
       <button className="small" disabled={busy} onClick={() => answer(false)}>No</button>
       {why && <p className="bad" role="alert">{why}</p>}
     </div>
   );
 }
 
-function Line({ l, onUndo, onSave, fail }: { l: ChatLine; onUndo?: (() => Promise<void>) | undefined; onSave?: ((name: string) => Promise<void>) | undefined; fail: (e: unknown) => boolean }) {
+function Line({ l, chat, onUndo, onSave, fail }: { l: ChatLine; chat: string | null; onUndo?: (() => Promise<void>) | undefined; onSave?: ((name: string) => Promise<void>) | undefined; fail: (e: unknown) => boolean }) {
   if (l.who === 'you') return <article className="you"><p>{l.text}</p></article>;
-  if (l.who === 'did') return <Step text={l.text} picture={l.picture} onUndo={onUndo} onSave={onSave} fail={fail} />;
+  if (l.who === 'did') return <Step text={l.text} picture={l.picture} give={l.give && chat ? { name: l.give, take: () => takeGiven(chat, l.n) } : null} onUndo={onUndo} onSave={onSave} fail={fail} />;
   return <article className={l.proof?.thought ? 'ai thought' : 'ai'}>{l.proof?.about && <p className="quiet">About “{l.proof.about}”</p>}
-    <Words text={l.text} doubt={l.proof?.missing} />{l.proof && <Checked p={l.proof} />}
+    <Words text={l.text} doubt={l.proof?.missing} />{l.proof?.watch && <Watched what={l.proof.watch} />}{l.proof && <Checked p={l.proof} />}
     {l.brain && <p className="quiet by">{l.brain}{l.proof?.thought && `, thought about it for ${l.proof.minutes ?? 1} min`}{l.proof?.own && ', own knowledge, not looked up in your files'}</p>}</article>;
 }
 

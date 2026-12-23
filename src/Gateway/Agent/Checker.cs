@@ -56,6 +56,8 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
         if (found.Told(turn.Answer.ToString()) is { } told) said["told"] = told;
         else if (Roles.Fault(his, turn.Answer.ToString()) is not null) said["told"] = Roles.Told;
         if (found.Deeds.Told is { } deeds) said["deeds"] = deeds;
+        // It insists on a deed that nobody did.
+        else if (found.Deeds.Wanted && found.Deeds.False(turn.Answer.ToString()) is { } lie) said["deeds"] = $"Nothing was {lie}. This is all that was done: {string.Join("; ", found.Deeds.Done.Take(8))}.";
         if (Unread() is { } part) said["part"] = part;
         if (Invented() is { Count: > 0 } wrote) said["wrote"] = new JsonArray([.. wrote.Select(w => (JsonNode)w)]);
         turn.Proof = said;

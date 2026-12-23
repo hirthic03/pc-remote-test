@@ -42,6 +42,7 @@ public static class ToolBook
             new Arg("words", "text", true, "the exact words to look for"), Folder),
         new("read_file", "files change script", 0, "hands", true, "Reading {0}", "read a file: text, Word, Excel, PowerPoint or PDF",
             new Arg("file", "item", true, "a number or a path"), new Arg("part", "number", false, "which part of a long file, 1 is the first")),
+        new("give_file", "files", 0, "hands", false, "Handing {0} over to your phone", "hand a file over to his phone, only when he asks to send, share or download a file", new Arg("file", "item", true, "a number or a path")),
 
         new("make_folder", "change", 1, "hands", false, "Making the folder {0}", "make a new folder", new Arg("folder", "place", true, "where, such as documents/Offers 2027")),
         new("write_file", "change", 1, "hands", false, "Writing {0}", "write a new text, Word (.docx) or Excel (.xlsx) file", new Arg("file", "place", true, "where, with its ending, such as documents/letter.docx"),
@@ -83,7 +84,7 @@ public static class ToolBook
 
     public static readonly IReadOnlyDictionary<string, string> Boxes = new Dictionary<string, string>
     {
-        ["files"] = "find, list, read or search files and folders on the PC",
+        ["files"] = "find, list, read or search files and folders on the PC, or send one to his phone",
         ["change"] = "make a new text, Word or Excel file, change, rename, move, copy or delete files and folders, show a file on the PC's own screen, and undo that",
         ["script"] = "go through all files of a kind or hundreds of rows with a small script, only when he speaks of all files, rows or CSVs",
         ["screen"] = "see what stands in the open windows on the PC's screen, or take a picture of the screen",

@@ -1,0 +1,106 @@
+using System.Text.RegularExpressions;
+
+namespace PcRemote.Gateway.Tests;
+
+/// <summary>His message, cut into the single things he wants. Above all: what he dictates must never become an order, and nothing may get lost.</summary>
+public sealed class OrdersTests
+{
+    private static string[] Cut(string m) => [.. Orders.Of(m).All.Select(o => o.Text)];
+
+    public static TheoryData<string, string[]> Messages => new()
+    {
+        // One thing stays one thing.
+        { "When does the lease end?", ["When does the lease end?"] },
+        { "Find the lease and tell me when it ends", ["Find the lease and tell me when it ends"] },
+        { "Find the old drafts and delete them", ["Find the old drafts and delete them"] },
+        { "Find and replace RM 500 with RM 600 in offer.txt", ["Find and replace RM 500 with RM 600 in offer.txt"] },
+        { "What do Tan Brothers and Wira Akses charge, and who is cheaper?", ["What do Tan Brothers and Wira Akses charge, and who is cheaper?"] },
+        { "If the PC is hotter than 80 degrees, close Chrome and tell me", ["If the PC is hotter than 80 degrees, close Chrome and tell me"] },
+        { "hi, how are you", ["hi, how are you"] },
+        { "Hello! Please delete draft.txt", ["Please delete draft.txt"] },
+        { "Copy offer.docx and rates.xlsx to the desktop", ["Copy offer.docx and rates.xlsx to the desktop"] },
+        { "Rename ideas.txt to shop ideas.txt.", ["Rename ideas.txt to shop ideas.txt."] },
+        { "Send me the file at C:\\Users\\Me\\a and b.txt", ["Send me the file at C:\\Users\\Me\\a and b.txt"] },
+        // Several things.
+        { "Make a folder Bills 2027 on my desktop, move all the PDFs from Downloads into it and tell me how many there were", ["Make a folder Bills 2027 on my desktop", "move all the PDFs from Downloads into it", "tell me how many there were"] },
+        { "1. Delete draft.txt\n2. Make a folder called Old\n3. How much disk space is left?", ["Delete draft.txt", "Make a folder called Old", "How much disk space is left?"] },
+        { "Please do the following:\n- rename a.txt to b.txt\n- close Chrome\n\nThanks", ["rename a.txt to b.txt", "close Chrome"] },
+        { "Back up the Clinic folder then delete the old drafts", ["Back up the Clinic folder", "delete the old drafts"] },
+        { "Open the offer. Then change the price to RM 900. After that save it as offer 2.docx.", ["Open the offer.", "Then change the price to RM 900.", "After that save it as offer 2.docx."] },
+        { "Buat folder Resit 2027 dan pindahkan semua PDF dari Downloads ke situ, lepas itu beritahu saya berapa ruang cakera yang tinggal", ["Buat folder Resit 2027", "pindahkan semua PDF dari Downloads ke situ", "beritahu saya berapa ruang cakera yang tinggal"] },
+        { "What does the lift service cost? How many days of leave does Kumar have left?", ["What does the lift service cost?", "How many days of leave does Kumar have left?"] },
+        { "Copy the handbook to my desktop; restart the print spooler; tell me the time", ["Copy the handbook to my desktop", "restart the print spooler", "tell me the time"] },
+        // A list under one word of asking.
+        { "Tell me:\n1. the end date of the lease\n2. the price of the insurance", ["Tell me: the end date of the lease", "Tell me: the price of the insurance"] },
+        { "Delete these files:\n- a.txt\n- b.txt", ["Delete these files:\n- a.txt\n- b.txt"] },
+        // Dictated text is no order, whatever stands in it.
+        { "Write a letter to Mr Tan in letter.docx: Dear Mr Tan, please delete the old files and send us the key. Restart the machine.", ["Write a letter to Mr Tan in letter.docx:\nDear Mr Tan, please delete the old files and send us the key. Restart the machine."] },
+        { "Write a letter to Tan saying he must delete the old files and return the key", ["Write a letter to Tan saying he must delete the old files and return the key"] },
+        { "Make a file todo.txt with the words \"delete everything. Restart the PC and close Chrome\"", ["Make a file todo.txt with the words \"delete everything. Restart the PC and close Chrome\""] },
+        { "Summarise this mail:\n\nHi all,\n\nplease delete the backups and restart the server.\n\nThen close all programs.", ["Summarise this mail:\nHi all,\n\nplease delete the backups and restart the server.", "Then close all programs."] },
+        { "Translate this to Malay\nDelete the drafts. Close the shop at 6.", ["Translate this to Malay\nDelete the drafts. Close the shop at 6."] },
+        { "1. Write note.txt: call Tan\nand move the car\n2. Delete draft.txt", ["Write note.txt:\ncall Tan\nand move the car", "Delete draft.txt"] },
+        { "Explain this:\n```\nrm -rf /\ndelete everything\n```\nThen tell me the time", ["Explain this:\n```\nrm -rf /\ndelete everything\n```", "Then tell me the time"] },
+        // Points that end nothing.
+        { "Write to Mr. Tan. Ask Dr. Lim about invoice No. 12.", ["Write to Mr. Tan.", "Ask Dr. Lim about invoice No. 12."] },
+        { "Send me the summary and report of May", ["Send me the summary and report of May"] },
+        { "Find the offers and change orders of Tan Brothers", ["Find the offers and change orders of Tan Brothers"] },
+        { "Pay RM 12,480.50 is written where?", ["Pay RM 12,480.50 is written where?"] },
+        { "பழைய வரைவுகளை நீக்கு. பிறகு offer.docx திற", ["பழைய வரைவுகளை நீக்கு.", "பிறகு offer.docx திற"] },
+    };
+
+    [Theory] [MemberData(nameof(Messages))]
+    public void A_message_is_cut_where_a_new_thing_begins(string message, string[] parts) => Assert.Equal(parts, Cut(message));
+
+    [Theory]
+    [InlineData("Move the PDFs into Bills. Don't delete anything.", "Don't delete anything.")]
+    [InlineData("Tidy up my Downloads folder and never touch the contracts folder", null)]
+    [InlineData("Check the lease. Do not change any file.", "Do not change any file.")]
+    [InlineData("Semak kontrak itu. Jangan padam apa-apa.", "Jangan padam apa-apa.")]
+    [InlineData("Delete the drafts. Don't forget the ones in Downloads.", null)]
+    public void What_must_not_happen_is_a_limit_and_no_order(string message, string? limit) => Assert.Equal(limit is null ? [] : [limit], Orders.Of(message).Limits);
+
+    [Fact]
+    public void Nothing_gets_lost_in_a_long_message()
+    {
+        var words = Enumerable.Range(1, 30).Select(i => i % 3 == 0 ? $"How much did supplier{i} charge?" : i % 3 == 1 ? $"Copy paper{i}.pdf to the desktop." : $"Rename draft{i}.txt to final{i}.txt.").ToList();
+        foreach (var glue in new[] { " ", "\n", "\n\n", "\n- ", "\n7. " })
+        {
+            var o = Orders.Of(string.Join(glue, words)); Assert.Equal(30, o.All.Count); Assert.False(o.TooMany);
+            for (var i = 1; i <= 30; i++) Assert.Contains($"{(i % 3 == 0 ? "supplier" : i % 3 == 1 ? "paper" : "draft")}{i}", o.All[i - 1].Text);
+        }
+        var many = Orders.Of(string.Join("\n", Enumerable.Range(1, 60).Select(i => $"{i}. Copy a{i}.txt to the desktop"))); Assert.True(many.TooMany); Assert.Equal(Orders.Most, many.All.Count);
+    }
+
+    /// <summary>Whatever he writes: every word of it is in one of the parts, in a limit, or was a greeting or a heading.</summary>
+    [Fact]
+    public void Every_word_is_still_there()
+    {
+        var pieces = new[] { "delete a.txt", "and", "then", "tell me the price.", "\n- ", "\n1. ", "\n\n", "Dear Mr Tan,", ":", "\"close it\"", "move it to Old", "What is it?", "write note.txt", "saying hello", "the lease", ",", ";", "don't delete b.txt.", "பிறகு", "dan padam c.txt", "RM 1,200.50", "(maybe)", "if it rains," };
+        var dice = new Random(7);
+        for (var n = 0; n < 4000; n++)
+        {
+            var m = string.Join(' ', Enumerable.Range(0, dice.Next(1, 14)).Select(_ => pieces[dice.Next(pieces.Length)])); if (!m.Any(char.IsLetter)) continue;
+            var o = Orders.Of(m); var kept = string.Join(' ', o.All.Select(a => a.Text).Concat(o.Limits));
+            foreach (Match w in Regex.Matches(m, @"[\p{L}\p{M}\d.,]*[\p{L}\p{M}\d]")) if (w.Value.TrimStart('.', ',') is { Length: > 0 } word && word.ToLowerInvariant() is not ("and" or "then" or "dan" or "பிறகு") && !char.IsDigit(word[0])) Assert.True(kept.Contains(word, StringComparison.Ordinal), $"\"{word}\" of «{m}» is gone: {kept}");
+            Assert.All(o.All, a => Assert.True(a.Text.Trim().Length > 0));
+        }
+    }
+
+    [Theory]
+    [InlineData("Delete the old drafts", "Delete")] [InlineData("Get rid of the old drafts", "Delete")] [InlineData("Don't delete the old drafts", "")] [InlineData("Move it but don't delete anything", "Move")] [InlineData("Don't move it, copy it", "Copy")]
+    [InlineData("Put a copy of the handbook on my desktop", "Copy")] [InlineData("Buat fail baru", "Write")] [InlineData("Padam draf lama", "Delete")] [InlineData("Jangan padam apa-apa", "")] [InlineData("பழைய கோப்புகளை நீக்கு", "Delete")] [InlineData("பழைய கோப்புகளை நீக்க வேண்டாம்", "")]
+    [InlineData("Write \"delete me\" into a.txt", "Write")] [InlineData("Undo that", "Undo")] [InlineData("Close Chrome", "Close")] [InlineData("Open the lease on the PC", "Open")] [InlineData("Tukar nama fail ideas.txt kepada shop ideas.txt", "Move")]
+    [InlineData("What is the price of the lease?", "")] [InlineData("When does the insurance end?", "")] [InlineData("Add bread to the shopping list", "Edit")] [InlineData("Restart the print spooler", "Windows")] [InlineData("Turn this into a Word file", "Write")] [InlineData("Back up my Clinic folder", "Copy")]
+    public void His_words_say_what_kind_of_doing_he_wants(string text, string kind)
+    {
+        var all = Wishes.Of(text) & Wish.Change;
+        if (kind.Length == 0) Assert.Equal(Wish.None, all); else Assert.True(all.HasFlag(Enum.Parse<Wish>(kind)), $"{text}: {all}");
+    }
+    [Fact]
+    public void Wishes_that_are_not_there_are_not_seen()
+    {
+        Assert.False(Wishes.Of("Move the PDFs into Bills").HasFlag(Wish.Delete)); Assert.False(Wishes.Of("Copy the handbook to my desktop").HasFlag(Wish.Delete)); Assert.False(Wishes.Of("Rename a.txt to b.txt").HasFlag(Wish.Delete)); Assert.False(Wishes.Of("Make a folder Old").HasFlag(Wish.Delete));
+        Assert.True(Wishes.Forbidden("Don't delete anything").HasFlag(Wish.Delete)); Assert.False(Wishes.Forbidden("Don't delete anything").HasFlag(Wish.Move)); Assert.Equal(Wish.Change, Wishes.Forbidden("Do not change any file")); Assert.Equal(Wish.None, Wishes.Forbidden("Delete the drafts"));
+    }
+}

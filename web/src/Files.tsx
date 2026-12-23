@@ -1,16 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, fileAsk, liveState, putFile, sayWhy, type FileItem, type Place } from './api';
+import { ApiError, fileAsk, liveState, putFile, sayWhy, type Fetched, type FileItem, type Place } from './api';
 import { useAction } from './App';
 import { Icon } from './Icon';
 import { useOpenPc } from './Open';
-import { phone } from './phone';
+import { Loading, Ready, size, useTake } from './Take';
 
-const size = (n: number) => n < 1000 ? `${n} ${n === 1 ? 'byte' : 'bytes'}` : n < 1e6 ? `${Math.round(n / 1e3)} KB` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${(n / 1e9).toFixed(1)} GB`;
 const day = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); };
 interface Folder { path: string; parent: string | null; items: FileItem[]; more: boolean; /** Looked for in all folders below. */ below?: string }
-interface Fetched { url: string; name: string; size: number; left?: number | null; file?: File }
 type Order = 'name' | 'new' | 'large';
-interface Work { name: string; part: number | null; note: string; stop: () => void }
 
 /** Every file of the PC, for the owner. What the AI may not open is not closed here. */
 export function Files({ fail }: { fail: (e: unknown) => boolean }) {
@@ -37,9 +34,8 @@ function Browse({ fail, onShut }: { fail: (e: unknown) => boolean; onShut: () =>
   const [picking, setPicking] = useState(false);
   const [find, setFind] = useState('');
   const [order, setOrder] = useState<Order>('name');
-  const [work, setWork] = useState<Work | null>(null);
   const [said, setSaid] = useState<string | null>(null);
-  const [ready, setReady] = useState<Fetched | null>(null);
+  const { work, setWork, ready, setReady, offer } = useTake();
   const [asking, setAsking] = useState<FileItem | null>(null);
   const [naming, setNaming] = useState<{ item: FileItem | null; text: string } | null>(null);
   const pick = useRef<HTMLInputElement>(null);
@@ -54,15 +50,6 @@ function Browse({ fail, onShut }: { fail: (e: unknown) => boolean; onShut: () =>
   const begun = useRef(false);
   useEffect(() => { if (!begun.current) { begun.current = true; void go(null); } }, [go]);
 
-  const offer = async (d: Fetched) => {
-    setWork(null);
-    if (!phone.strands) { setReady(d); phone.fetchFile(d.url, d.name); return; }
-    if (d.size > phone.largest || d.size === 0) { setReady(d); return; }
-    const stop = new AbortController();
-    try { const file = await phone.load(d.url, d.name, d.size, (part) => setWork({ name: d.name, part, note: size(d.size), stop: () => stop.abort() }), stop.signal); setReady({ ...d, ...(phone.canShare(file) ? { file } : {}) }); }
-    catch (e) { if (!stop.signal.aborted) { setReady(d); throw e; } }
-    finally { setWork(null); }
-  };
   const take = (item: FileItem) => run(async () => { setReady(null); setSaid(null); await offer((await fileAsk('download', { path: item.path })) as Fetched); }, off);
   /** A folder or several things travel as one zip. */
   const pack = (paths: string[]) => run(async () => {
@@ -122,15 +109,8 @@ function Browse({ fail, onShut }: { fail: (e: unknown) => boolean; onShut: () =>
       {folder && <p className="quiet wrap path">{folder.path}</p>}
       {why && <p className="bad" role="alert">{why}</p>}
       {said && !why && <p className="note" role="status">{said}</p>}
-      {work && <div className="work" role="status"><p className="wrap"><b>{work.name}</b> {work.note}{work.part !== null && `, ${Math.round(work.part * 100)}%`}</p>{work.part !== null && <div className="track"><i style={{ width: `${work.part * 100}%` }} /></div>}<button className="small" onClick={work.stop}>Stop</button></div>}
-      {ready && <div className="work ready"><p className="wrap"><b>{ready.name}</b> {size(ready.size)}</p>
-        {ready.left ? <p className="bad">{ready.left} {ready.left === 1 ? 'thing' : 'things'} could not be packed. The list is inside, in “NOT IN THIS ZIP.txt”.</p> : null}
-        {ready.file ? <p className="quiet">It is here. Save it now: choose “Save to Files”, or “Save Image” for a picture.</p> : phone.strands ? <p className="quiet">{ready.size > phone.largest ? 'This one is large, so Safari fetches it. It goes on by itself after a break.' : 'Safari fetches it.'}</p> : <p className="quiet">It is in the downloads of your phone. If nothing came, tap Download.</p>}
-        <div className="keys">
-          {ready.file && <button className="main" disabled={busy} onClick={() => run(async () => { if (await phone.share(ready.file!)) { setSaid(`${ready.name} was handed over.`); setReady(null); } }, off)}>Save to this phone</button>}
-          {phone.strands ? <><a className="button" href={phone.safari(ready.url)}>Download in Safari</a><button onClick={() => run(async () => { await phone.copy(location.origin + ready.url); setSaid('Copied. Paste it into the address line of Safari.'); }, off)}>Copy the link</button></> : <a className="button" href={ready.url} download={ready.name}>Download</a>}
-          <button onClick={() => setReady(null)}>Done</button>
-        </div></div>}
+      {work && <Loading w={work} />}
+      {ready && <Ready d={ready} busy={busy} run={run} off={off} onSaid={setSaid} onDone={() => setReady(null)} />}
 
       {!folder && places && <ul className="list">{places.map((p) => (
         <li key={p.path}><button className="item" onClick={() => go(p.path)}><Icon name={p.drive ? 'disk' : 'folder'} /><span><b>{p.name}</b>{p.drive && p.total ? <span className="quiet">{size(p.free ?? 0)} free of {size(p.total)}</span> : null}</span></button></li>))}</ul>}

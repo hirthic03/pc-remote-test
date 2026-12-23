@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { addThisPhone, alertsOff, alertsOn, alertState, ApiError, deleteRecipe, listRecipes, pressRecipe, closeDoor, getBrain, getThink, setThinkAuto, getLog, getState, getStatus, leaveCard, sayWhy, signIn, signOut, type BrainPart, type BrainView, type ThinkView, type AlertState, type LogReply, type PcStatus, type Recipe, type Step } from './api';
+import { addThisPhone, alertsOff, alertsOn, alertState, getAskFirst, setAskFirst, ApiError, deleteRecipe, listRecipes, pressRecipe, closeDoor, getBrain, getThink, setThinkAuto, getLog, getState, getStatus, leaveCard, sayWhy, signIn, signOut, type BrainPart, type BrainView, type ThinkView, type AlertState, type LogReply, type PcStatus, type Recipe, type Step } from './api';
 import { checkLog, keep, lastMark } from './log';
 import { Chat, remember } from './Chat';
 import { Files } from './Files';
@@ -161,6 +161,7 @@ function Home({ fail, onSignedOut, onClosed, onChat }: InsideProps & { onChat: (
       <Buttons fail={fail} onChat={onChat} />
       {status && <Status s={status} old={problem !== null} />}
       <Brains fail={fail} />
+      <AskSwitch fail={fail} />
       <AlertSwitch fail={fail} />
       <section>
         <details>
@@ -326,6 +327,22 @@ function AlertSwitch({ fail }: { fail: (e: unknown) => boolean }) {
       <p className="quiet">{words[state]}</p>
       {state === 'off' && <button className="small" disabled={busy} onClick={() => run(async () => setState(await alertsOn()), fail)}>Turn on alerts</button>}
       {state === 'on' && <button className="small" disabled={busy} onClick={() => run(async () => setState(await alertsOff()), fail)}>Turn off alerts</button>}
+      {why && <p className="bad" role="alert">{why}</p>}
+    </section>
+  );
+}
+
+/** How often the AI asks. Deleting, clicking, closing and Windows itself always wait for his yes. */
+function AskSwitch({ fail }: { fail: (e: unknown) => boolean }) {
+  const [on, setOn] = useState<boolean | null>(null);
+  const { busy, why, run } = useAction();
+  useEffect(() => { getAskFirst().then(setOn).catch(fail); }, [fail]);
+  if (on === null) return null;
+  return (
+    <section>
+      <h2>The AI and your yes</h2>
+      <p className="quiet">{on ? 'It asks before every change.' : 'What you ask for in clear words and can be undone is done at once. Deleting, clicking, closing programs and changes to Windows always wait for your yes.'}</p>
+      <button className="small" disabled={busy} onClick={() => run(async () => { await setAskFirst(!on); setOn(!on); }, fail)}>{on ? 'Ask only where it must' : 'Ask me before every change'}</button>
       {why && <p className="bad" role="alert">{why}</p>}
     </section>
   );

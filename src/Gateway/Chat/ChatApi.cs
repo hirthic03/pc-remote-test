@@ -5,14 +5,15 @@ namespace PcRemote.Gateway;
 
 public sealed record SayRequest([property: JsonPropertyName("text")] string? Text);
 public sealed record SaveRecipe([property: JsonPropertyName("chat")] string? Chat, [property: JsonPropertyName("n")] long N, [property: JsonPropertyName("name")] string? Name);
+public sealed record Switch([property: JsonPropertyName("on")] bool On);
 public sealed record Pressed([property: JsonPropertyName("chat")] string Chat);
-public sealed record YesNo([property: JsonPropertyName("yes")] bool? Yes, [property: JsonPropertyName("proof")] System.Text.Json.Nodes.JsonObject? Proof = null);
+public sealed record YesNo([property: JsonPropertyName("yes")] bool? Yes, [property: JsonPropertyName("proof")] System.Text.Json.Nodes.JsonObject? Proof = null, [property: JsonPropertyName("all")] bool All = false);
 public sealed record ChatView([property: JsonPropertyName("id")] string Id, [property: JsonPropertyName("lines")] IReadOnlyList<ChatLine> Lines, [property: JsonPropertyName("follow")] long? Follow);
 public sealed record Started([property: JsonPropertyName("follow")] long Follow);
 
 internal static class ChatApi
 {
-    public const int MaxText = 8000;
+    public const int MaxText = 24_000;
 
     public static void Map(RouteGroupBuilder signedIn)
     {
@@ -29,15 +30,15 @@ internal static class ChatApi
         });
         signedIn.MapPost("/chats/{id}/say", async (string id, HttpContext http, ChatStore chats, Turns turns, ChainedLog log) =>
         {
-            if (await Api.ReadAsync(http, GatewayJson.Default.SayRequest) is not { Text: { } raw } || raw.Trim() is not { Length: > 0 } text) return Api.Say(400, "Type something first.");
-            if (text.Length > MaxText) return Api.Say(400, $"That is too long. The most is {MaxText} letters.");
+            if (await Api.ReadAsync(http, GatewayJson.Default.SayRequest, 1_000_000) is not { Text: { } raw } || raw.Trim() is not { Length: > 0 } text) return Api.Say(400, "Type something first.");
+            if (text.Length > MaxText) return Api.Say(400, $"That is too long: {text.Length} letters. The most is {MaxText}. Send it in two parts.");
             if (!chats.Exists(id)) return Api.Say(404, "That chat is gone.");
             // What was said stays in the conversation. The log only notes that a question was asked.
             log.Write("chat", $"a question was asked, {text.Length} letters");
             return turns.TryStart(id, text) is { } follow ? Results.Json(new Started(follow), GatewayJson.Default.Started) : Api.Say(409, "One question at a time. The last one is still being answered.");
         });
         signedIn.MapPost("/approvals/{id}", async (string id, HttpContext http, Approvals approvals) =>
-            await Api.ReadAsync(http, GatewayJson.Default.YesNo) is { Yes: { } yes } answer ? approvals.Answer(id, yes, answer.Proof) ? Results.NoContent() : Api.Say(409, "That is settled already, or it waited too long.") : Api.Say(400, "Yes or no?"));
+            await Api.ReadAsync(http, GatewayJson.Default.YesNo) is { Yes: { } yes } answer ? approvals.Answer(id, yes, answer.Proof, answer.All) ? Results.NoContent() : Api.Say(409, "That is settled already, or it waited too long.") : Api.Say(400, "Yes or no?"));
         signedIn.MapPost("/chats/{id}/undo/{n:long}", async (string id, long n, Undoer undoer, HttpContext http) =>
         {
             try { return Results.Json(new SayRequest(await undoer.UndoAsync(id, n, http.RequestAborted)), GatewayJson.Default.SayRequest); }
@@ -54,6 +55,14 @@ internal static class ChatApi
         });
         signedIn.MapPost("/alerts/off", (Alerts alerts, ChainedLog log) => { alerts.TurnOff(); log.Write("alerts", "alerts were turned off"); return Results.NoContent(); });
         signedIn.MapPost("/alerts/test", async (Alerts alerts, HttpContext http) => await alerts.SendAsync(Alerts.Test, http.RequestAborted) is { } why ? Api.Say(409, why) : Results.NoContent());
+        signedIn.MapGet("/ask-first", (Trust trust) => Results.Json(new Switch(trust.Strict), GatewayJson.Default.Switch));
+        signedIn.MapPost("/ask-first", async (HttpContext http, Trust trust, ChainedLog log) =>
+        {
+            if (await Api.ReadAsync(http, GatewayJson.Default.Switch) is not { } s) return Api.Say(400, "On or off?");
+            log.Write("setting", s.On ? "the AI asks before every change" : "the AI asks only where it must");
+            trust.Strict = s.On;
+            return Results.NoContent();
+        });
         signedIn.MapGet("/recipes", (Recipes recipes) => Results.Json(recipes.All(), GatewayJson.Default.IReadOnlyListRecipe));
         signedIn.MapPost("/recipes", async (HttpContext http, Recipes recipes) =>
         {

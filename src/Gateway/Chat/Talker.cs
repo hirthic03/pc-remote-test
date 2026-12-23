@@ -79,7 +79,7 @@ public sealed partial class Talker(ILanes lanes, TimeProvider time)
         var room = brain.Context - AnswerTokens - Prompt.Tokens(Fixed) - 200;
         var p = new System.Text.StringBuilder();
         // What was carried out earlier is told by the answers. The raw results would only confuse a plain conversation.
-        foreach (var l in Prompt.Fit([.. lines.Where(l => l.Who != "did")], brain.IsMain ? room : Math.Min(room, SmallMemory)))
+        foreach (var l in Prompt.Fit([.. lines.Where(l => l.Who != "did")], brain.IsMain ? room : Math.Min(room, Math.Max(SmallMemory, Prompt.Tokens(lines[^1].Text) + 800))))
         {
             if (l.Who == "you") p.User(Clock(l.At, time) + l.Text);
             else p.Ai(l.Text);

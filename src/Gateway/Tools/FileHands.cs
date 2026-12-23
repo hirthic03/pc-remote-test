@@ -309,6 +309,8 @@ public sealed class FileHands(PathRules rules, string store, TimeProvider time)
                 Step(s);
                 if (s.Op is "new" or "replace") done[^1] = s with { Print = Print(s.To) };
             }
+            // Windows said yes to every step. Looked at once more all the same: only what really stands on the disk is called done.
+            for (var i = 0; i < done.Count; i++) if (!done.Skip(i + 1).Any(l => l.From == done[i].To || l.To == done[i].From) && !Stands(done[i])) throw new RefusedException($"{done[i].To} is not as it should be afterwards.");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or RefusedException)
         {
@@ -352,6 +354,15 @@ public sealed class FileHands(PathRules rules, string store, TimeProvider time)
     }
 
     private static bool Happened(Change s) => s.Op switch { "folder" => Directory.Exists(s.To), "replace" => File.Exists(s.From), _ => Path.Exists(s.To) };
+
+    /// <summary>Is it on the disk now as it was planned?</summary>
+    private static bool Stands(Change s) => s.Op switch
+    {
+        "folder" => Directory.Exists(s.To),
+        "new" or "replace" => File.Exists(s.To) && (s.Content is null || File.ReadAllBytes(s.To).AsSpan().SequenceEqual(s.Content)) && (s.Source is null || new FileInfo(s.Source).Length == new FileInfo(s.To).Length),
+        "move" or "trash" => Path.Exists(s.To) && (!Path.Exists(s.From) || string.Equals(s.From, s.To, StringComparison.OrdinalIgnoreCase)),
+        _ => true,
+    };
 
     private static void Fresh(Change s, IReadOnlyList<Change> all)
     {

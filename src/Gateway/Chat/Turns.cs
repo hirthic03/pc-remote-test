@@ -21,6 +21,13 @@ public sealed class TurnContext(string chat, Action<string, string, System.Text.
     public System.Text.Json.Nodes.JsonObject? Proof { get; set; }
     /// <summary>What was carried out for this question so far.</summary>
     public List<(string Text, System.Text.Json.Nodes.JsonObject Data)> Steps { get; } = [];
+    /// <summary>What the watcher stopped, with the reason. It is kept with the answer, so he can see what the AI wanted.</summary>
+    public List<string> Stopped { get; private init; } = [];
+    /// <summary>Tools to which he has said "yes, and all others like this" for this one message.</summary>
+    public HashSet<string> YesToAll { get; private init; } = [];
+    public void Stop(string what) { Stopped.Add(what); tell("watch", what, null); }
+    /// <summary>One thing out of a message with several. What happens is shown at once, but its answer is collected here.</summary>
+    public TurnContext Part() => new(chat, (kind, text, data) => { if (kind is not ("text" or "clear")) tell(kind, text, data); }, (text, data) => { var n = keep?.Invoke(text, data) ?? 0; Steps.Add((text, data)); return n; }) { Stopped = Stopped, YesToAll = YesToAll };
     public void Write(string words) { Answer.Append(words); tell("text", words, null); }
     /// <summary>Only the beginning of the answer stays, with a word about why.</summary>
     public void Keep(int letters, string why) { var said = Answer.ToString()[..letters].TrimEnd() + "\n\n" + why; Clear(); Write(said); }
@@ -32,7 +39,7 @@ public sealed class TurnContext(string chat, Action<string, string, System.Text.
     {
         var n = keep?.Invoke(text, data) ?? 0;
         Steps.Add((text, data));
-        tell("step", text, new System.Text.Json.Nodes.JsonObject { ["n"] = n, ["undo"] = data["undo"] is not null, ["picture"] = data["picture"]?.DeepClone() });
+        tell("step", text, new System.Text.Json.Nodes.JsonObject { ["n"] = n, ["undo"] = data["undo"] is not null, ["picture"] = data["picture"]?.DeepClone(), ["give"] = data["give"] is { } g ? g.GetValue<string>().Split('/', '\\')[^1] : null });
         return n;
     }
     public void State(string text) => tell("state", text, null);

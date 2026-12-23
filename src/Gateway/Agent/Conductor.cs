@@ -1,0 +1,132 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace PcRemote.Gateway;
+
+/// <summary>
+/// A message with several things in it. Code goes through the list, one after the other, each with its own steps, its own checks and its own answer.
+/// The AI only ever sees the one thing that is next. So it cannot forget the seventh, and it cannot say that all is done when it is not: what was done is counted here and not told by the AI.
+/// </summary>
+public sealed partial class Agent
+{
+    private const string Waiting = "waiting", Now = "doing", Good = "done", Bad = "not done", Half = "partly", Empty_ = "not found";
+
+    private sealed class Part(Order order)
+    {
+        public Order Order => order;
+        public string State = Waiting, Why = "", Answer = "";
+        public JsonObject ToJson() => new() { ["n"] = order.N, ["text"] = Short(order.Text), ["state"] = State, ["why"] = Why };
+    }
+    private static string Short(string s) { var one = s.ReplaceLineEndings(" ").Trim(); return one.Length > 160 ? one[..159] + "…" : one; }
+
+    private async Task<string> ConductAsync(TurnContext turn, IReadOnlyList<ChatLine> lines, Orders orders, CancellationToken stop)
+    {
+        var parts = orders.All.Select(o => new Part(o)).ToList();
+        void Show() => turn.Tell("tasks", "", new JsonArray([.. parts.Select(p => (JsonNode)p.ToJson())]));
+        Show();
+        var language = AgentPrompts.Language(lines[^1].Text);
+        // To the AI it looks like a conversation in which he asks for one thing after the other. That is what it knows best.
+        var talk = lines.ToList();
+        talk.Add(new ChatLine(0, "ai", $"I do these one after the other:\n{string.Join('\n', parts.Select(p => $"{p.Order.N}. {Short(p.Order.Text)}"))}{(orders.Limits.Count > 0 ? "\nFor all of them: " + string.Join(" ", orders.Limits) : "")}", lines[^1].At, null));
+        var (trouble, lost) = (new List<string>(), 0);
+        var (facts, missing, quotes) = (0, new JsonArray(), new JsonArray());
+        foreach (var p in parts)
+        {
+            stop.ThrowIfCancellationRequested();
+            p.State = Now;
+            Show();
+            var one = turn.Part();
+            (one.Brain, one.OnMain) = (turn.Brain, turn.OnMain);
+            talk.Add(new ChatLine(0, "you", p.Order.Text, lines[^1].At, null));
+            var box = "";
+            try
+            {
+                box = await OneAsync(one, talk, orders.Limits, trouble, stop);
+                (p.State, p.Why) = Result(p.Order, one, box);
+                lost = 0;
+            }
+            catch (Exception e) when (e is ModelException or PipeException && !stop.IsCancellationRequested) { (p.State, p.Why) = (one.Steps.Any(Changed) ? Half : Bad, e.Message); lost++; }
+            p.Answer = one.Answer.ToString().Trim();
+            // Nothing was done, and the AI says something else. Then its words are not passed on, only the reason.
+            if (p.State == Bad && !Deeds.Denies(p.Answer)) p.Answer = "";
+            turn.Brain = one.Brain ?? turn.Brain;
+            if (p.State is Bad or Half) trouble.Add(Short(p.Order.Text));
+            if (one.Proof is { } proof)
+            {
+                if (p.State == Good && (proof["told"] ?? proof["deeds"])?.GetValue<string>() is { } note) p.Why = note;
+                facts += proof["found"]?.GetValue<int>() ?? 0;
+                foreach (var m in proof["missing"]?.AsArray() ?? []) missing.Add(m!.DeepClone());
+                foreach (var q in proof["lines"]?.AsArray() ?? []) if (quotes.Count < 12) quotes.Add(q!.DeepClone());
+            }
+            // The next one may speak of "it". It needs to know what was done, but not whole papers again.
+            foreach (var (text, data) in one.Steps) talk.Add(new ChatLine(0, "did", text, default, null, Shorter(data)));
+            talk.Add(new ChatLine(0, "ai", p.Answer.Length > 0 ? p.Answer : p.Why, lines[^1].At, null));
+            Show();
+            turn.Clear();
+            turn.Write(Report(parts, language, over: orders.TooMany, whole: false));
+            // The AI is gone and does not come back. The others are not tried one by one for hours.
+            if (lost >= 2) { foreach (var rest in parts.Where(r => r.State == Waiting)) (rest.State, rest.Why) = (Bad, "The AI on the PC stopped, so this was not begun."); Show(); break; }
+        }
+        turn.Clear();
+        turn.Write(Report(parts, language, orders.TooMany, whole: true));
+        turn.Proof = new JsonObject { ["found"] = facts, ["own"] = false, ["missing"] = missing, ["lines"] = quotes, ["tasks"] = new JsonArray([.. parts.Select(p => (JsonNode)p.ToJson())]) };
+        Keep(turn);
+        return "many";
+    }
+
+    /// <summary>What the watcher stopped is kept with the answer.</summary>
+    private static void Keep(TurnContext turn)
+    {
+        if (turn.Stopped.Count > 0) (turn.Proof ??= Proof.Own())["watch"] = new JsonArray([.. turn.Stopped.Select(s => (JsonNode)s)]);
+    }
+
+    private static bool Changed((string Text, JsonObject Data) s) => ToolBook.Find(s.Data["tool"]?.GetValue<string>()) is { } t && (t.Level > 0 || t.Name == "undo") && s.Data["result"]?.GetValue<string>() is { } r && !r.StartsWith("Not done", StringComparison.Ordinal) && !r.StartsWith("It is not known", StringComparison.Ordinal);
+
+    /// <summary>What became of one thing. Counted out of what really happened on the PC, never taken from the words of the AI.</summary>
+    private static (string State, string Why) Result(Order order, TurnContext one, string box)
+    {
+        var tried = one.Steps.Where(s => ToolBook.Find(s.Data["tool"]?.GetValue<string>()) is { } t && (t.Level > 0 || t.Name == "undo")).ToList();
+        var (good, bad) = (tried.Where(Changed).ToList(), tried.Where(s => !Changed(s)).ToList());
+        var said = one.Answer.ToString();
+        var asked = Wishes.Of(order.Text) & Wish.Change & ~Wish.Script;
+        // The AI tried something in a wrong way and then in the right one. Only what stayed undone counts.
+        var left = bad.Where(b => !good.Any(g => g.Data["tool"]?.ToString() == b.Data["tool"]?.ToString())).ToList();
+        if (good.Count > 0) return left.Count > 0 ? (Half, left[^1].Text) : (Good, "");
+        if (left.Count > 0) return (Bad, left[^1].Text);
+        // He wanted something done, and nothing was. A question that sounds like a deed ("make a sum") was answered all the same.
+        if (box is "change" or "click" or "admin" && asked != Wish.None) return (Bad, one.Stopped.Count > 0 ? one.Stopped[^1] : "Nothing was changed on the PC for this.");
+        return NotFound().IsMatch(said) ? (Empty_, "") : (Good, "");
+    }
+
+    private static string? Shorter(JsonObject data)
+    {
+        var d = (JsonObject)data.DeepClone();
+        if (d["result"]?.GetValue<string>() is { Length: > 900 } r) d["result"] = r[..900] + "\n(cut here, read it again if you need the rest)";
+        return d.ToJsonString();
+    }
+
+    private static string Report(IReadOnlyList<Part> parts, string? language, bool over, bool whole)
+    {
+        var s = new StringBuilder();
+        var (all, good, open) = (parts.Count, parts.Count(p => p.State == Good), string.Join(", ", parts.Where(p => p.State is not (Good or Waiting or Now)).Select(p => p.Order.N)));
+        if (whole) s.Append("**").Append((language, open.Length == 0) switch
+        {
+            ("Malay", true) => $"Semua {all} selesai.", ("Malay", _) => $"{good} daripada {all} selesai. Belum selesai: {open}.",
+            ("Tamil", true) => $"{all} வேலைகளும் முடிந்தன.", ("Tamil", _) => $"{all} வேலைகளில் {good} முடிந்தன. முடியாதவை: {open}.",
+            (_, true) => $"All {all} done.", _ => $"{good} of {all} done. Not done or not whole: {open}.",
+        }).Append("**\n\n");
+        foreach (var p in parts.Where(p => p.State is not (Waiting or Now)))
+        {
+            s.Append("**").Append(p.Order.N).Append(". ").Append(Short(p.Order.Text)).Append("** ").Append(p.State switch { Good => "✓", Half => "(partly)", Empty_ => "(not found)", _ => "✗" }).Append('\n');
+            if (p.Answer.Length > 0) s.Append(p.Answer).Append('\n');
+            // The reason is counted by code. It is said in any case, whatever the AI wrote.
+            if (p.Why.Length > 0 && !p.Answer.Contains(p.Why, StringComparison.OrdinalIgnoreCase)) s.Append('(').Append(p.Why.TrimEnd('.')).Append(".)\n");
+            s.Append('\n');
+        }
+        if (over) s.Append($"That were more than {Orders.Most} things. I took the first {Orders.Most}. Please send me the others again.\n");
+        return s.ToString().TrimEnd() + "\n";
+    }
+
+    [GeneratedRegex(@"\b(?:(?:did|do|could|can) ?n[o']t (?:find|see)|(?:was|were|is|are) not (?:found|there)|not found|no (?:file|files|such|results?)|nothing (?:was )?found|found nothing|tidak (?:dijumpai|ditemui|ada|jumpa)|tak jumpa|tiada)\b|கிடைக்கவில்லை|இல்லை", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex NotFound();
+}

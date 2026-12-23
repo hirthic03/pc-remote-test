@@ -16,7 +16,9 @@ public sealed class Doer(IToolbox toolbox, Approvals approvals, Trust trust, Und
     /// <param name="first">The number for the first thing in a list.</param>
     /// <param name="room">How many letters the result may have.</param>
     /// <param name="doubt">Numbers and dates it would write into a file, though they stand nowhere. Then the owner is asked in any case.</param>
-    public async Task<Outcome> DoAsync(TurnContext turn, ToolCall call, bool outside, int first, int room, CancellationToken stop, IReadOnlyList<string>? doubt = null)
+    /// <param name="sure">The watcher found that he asked for exactly this.</param>
+    /// <param name="careful">Why the watcher wants the owner to look at it in any case.</param>
+    public async Task<Outcome> DoAsync(TurnContext turn, ToolCall call, bool outside, int first, int room, CancellationToken stop, IReadOnlyList<string>? doubt = null, string? careful = null, bool sure = false)
     {
         turn.State(call.Say());
         try
@@ -34,17 +36,21 @@ public sealed class Doer(IToolbox toolbox, Approvals approvals, Trust trust, Und
                 var seen = await toolbox.RunAsync(call, first, room, stop);
                 return new Outcome($"{call.Say()}: {seen.Brief}", seen.Text, first, seen.Items, null);
             }
-            return await ChangeAsync(turn, call, outside, doubt ?? [], stop);
+            return await ChangeAsync(turn, call, outside, doubt ?? [], careful, sure, stop);
         }
         catch (Exception e) when (e is PipeException or RefusedException) { return new Outcome($"{call.Say()}: {e.Message}", "Not done. " + e.Message + (e.Message.Contains("closed to the AI", StringComparison.Ordinal) ? " This is final, and there is no other way to it. Use answer now, and tell him that it is closed to you." : ""), 0, [], null); }
     }
 
-    private async Task<Outcome> ChangeAsync(TurnContext turn, ToolCall call, bool outside, IReadOnlyList<string> doubt, CancellationToken stop)
+    private async Task<Outcome> ChangeAsync(TurnContext turn, ToolCall call, bool outside, IReadOnlyList<string> doubt, string? careful, bool sure, CancellationToken stop)
     {
         var name = call.Tool.Name;
         var (say, why) = Judge.On(call.Tool, new Facts(outside, trust.Uses(name)));
         if (say == Say.Never) throw new RefusedException(why);
+        if (say == Say.Tap && call.Tool.Level == 1 && sure && !trust.Strict) (say, why) = (Say.Go, "You asked for exactly this, and it can be undone.");
+        // He has said yes to all of this kind in this message. That holds only for what he asked for in so many words.
+        if (say == Say.Tap && sure && turn.YesToAll.Contains(name)) (say, why) = (Say.Go, "You said yes to all of these in this message.");
         if (say == Say.Go && doubt.Count > 0) (say, why) = (Say.Tap, "This can be undone. It asks because of the numbers below.");
+        if (careful is not null) (say, why) = (say == Say.Go ? Say.Tap : say, say == Say.Go ? careful : $"{careful} {why}".Trim());
         var plan = await toolbox.PlanAsync(call, stop);
         JsonObject? proof = null;
         // An administrator helper that asks for no signature would be a fault, so it counts as a no.
@@ -52,7 +58,7 @@ public sealed class Doer(IToolbox toolbox, Approvals approvals, Trust trust, Und
         if (say != Say.Go)
         {
             turn.State(say == Say.Tap ? "Waiting for your tap" : "Waiting for your face or finger");
-            (var yes, proof) = await approvals.AskAsync(turn, call.Say(), plan.Lines, why, stop, plan.Id, say == Say.Passkey ? plan.Sign : null, doubt);
+            (var yes, proof, _) = await approvals.AskAsync(turn, call.Say(), plan.Lines, why, stop, plan.Id, say == Say.Passkey ? plan.Sign : null, doubt, all: say == Say.Tap && sure && careful is null ? name : null);
             if (yes is not true) return new Outcome($"{call.Say()}: {(yes is null ? "you did not answer" : "you said no")}", "Not done. The owner said no. Do not try it in another way. Use answer now.", 0, [], null);
             turn.State(call.Say());
         }

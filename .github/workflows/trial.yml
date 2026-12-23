@@ -65,6 +65,10 @@ jobs:
         if: github.ref == 'refs/heads/main'
         shell: pwsh
         run: tests/windows/trial.ps1
+      - name: Pictures of the live screen, as text
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        shell: bash
+        run: for n in out/live-*.png out/FAILED-installed.png; do [ -f "$n" ] && { echo "PIC $(basename "$n" .png)"; base64 -w 900 "$n"; echo "END"; }; done; true   # live-pictures
   tailscale:
     if: github.ref == 'refs/heads/main'
     runs-on: windows-2025

@@ -4,32 +4,16 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { closeBrowser, sleep, ENGINE } from './stage.mjs';
 import { on as make } from './on.mjs';
+import { fingers, glass, near, pixel, tapAt, tool, until } from './touch.mjs';
 const { on, shot, fits } = make(test);
 after(closeBrowser);
-const until = async (what, look, ms = 15_000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(80)) if (await look()) return; throw new Error(`Never came: ${what}`); };
 
 /** Opens the screen with the face. */
 async function open(s) {
   s.allowAdmin(); await s.tap('Screen'); await s.title('Screen'); await s.tap('Open the screen');
   await s.page.getByRole('application').waitFor(); await until('a picture', () => pixel(s, 1000, 1070).then((p) => p[2] > 0));
 }
-/** The colour at a point of the PC's screen, as the phone has drawn it. */
-const pixel = (s, x, y) => s.page.evaluate(([px, py]) => { const c = document.querySelector('.surface canvas'); return c && c.width > px ? [...c.getContext('2d').getImageData(px, py, 1, 1).data] : [0, 0, 0, 0]; }, [x, y]);
-const near = (a, b, d = 6) => a.slice(0, 3).every((v, i) => Math.abs(v - b[i]) <= d);
-/** Where a point of the PC lies on the glass now. */
-const glass = (s, x, y) => s.page.evaluate(([px, py]) => { const c = document.querySelector('.surface canvas'), m = new DOMMatrix(getComputedStyle(c).transform), p = m.transformPoint(new DOMPoint(px, py)); return [p.x, p.y]; }, [x, y]);
-/** Fingers. Each step: how many milliseconds later, and where every finger is. An empty place means it is lifted. */
-const fingers = (s, steps) => s.page.evaluate(async (all) => {
-  const t = document.querySelector('.surface'), box = t.getBoundingClientRect(), here = new Map();
-  const say = (type, id, [x, y]) => t.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: id, pointerType: 'touch', isPrimary: id === 1, clientX: box.left + x, clientY: box.top + y, button: 0, buttons: 1 }));
-  for (const [wait, ...places] of all) {
-    await new Promise((r) => setTimeout(r, wait));
-    places.forEach((p, i) => { const id = i + 1; if (p && !here.has(id)) say('pointerdown', id, p); else if (p) say('pointermove', id, p); else if (here.has(id)) say('pointerup', id, here.get(id)); if (p) here.set(id, p); else here.delete(id); });
-  }
-}, steps);
-const tapAt = async (s, x, y) => { const p = await glass(s, x, y); await fingers(s, [[0, p], [60, null]]); };
 const GREEN = [30, 142, 62], GREY = [154, 160, 166];
-const tool = (s, name) => s.page.getByRole('button', { name, exact: true }).tap();
 
 on('he sees the PC to the last point and taps on it', async (s) => {
   await s.addPhone('chat'); await open(s);
@@ -84,7 +68,8 @@ on('typing: letters, other scripts, corrections, special keys and whole texts, a
   // What the phone's keyboard does when it corrects a word: the old letters go, the new ones come.
   await field.evaluate((f) => { f.value = f.value.slice(0, -3) + '7 வணக்கம்'; f.dispatchEvent(new InputEvent('input', { bubbles: true })); });
   await until('the correction', () => s.did().filter((l) => l === 'key 8 down').length === 3);
-  await field.press('Backspace'); await until('delete', () => s.did().filter((l) => l === 'key 8 down').length === 4);
+  // Safari takes a whole Tamil letter away, which is two signs. Then the PC gets two.
+  await field.press('Backspace'); await until('delete', () => [4, 5].includes(s.did().filter((l) => l === 'key 8 down').length));
   await tool(s, 'Special keys'); await fits(s, 'keys'); await shot(s, 'live-keys');
   await tool(s, 'Ctrl'); await tool(s, 'Alt'); await tool(s, 'Del');
   await until('three keys together', () => /key 17 down\nkey 18 down\nkey 46 down\nkey 46 up\nkey 18 up\nkey 17 up/.test(s.did().join('\n')));
@@ -157,7 +142,7 @@ on('without his face nobody sees the screen, and with it only as long as he want
   s.cookie = (await s.context.cookies()).map((c) => `${c.name}=${c.value}`).join('; ');
   assert.deepEqual([await from({ origin: 'https://evil.example' }), await from({ origin: '' }), await from({ 'x-forwarded-for': '100.99.1.1' }), await from({ 'tailscale-user-login': 'else@example.com' }), await from({ cookie: '' })], [404, 404, 404, 404, 401]);
   await s.page.getByRole('button', { name: 'Close the screen' }).tap(); await s.title('Screen'); await s.see('The PC is open for this phone.'); await s.tap('Close the PC again'); await until('it is closed', async () => await ask() === 'refused');
-}, { page: /handshake: Unexpected response code: 409|status of 4\d\d/ });
+}, { page: /WebSocket (handshake|connection)|status of 4\d\d/ });
 
 on('Lock on the phone, and the closed door, end the screen at once', async (s) => {
   await s.addPhone('chat'); await open(s); await s.page.getByRole('button', { name: 'Close the screen' }).tap(); await s.home(); await s.tap('Lock'); await s.title('PC Remote');

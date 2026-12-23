@@ -76,6 +76,7 @@ public sealed class HandsService(AppPaths paths, TimeProvider time, ILogger<Hand
                     var (undone, left) = _hands.Undo(body["plan"]?.GetValue<string>() ?? "");
                     return new JsonObject { ["undone"] = undone, ["left"] = new JsonArray([.. left.Select(l => (JsonNode)l)]) };
                 }
+                case "piece": return Piece(body);
                 case "do": break;
                 default: throw new RefusedException("The helper does not know that.");
             }
@@ -88,6 +89,32 @@ public sealed class HandsService(AppPaths paths, TimeProvider time, ILogger<Hand
         catch (RefusedException e) { throw new PipeException(e.Message); }
         catch (Exception e) when (e is UnauthorizedAccessException) { throw new PipeException("Windows does not let you do that."); }
         catch (IOException e) { throw new PipeException("Windows could not do it: " + e.Message); }
+    }
+
+    /// <summary>The same rules as for reading: what is closed to the AI, it cannot hand over either.</summary>
+    private Seen Give(string file)
+    {
+        var p = _rules.Look(file);
+        if (Directory.Exists(p)) throw new RefusedException("That is a folder. Only files are handed over here. He can take whole folders himself on the page Files.");
+        using var f = _rules.Open(p);
+        var size = f.Length < 1_000_000 ? $"{Math.Max(1, f.Length / 1000)} KB" : $"{(f.Length / 1e6).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)} MB";
+        return new Seen($"Handed over: {Path.GetFileName(p)}, {size}. A button for it stands in the chat now. He taps it to save the file on his phone.", [p], size);
+    }
+
+    /// <summary>A piece of a file that was handed over. The rules are asked again for every piece.</summary>
+    private JsonObject Piece(JsonObject body)
+    {
+        var p = _rules.Look(body["path"]?.GetValue<string>() ?? "");
+        if (!File.Exists(p)) throw new RefusedException("That file is not there any more.");
+        using var f = _rules.Open(p);
+        var written = File.GetLastWriteTimeUtc(p).Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (body["written"]?.GetValue<string>() is { } then && (then != written || body["size"]?.GetValue<long>() != f.Length)) throw new RefusedException("That file changed on the PC while it was being sent. Start it again.");
+        var (from, count) = (body["from"]?.GetValue<long>() ?? 0, Math.Clamp(body["count"]?.GetValue<int>() ?? 0, 0, LiveFiles.Chunk));
+        if (from < 0) throw new RefusedException("Something is wrong in that request.");
+        var room = new byte[(int)Math.Min(count, Math.Max(0, f.Length - from))];
+        f.Position = Math.Min(from, f.Length);
+        f.ReadExactly(room);
+        return new JsonObject { ["name"] = Path.GetFileName(p), ["size"] = f.Length, ["written"] = written, ["data"] = Convert.ToBase64String(room) };
     }
 
     private async Task<JsonObject> PrepareAsync(ToolCall call, CancellationToken stop)
@@ -253,6 +280,7 @@ public sealed class HandsService(AppPaths paths, TimeProvider time, ILogger<Hand
         "list_folder" => await Task.Run(() => _files.List(c.Text("folder")!, first, room), stop),
         "find_files" => await Task.Run(() => _files.Find(c.Text("words")!, c.Text("folder"), first, room, stop), stop),
         "find_text" => await _files.FindTextAsync(c.Text("words")!, c.Text("folder"), first, room, stop),
+        "give_file" => Give(c.Text("file")!),
         "read_file" => await _files.ReadAsync(c.Text("file")!, c.Number("part") ?? 1, room, stop),
         "read_window" => await OnScreen.ReadAsync(c.Text("window")!, first, room, stop),
         _ when pc is null => throw new RefusedException("That only works on Windows."),

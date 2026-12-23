@@ -1,0 +1,244 @@
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace PcRemote.Gateway;
+
+/// <param name="Text">His own words, letter by letter. Nothing is put into other words, so nothing can be lost or added on the way.</param>
+public sealed record Order(int N, string Text);
+
+/// <summary>
+/// Cuts a message into the single things he wants done. Plain code: the same message is always cut the same way, nothing of it is left out, and no model can forget a part or make one up.
+/// What he dictates (the text of a letter, a pasted mail, words in quotes) is never taken for an order.
+/// </summary>
+/// <param name="All">The things to do, in his order.</param>
+/// <param name="Limits">What he said must not happen, such as "don't delete anything". It holds for every part.</param>
+public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<string> Limits, bool TooMany = false)
+{
+    public const int Most = 40;
+
+    public static Orders Of(string message)
+    {
+        var text = message.ReplaceLineEndings("\n").Trim();
+        var parts = new List<(string Text, bool Listed)>();
+        var limits = new List<string>();
+        // "Tell me:" with a list below it: every line of the list is one thing to tell.
+        (int At, string Text, int Below)? head = null;
+        foreach (var block in Blocks(text))
+        {
+            if (block.Fixed) { Attach(parts, block.Text, "\n"); head = null; continue; }
+            if (!block.Listed) head = null;
+            var first = true;
+            foreach (var sentence in Sentences(block.Text))
+            {
+                if (Forbids(sentence)) { limits.Add(sentence); first = false; continue; }
+                foreach (var piece in Pieces(sentence))
+                {
+                    var own = Asks(piece);
+                    if (own) parts.Add((piece, block.Listed));
+                    else if (block.Listed && first && head is { } h)
+                    {
+                        // Files that are to go the same way go there together.
+                        if ((Wishes.Of(h.Text) & (Wish.Delete | Wish.Move | Wish.Copy)) != 0) Attach(parts, "- " + piece, "\n");
+                        else if (h.Below == 0) parts[h.At] = ($"{h.Text} {piece}", true);
+                        else parts.Add(($"{h.Text} {piece}", true));
+                        head = h with { Below = h.Below + 1 };
+                    }
+                    else if (block.Listed && first && parts.Count > 0 && parts[^1].Listed) parts.Add((piece, true));
+                    else Attach(parts, piece);
+                    first = false;
+                    if (!block.Listed && own && piece.TrimEnd().EndsWith(':')) head = (parts.Count - 1, piece.TrimEnd(), 0);
+                }
+            }
+        }
+        Join(parts);
+        // Words before the first order, such as "Hi, please do these:", belong to nobody. They are kept with the first one only when they say something.
+        var all = parts.Select(p => p.Text.Trim()).Where(p => p.Any(char.IsLetterOrDigit)).ToList();
+        if (all.Count == 0) all = [text];
+        var over = all.Count > Most;
+        return new Orders([.. all.Take(Most).Select((t, i) => new Order(i + 1, t))], limits, over);
+    }
+
+    private static void Attach(List<(string Text, bool Listed)> parts, string more, string glue = " ")
+    {
+        if (parts.Count == 0) parts.Add((more, false));
+        else if (!Polite().IsMatch(more) || glue != " ") parts[^1] = (parts[^1].Text + glue + more, parts[^1].Listed);
+    }
+
+    // ------------------------------------------------------------------ what belongs together
+
+    /// <summary>"Find the lease and tell me when it ends" is one thing, and so is "find the old drafts and delete them". And a greeting before the first order is none.</summary>
+    private static void Join(List<(string Text, bool Listed)> parts)
+    {
+        if (parts.Count > 1 && !Asks(parts[0].Text)) { if (Heading().IsMatch(parts[0].Text.TrimEnd(':', ' ')) || Polite().IsMatch(parts[0].Text)) parts.RemoveAt(0); else { parts[1] = (parts[0].Text + " " + parts[1].Text, parts[1].Listed); parts.RemoveAt(0); } }
+        for (var i = 0; i + 1 < parts.Count; i++)
+        {
+            var (a, b) = (parts[i], parts[i + 1]);
+            if (a.Listed || b.Listed) continue;
+            var (first, second) = (Wishes.Of(a.Text), Wishes.Of(b.Text));
+            var looks = (first & Wish.Change) == 0;
+            var opens = (first & Wish.Change) == Wish.Open;
+            // He looks something up, and then says what for.
+            if ((looks || opens) && (Back().IsMatch(b.Text) || looks && (second & Wish.Change) == 0 && Tells().IsMatch(b.Text) && !Tells().IsMatch(a.Text)) && !(opens && (second & Wish.Change) != 0)) { parts[i] = (a.Text + " and " + b.Text, false); parts.RemoveAt(i + 1); i--; }
+        }
+    }
+
+    /// <summary>Does it ask for something at all?</summary>
+    private static bool Asks(string s) => s.Contains('?', StringComparison.Ordinal) || Wishes.Of(s) != Wish.None || Question().IsMatch(s);
+
+    /// <summary>A whole sentence that says what must not happen: "Don't delete anything."</summary>
+    private static bool Forbids(string s) => Never().IsMatch(s.TrimStart()) && Wishes.Forbidden(s) != Wish.None && (Wishes.Of(s) & Wish.Change) == 0;
+
+    // ------------------------------------------------------------------ dictated text, lists and paragraphs
+
+    private sealed record Block(string Text, bool Listed, bool Fixed);
+
+    private static IEnumerable<Block> Blocks(string text)
+    {
+        var lines = text.Split('\n');
+        // What was collected of one paragraph or one entry of a list.
+        var now = new StringBuilder();
+        var (listed, dictated, code) = (false, false, false);
+        var numbered = lines.Count(l => Marker().IsMatch(l) && Number().IsMatch(l)) >= 2;
+        IEnumerable<Block> Flush()
+        {
+            if (now.Length > 0) yield return new Block(now.ToString().Trim(), listed, dictated);
+            now.Clear();
+        }
+        foreach (var raw in lines)
+        {
+            var line = raw.TrimEnd();
+            if (line.TrimStart().StartsWith("```", StringComparison.Ordinal))
+            {
+                if (!code) { foreach (var b in Flush()) yield return b; (code, dictated) = (true, true); now.Append(line); }
+                else { now.Append('\n').Append(line); foreach (var b in Flush()) yield return b; (code, dictated) = (false, false); }
+                continue;
+            }
+            if (code) { now.Append('\n').Append(line); continue; }
+            var marker = Marker().Match(line);
+            if (dictated)
+            {
+                // A dictated text ends where he clearly goes on himself: with the next number of his list, or with "then ..." after an empty line.
+                var goesOn = marker.Success && numbered && Number().IsMatch(line) && listed || now.ToString().EndsWith("\n\n", StringComparison.Ordinal) && Then().IsMatch(line) && Asks(line);
+                if (!goesOn) { now.Append(line).Append('\n'); continue; }
+                foreach (var b in Flush()) yield return b;
+                (dictated, listed) = (false, false);
+            }
+            if (line.Trim().Length == 0) { foreach (var b in Flush()) yield return b; listed = false; continue; }
+            if (marker.Success) { foreach (var b in Flush()) yield return b; listed = true; line = line[marker.Length..]; }
+            else { foreach (var b in Flush()) yield return b; if (raw.Length > 0 && !char.IsWhiteSpace(raw[0])) listed = false; }
+            // From here on he dictates: "Write a letter to Mr Tan: Dear Mr Tan, ..." or "Summarise this mail".
+            if (Dictates(line) is { } cut)
+            {
+                yield return new Block(line[..cut].Trim(), listed, false);
+                dictated = true;
+                if (line[cut..].Trim() is { Length: > 0 } rest) now.Append(rest).Append('\n');
+                continue;
+            }
+            now.Append(line);
+        }
+        foreach (var b in Flush()) yield return b;
+    }
+
+    /// <summary>Where the dictated text begins in this line, or null.</summary>
+    private static int? Dictates(string line)
+    {
+        var free = Mask(line);
+        if (This().Match(free) is { Success: true } t) return free.IndexOf(':', t.Index) is >= 0 and var c ? c + 1 : line.Length;
+        foreach (Match m in Colon().Matches(free))
+        {
+            var before = free[..m.Index];
+            // "Do the following:" is a heading, "Write to Mr Tan:" is a dictation.
+            if (Heading().IsMatch(before)) return null;
+            if (Texts().IsMatch(before)) return m.Index + 1;
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------------ sentences and their parts
+
+    /// <summary>The same text with everything in quotes and brackets hidden, letter for letter, so that nothing in there is taken for an order or an end.</summary>
+    internal static string Mask(string s)
+    {
+        var o = s.ToCharArray();
+        void Hide(int a, int b) { for (var i = a; i < b; i++) if (o[i] != '\n') o[i] = 'x'; }
+        foreach (Match m in Quoted().Matches(s)) Hide(m.Index + 1, m.Index + m.Length - 1);
+        foreach (Match m in Named().Matches(new string(o))) Hide(m.Index, m.Index + m.Length);
+        return new string(o);
+    }
+
+    private static IEnumerable<string> Sentences(string s)
+    {
+        var (free, from) = (Mask(s), 0);
+        foreach (Match m in End().Matches(free))
+        {
+            if (Short().IsMatch(free[from..(m.Index + 1)])) continue;
+            yield return s[from..(m.Index + 1)].Trim(' ', ';', '\t', '\n');
+            from = m.Index + m.Length;
+        }
+        if (s[from..].Trim() is { Length: > 0 } rest) yield return rest;
+    }
+
+    private static List<string> Pieces(string sentence)
+    {
+        var free = Mask(sentence);
+        var all = new List<string>();
+        // "If the PC is too hot, close Chrome" and "when that is done, tell me" stay whole.
+        if (Condition().IsMatch(free)) return [sentence];
+        var stop = Said().Match(free) is { Success: true } said ? said.Index : free.Length;
+        var from = 0;
+        var asks = Question().IsMatch(free) || free.TrimEnd().EndsWith('?');
+        foreach (Match m in Joint().Matches(free))
+        {
+            if (m.Index >= stop) break;
+            var before = free[from..m.Index];
+            // "Find and replace", "copy and paste": one thing. Something must have been said before the word that joins.
+            var after = free[(m.Index + m.Length)..];
+            if (Words().Count(before) < 2 || !Asks(before) || !StartsWithVerb(after)) continue;
+            // "What do they charge, and who is cheaper?" is one question.
+            if (asks && Question().IsMatch(after)) continue;
+            // "The summary and report of May": a word that is a thing as often as a deed counts only when something is done to something.
+            if (Either().IsMatch(after) && !Does().IsMatch(after)) continue;
+            all.Add(sentence[from..m.Index].Trim(' ', ','));
+            from = m.Index + m.Length;
+        }
+        all.Add(sentence[from..].Trim());
+        return [.. all.Where(a => a.Length > 0)];
+    }
+
+    /// <summary>After "and" a new order begins only with a word of doing or asking: "and move ...", but not "and the invoices".</summary>
+    private static bool StartsWithVerb(string s) => Begin().Match(s) is { Success: true } m && (Wishes.Of(m.Groups["v"].Value) != Wish.None || Wishes.Starts(s[m.Groups["v"].Index..]));
+
+    private const RegexOptions How = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+    [GeneratedRegex(@"^\s*(?:\(?\d{1,2}[.)]|[a-hA-H][.)]|[-*•–])\s+")] private static partial Regex Marker();
+    [GeneratedRegex(@"^\s*\(?(?:\d{1,2}|[a-hA-H])[.)]\s")] private static partial Regex Number();
+    [GeneratedRegex("""
+        "[^"\n]{1,2000}" | “[^”]{1,4000}” | «[^»]{1,4000}» | (?<![\p{L}\d])'[^'\n]{1,300}'(?![\p{L}\d]) | (?<![\p{L}\d])‘[^’\n]{1,300}’(?![\p{L}\d]) | \([^)\n]{1,300}\)
+        """, RegexOptions.IgnorePatternWhitespace)] private static partial Regex Quoted();
+    /// <summary>File names, addresses and numbers: a point in them ends no sentence.</summary>
+    [GeneratedRegex(@"(?:https?://|www\.)\S+|[\p{L}\p{M}\d_~-]+(?:\.[\p{L}\p{M}\d_-]+)+|[A-Za-z]:\\[^\s,;]+")] private static partial Regex Named();
+    [GeneratedRegex(@"[.!?](?=\s+\S)|;\s+")] private static partial Regex End();
+    [GeneratedRegex(@"(?:^|\s)(?:mr|mrs|ms|dr|prof|no|nos|e\.g|i\.e|etc|sdn|bhd|en|pn|st|jln|tel|approx|vs|tn|hj|inc|ltd|co|\p{L})\.$", How)] private static partial Regex Short();
+    [GeneratedRegex("""
+        \s*,?\s+(?:and\s+then|then\s+also|and\s+also|and\s+after\s+that|and\s+finally|and\s+lastly|after\s+that|afterwards|then|also|finally|lastly|next|plus|and|&|dan\s+kemudian|dan\s+juga|kemudian|lepas\s+(?:itu|tu)|selepas\s+itu|pastu|lalu|akhir\s+sekali|juga|dan|மற்றும்|பிறகு|பின்னர்|அப்புறம்)\s*,?\s+ | \s*,\s+
+        """, How | RegexOptions.IgnorePatternWhitespace)] private static partial Regex Joint();
+    [GeneratedRegex(@"^\s*(?:(?:please|kindly|also|then|and|can you|could you|i want you to|i need you to|you|just|quickly|immediately|tolong|sila|juga|terus|தயவுசெய்து)\s+)*(?<v>[\p{L}\p{M}'-]+(?:\s+(?:up|out|away|off|down|rid|me|back|over))?)", How)] private static partial Regex Begin();
+    [GeneratedRegex(@"^\s*(?:and\s+|but\s+|tapi\s+|please\s+|also,?\s+)*(?:if|when|whenever|once|unless|before|after|as soon as|while|until|in case|kalau|jika|bila|apabila|sebelum|selepas|sekiranya)\b", How)] private static partial Regex Condition();
+    /// <summary>From here to the end of the sentence somebody else is spoken to.</summary>
+    [GeneratedRegex(@"\b(?:saying|that says?|which says?|telling (?:him|her|them|\p{L}+)|asking (?:him|her|them|\p{L}+)|tell (?:him|her|them)|ask (?:him|her|them)|to say|stating|informing|reminding (?:him|her|them|\p{L}+)|with the (?:text|words|message)|so that|bertulis|mengatakan|memberitahu|supaya|minta (?:dia|mereka))\b|என்று", How)] private static partial Regex Said();
+    [GeneratedRegex(@":(?=\s|$)")] private static partial Regex Colon();
+    [GeneratedRegex(@"\b(?:following|these|below|tasks?|things|to-?dos?|list of (?:things|tasks|jobs)|steps?|do|jobs?|berikut|perkara|tugasan|buat ini|need|want)\s*(?:things|tasks|for me|please|now|today|all|ones|one by one|in order|first)*\s*$|^\s*(?:tasks?|to-?dos?|today|now|please|first|ok(?:ay)?|hi|hello|hey|note|tugasan)\s*(?:\p{L}+\s*){0,3}$", How)] private static partial Regex Heading();
+    [GeneratedRegex(@"^\s*(?:(?:hi|hello|hey|dear|good (?:morning|afternoon|evening|night)|thanks?(?: you)?|ok(?:ay)?|alright|please|claude|assistant|there|bro|salam|selamat (?:pagi|petang|malam)|terima kasih|வணக்கம்|நன்றி|so|now|well|today|first|firstly)\b[\s,.!:]*)+$", How)] private static partial Regex Polite();
+    /// <summary>Words that say a text of its own follows.</summary>
+    [GeneratedRegex(@"\b(?:write|type|draft|letter|e-?mail|mail|message|text|note|says?|saying|reply|answer (?:him|her|them)|content|contents|words|lines?|add|append|insert|put|file|document|list|named?|called|titled?|heading|summari[sz]e|translate|rewrite|correct|proofread|check|explain|improve|shorten|tulis|taip|surat|mesej|nota|emel|kandungan|senarai|tambah|terjemah\w*|ringkas\w*|betulkan|karang\w*|fail)\b[^:]*$|எழுது|கடித|மொழிபெயர்", How)] private static partial Regex Texts();
+    /// <summary>"Summarise this mail" with the mail below it.</summary>
+    [GeneratedRegex(@"\b(?:summari[sz]e|translate|rewrite|re-?word|correct|proofread|reply to|respond to|answer|explain|improve|shorten|check|read|analy[sz]e|review|terjemah\w*|ringkas\w*|betulkan|balas|semak)\s+(?:me\s+)?(?:(?:the|to)\s+)?(?:this|these|following|below|ini|berikut)\b(?:\s+(?:e-?mail|mail|text|message|letter|article|note|notes|paragraph|passage|sentence|post|contract|clause|chat|conversation|emel|teks|surat|mesej|perenggan|ayat|following|below|for me|please|to|into|in|english|malay|tamil|chinese|bahasa|melayu|inggeris))*\s*(?::|$|\.$)", How)] private static partial Regex This();
+    [GeneratedRegex(@"^\s*(?:and\s+)?(?:then|after that|afterwards|next|finally|lastly|when (?:that|it) is done|when done|once (?:that|it) is done|once done|kemudian|lepas (?:itu|tu)|selepas itu|pastu|akhir sekali|பிறகு|பின்னர்)\b", How)] private static partial Regex Then();
+    [GeneratedRegex(@"^(?:(?:and|but|also|so|please|remember,?|important:?|tapi|tetapi|dan|ingat,?)\s+)*(?:do not|don['’]?t|dont|never|no\s+\p{L}+ing|without|make sure (?:not|you (?:do not|don['’]?t|never))|be careful not|you (?:must|may|should|can) ?not|you mustn['’]?t|jangan|tak (?:payah|usah|perlu)|tidak (?:perlu|boleh)|nothing (?:else )?(?:should|may|must|is to))\b", How)] private static partial Regex Never();
+    [GeneratedRegex(@"\b(?:it|its|it's|them|they|their|that|those|there|he|she|his|her|this|these|one|ones|each|both|same|nya|itu|tu|ini|mereka|dia|tersebut)\b|nya\b|அது|அதை|அவை|அதன்|இது|இதை", How)] private static partial Regex Back();
+    [GeneratedRegex(@"\b(?:tell|show|give|let me know|say|report|send|beritahu|bagitahu|tunjuk\w*|bagi)\b|சொல்|காட்டு", How)] private static partial Regex Tells();
+    [GeneratedRegex(@"^\s*(?:what|when|where|who|whom|whose|which|why|how|is|are|was|were|do|does|did|can|could|will|would|should|has|have|apa\w*|bila\w*|siapa\w*|mana|di ?mana|berapa\w*|kenapa|mengapa|bagaimana|macam mana|ada\w*|boleh\w*)\b|எப்போது|எவ்வளவு|யார்|என்ன|எங்கே|எத்தனை|ஏன்|எப்படி|எது", How)] private static partial Regex Question();
+    [GeneratedRegex(@"[\p{L}\p{M}\d]+")] private static partial Regex Words();
+    [GeneratedRegex(@"^(?:please\s+|also\s+)*(?:report|list|count|answer|check|copy|copies|backup|note|record|log|move|change|update|print|name|place|set|stop|start|open|mark|sum|review|draft|export|group|archive|play|load|save|call|post|sort|put|run|show|look|help|say|get|give|end|bin|press|click|type|enter|select|choose|send|hit|tap|push|fill|install|services?|scripts?|increase|decrease|raise|lower|complete|correct|fix|lead|order|share|download|transfer|shift|build|produce|compile|convert)\b", How)] private static partial Regex Either();
+    /// <summary>What usually stands after a word of doing: "move the ...", "list all ...", "copy offer.docx", "send me".</summary>
+    [GeneratedRegex(@"^(?:please\s+|also\s+)*\p{L}+(?:\s+(?:up|out|away|off|down|back|over|together))?\s+(?:the|a|an|it|them|all|my|our|your|his|her|their|this|that|these|those|every|each|me|us|him|how|what|when|where|who|if|whether|which|on|to|into|in|with|any|both|some|only|everything|anything|x{3,}|\d|[A-Z])", RegexOptions.CultureInvariant)] private static partial Regex Does();
+}

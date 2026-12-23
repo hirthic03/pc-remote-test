@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { Stage, HOST, closeBrowser, sleep } from '../clicks/stage.mjs';
+import { live, lock } from './live.mjs';
 
 const [, , step, heartbeat] = process.argv;
 const exe = 'C:\\Program Files\\PcRemote\\gateway\\PcRemote.Gateway.exe';
@@ -66,6 +67,8 @@ try {
   writeFileSync('C:\\pcr-stand-in\\model.json', JSON.stringify({ boxes: [{ if: '.', say: '{"box":"change"}' }], rules: [{ if: '.', say: 'It is written.' }],
     acts: [{ if: 'Done:', say: act('answer') }, { if: '.', say: act('write_file', { file: 'documents/from the phone/letter.docx', text: '# Hello\nfrom the phone' }) }] }));
   const letter = `${process.env.USERPROFILE}\\Documents\\from the phone\\letter.docx`;
+  // With the switch that makes it ask before everything, so that the card can be seen.
+  await s.home(); await s.tap('Ask me before every change'); await s.see('It asks before every change.'); await s.tap('Chat');
   await s.page.getByLabel('Message').fill('write a letter'); await s.tap('Send'); await s.page.getByRole('alertdialog').waitFor({ timeout: 60_000 }); assert.equal(existsSync(letter), false);
   await s.tap('Yes, do it'); await s.see('It is written.'); await s.page.getByRole('button', { name: 'Send' }).waitFor(); assert.equal(existsSync(letter), true);
   await s.tap('Undo'); await s.see('(Undone)'); assert.equal(existsSync(letter), false);
@@ -96,6 +99,9 @@ try {
   // Its own services, the Night work and the protection of Windows are not touched, not even with a signature.
   model('admin', 'I did not.', [{ if: 'Not done', say: act('answer') }, { if: '.', say: act('service', { name: 'PcRemoteGateway', do: 'stop' }) }]); await s.ask('stop the gateway', 60_000); console.log(await last()); assert.match(await last(), /only be changed at the PC/);
   assert.match(atPc('deny-admin'), /off|cannot|No phone/i);
+
+  // The whole PC on the phone: its screen, mouse, keyboard and files.
+  const seen = await live(s, { ps, atPc }); await lock(s, { ps, ...seen }); atPc('deny-admin'); await s.tap('Chat');
 
   // The windows of this machine, by the installed helper: a real program, opened, read, typed into, and shown as a picture.
   model('screen', 'Here is the picture.', [{ if: 'sees the picture', say: act('answer') }, { if: '.', say: act('take_picture') }]);

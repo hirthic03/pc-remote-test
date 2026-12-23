@@ -1,0 +1,80 @@
+// The live screen and the files on real Windows: the real administrator helper starts it in the session at the screen, with the rights of Windows. What arrives is read in a real window.
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { sleep } from '../clicks/stage.mjs';
+import { fingers, glass, near, pixel, tapAt, tool, until } from '../clicks/touch.mjs';
+const OUT = 'C:\\pcr-window.txt';
+const sum = (b) => createHash('sha256').update(b).digest('hex');
+const did = () => existsSync(OUT) ? readFileSync(OUT, 'utf8').split('\n').filter(Boolean) : [];
+
+export async function live(s, { ps, atPc }) {
+  console.log(ps('query session; exit 0')); console.log(ps("(Get-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System | Select-Object EnableLUA, ConsentPromptBehaviorAdmin, PromptOnSecureDesktop | Out-String).Trim()"));
+  const window = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tests\\windows\\window.ps1', '-Out', OUT], { stdio: 'inherit' }); await until('the test window', () => did().includes('ready'), 40_000);
+  // Without "Allow admin" nothing opens.
+  await s.tap('Screen'); await s.title('Screen'); await s.see('Run "Allow admin" once at the PC.'); atPc('allow-admin');
+  await s.page.reload(); await s.tap('Screen'); await s.title('Screen'); const began = Date.now(); await s.tap('Open the screen'); await s.page.getByRole('application').waitFor({ timeout: 40_000 });
+  await until('the real screen', () => s.page.evaluate(() => document.querySelector('.surface canvas').width > 500), 40_000); console.log(`the first picture came after ${Date.now() - began} ms, ${await s.page.evaluate(() => { const c = document.querySelector('.surface canvas'); return `${c.width} x ${c.height}`; })}`);
+  const save = (name) => s.page.screenshot({ path: `out/live-${name}.png` });
+  await until('the window in its exact colours', async () => near(await pixel(s, 510, 270 + 190), [27, 79, 114], 0) || near(await pixel(s, 300, 400), [244, 180, 0], 0), 20_000); await save('window');
+  // Taps, two kinds of clicks, dragging and the wheel arrive in Windows where they were made.
+  await tapAt(s, 200, 360); await until('a click', () => did().some((l) => /^up Left 1[12]\d,[67]\d$/.test(l))); console.log(did().slice(-2).join(' / '));
+  const at = await glass(s, 200, 360); await sleep(700); await fingers(s, [[0, at], [600, null]]); await until('a right click', () => did().some((l) => l.startsWith('down Right')));
+  await sleep(700); await fingers(s, [[0, at], [50, null], [90, at], [50, null]]); await until('a double click', () => did().includes('double Left'));
+  await sleep(700); const [a, b] = [await glass(s, 100, 320), await glass(s, 400, 420)]; await fingers(s, [[0, a], [520, a], ...Array.from({ length: 10 }, (_, i) => [16, [a[0] + (b[0] - a[0]) * (i + 1) / 10, a[1] + (b[1] - a[1]) * (i + 1) / 10]]), [30, null]]);
+  await until('a drag', () => { const l = did(), d = l.findLast((x) => x.startsWith('down Left')), u = l.at(-1); const [dx] = d?.match(/\d+/) ?? [], [ux] = u?.match(/\d+/) ?? []; return u?.startsWith('up Left') && Number(ux) - Number(dx) > 200; }); console.log(did().slice(-2).join(' / '));
+  await fingers(s, [[600, at], ...Array.from({ length: 10 }, (_, i) => [16, [at[0], at[1] - (i + 1) * 9]]), [20, null]]); await until('the wheel', () => did().some((l) => l.startsWith('wheel -')));
+  // Words in every script, a correction, and Enter.
+  await tapAt(s, 200, 120); await tool(s, 'Keyboard'); const field = s.page.getByRole('textbox', { name: 'Type on the PC' }); await field.pressSequentially('Hello RM 12,480.50 ü'); await field.evaluate((f) => { f.value += ' மாலை 👋'; f.dispatchEvent(new InputEvent('input', { bubbles: true })); }); await field.press('Backspace');
+  await tool(s, 'Special keys'); await tool(s, 'Enter'); await tool(s, 'More'); await tool(s, 'Send text to the PC'); await s.page.getByLabel('Text for the PC').fill('pasted: வணக்கம்'); await tool(s, 'Paste it there'); await sleep(1500);
+  await tapAt(s, 150, 245); await until('the words in Windows', () => did().some((l) => l.startsWith('text '))); const text = did().findLast((l) => l.startsWith('text ')); console.log(text); assert.equal(text, 'text Hello RM 12,480.50 ü மாலை \\npasted: வணக்கம்');
+  await until('the button is green on the phone', async () => near(await pixel(s, 90, 230), [30, 142, 62]));
+  // Copy from the PC.
+  await tapAt(s, 200, 120); await tool(s, 'More'); await tool(s, 'Select all'); await tool(s, 'Copy'); await sleep(600); await s.context.grantPermissions(['clipboard-read', 'clipboard-write']); await tool(s, 'Copy from the PC'); await s.see('Copied to your phone'); assert.match(await s.page.evaluate(() => navigator.clipboard.readText()), /RM 12,480\.50[^]*pasted/);
+  // How quick it is on this machine, which has no graphics card and few cores.
+  await tool(s, 'More'); await s.page.evaluate(() => { window.pictures = 0; const d = CanvasRenderingContext2D.prototype.drawImage; CanvasRenderingContext2D.prototype.drawImage = function (...a) { window.pictures++; return d.apply(this, a); }; }); writeFileSync(`${OUT}.film`, ''); await sleep(1500);
+  const n = await s.page.evaluate(() => window.pictures); await sleep(5000); console.log(`${((await s.page.evaluate(() => window.pictures) - n) / 5).toFixed(1)} changes a second drawn on the phone`); rmSync(`${OUT}.film`);
+  // The window of Windows that asks for permission, on its own closed desktop, and Ctrl+Alt+Del.
+  await tool(s, 'More'); await tool(s, 'Ctrl+Alt+Del'); await s.page.getByText('Windows asks for you: permission or sign-in').waitFor({ timeout: 15_000 }).then(() => save('attention')).catch((e) => console.log(`Ctrl+Alt+Del showed nothing: ${e.message.split('\n')[0]}`));
+  await tool(s, 'Special keys'); await tool(s, 'Esc'); await s.page.getByText('Windows asks for you').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {}); await tool(s, 'Special keys');
+  ps("Set-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System ConsentPromptBehaviorAdmin 2; Set-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System PromptOnSecureDesktop 1");
+  await files(s, { ps });
+  return { window, save };
+}
+
+/** Every file: also one that a program locks, one that is closed to its own owner, and the one that Windows itself holds most firmly. */
+async function files(s, { ps }) {
+  const docs = `${process.env.USERPROFILE}\\Documents\\live`; mkdirSync(docs, { recursive: true });
+  const ask = (verb, body) => s.page.evaluate(async ([v, b]) => { const r = await fetch(`/api/files/${v}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }); return { code: r.status, ...(await r.json()) }; }, [verb, body]);
+  const fetchAll = async (path) => { const d = await ask('download', { path }); if (d.code !== 200) return d; const t = Date.now(); const got = await s.page.evaluate(async (u) => { const r = await fetch(u); const b = new Uint8Array(await r.arrayBuffer()), h = await crypto.subtle.digest('SHA-256', b); return { size: b.length, head: String.fromCharCode(...b.slice(0, 4)), sum: Array.from(new Uint8Array(h), (x) => x.toString(16).padStart(2, '0')).join('') }; }, d.url); return { ...d, ...got, ms: Date.now() - t }; };
+  const places = await ask('places', {}); console.log(places.places.map((p) => p.name).join(', ')); assert.ok(places.places.some((p) => p.drive && p.path === 'C:\\') && places.places.some((p) => p.name === 'Documents'));
+  const large = randomBytes(60_000_000); writeFileSync(`${docs}\\large.bin`, large); const l = await fetchAll(`${docs}\\large.bin`); assert.equal(l.sum, sum(large)); console.log(`60 MB in ${l.ms} ms`);
+  // Held by a program that shares it with nobody.
+  const held = randomBytes(400_000); writeFileSync(`${docs}\\held.pst`, held); const holder = spawn('powershell.exe', ['-NoProfile', '-Command', `$f = [IO.File]::Open('${docs}\\held.pst', 'Open', 'ReadWrite', 'None'); Set-Content C:\\pcr-held.txt x; Start-Sleep 600`]); await until('the lock', () => existsSync('C:\\pcr-held.txt'), 30_000);
+  assert.throws(() => readFileSync(`${docs}\\held.pst`)); const h = await fetchAll(`${docs}\\held.pst`); assert.equal(h.sum, sum(held), JSON.stringify(h)); console.log('a file that a program keeps locked arrives whole');
+  const zip = await ask('pack', { paths: [docs] }); let z; for (let i = 0; i < 240 && !(z = await ask('packed', { id: zip.id })).url; i++) await sleep(1000); assert.equal(z.left, 0, 'also the locked one is in the zip'); console.log(`the folder as a zip: ${z.size} bytes`); holder.kill();
+  // Closed to the owner by its rights, and the heart of Windows, which is both closed and locked.
+  writeFileSync(`${docs}\\closed.txt`, 'only with the rights of Windows'); ps(`icacls '${docs}\\closed.txt' /inheritance:r /grant:r 'NT AUTHORITY\\SYSTEM:(R)' | Out-Null`); assert.throws(() => readFileSync(`${docs}\\closed.txt`)); const c = await fetchAll(`${docs}\\closed.txt`); assert.equal(c.sum, sum(Buffer.from('only with the rights of Windows')), JSON.stringify(c));
+  const sam = await fetchAll('C:\\Windows\\System32\\config\\SAM'); assert.equal(sam.head, 'regf', JSON.stringify(sam)); console.log('closed files arrive too, even the one that Windows guards most');
+  assert.equal(ps('@(Get-CimInstance Win32_ShadowCopy).Count'), '0', 'no snapshot is left behind');
+  // Names, the recycle bin, and a file from the phone.
+  writeFileSync(`${docs}\\note.txt`, 'n'); assert.equal((await ask('rename', { path: `${docs}\\note.txt`, name: 'NOTE.txt' })).code, 200); assert.match(ps(`(Get-ChildItem '${docs}').Name -join ','`), /NOTE\.txt/); assert.equal((await ask('rename', { path: `${docs}\\NOTE.txt`, name: 'large.bin' })).code, 409);
+  assert.equal((await ask('recycle', { path: `${docs}\\NOTE.txt` })).code, 200); assert.ok(!existsSync(`${docs}\\NOTE.txt`)); assert.match(ps("(New-Object -ComObject Shell.Application).NameSpace(10).Items() | ForEach-Object { $_.Name }"), /NOTE/);
+  await s.page.getByRole('button', { name: 'Close the screen' }).tap(); await s.title('Screen'); await s.tap('Files'); await s.see('My folder'); await s.page.getByRole('listitem').filter({ hasText: 'Documents' }).first().getByRole('button').first().tap(); await s.title('Documents');
+  const photo = randomBytes(7_000_000); await s.page.locator('input[type=file]').setInputFiles({ name: 'IMG:1?.jpg', mimeType: 'image/jpeg', buffer: photo }); await s.page.getByText('IMG_1_.jpg is on your PC.').waitFor({ timeout: 60_000 }); const landed = `${process.env.USERPROFILE}\\Documents\\IMG_1_.jpg`; assert.equal(sum(readFileSync(landed)), sum(photo));
+  assert.match(ps(`(Get-Acl '${landed}').Owner`), new RegExp(process.env.USERNAME, 'i')); console.log('a photo from the phone lies on the PC and belongs to its owner'); await s.page.screenshot({ path: 'out/live-files.png' });
+}
+
+/** At the very end, because the desktop is locked for it: the sign-in screen, and in again with a password that is typed on the phone. */
+export async function lock(s, { ps, window, save }) {
+  const password = `Pcr-${randomBytes(6).toString('hex')}-9`; ps(`net user ${process.env.USERNAME} '${password}' | Out-Null`);
+  await s.tap('Screen'); await s.title('Screen'); await s.tap('Open the screen'); await s.page.getByRole('application').waitFor(); await until('the window again', async () => near(await pixel(s, 300, 400), [244, 180, 0]), 30_000);
+  await tool(s, 'More'); await tool(s, 'Lock the PC'); await s.page.getByText('Windows asks for you: permission or sign-in').waitFor({ timeout: 30_000 }); await sleep(3000); await save('locked');
+  const locked = () => ps("@(Get-Process LogonUI -ErrorAction SilentlyContinue).Count"); assert.notEqual(locked(), '0', 'the sign-in screen is there');
+  // Any key brings the field for the password.
+  await tool(s, 'Special keys'); await tool(s, 'Enter'); await sleep(2500); await tool(s, 'Special keys'); await tool(s, 'Keyboard'); await s.page.getByRole('textbox', { name: 'Type on the PC' }).pressSequentially(password, { delay: 40 }); await sleep(500); await save('typed'); await tool(s, 'Special keys'); await tool(s, 'Enter');
+  await until('the desktop is open again', async () => near(await pixel(s, 300, 400), [244, 180, 0]), 40_000).catch(async (e) => { await save('not-open'); throw e; }); await save('open-again'); console.log('locked and opened again from the phone');
+  await s.page.getByRole('button', { name: 'Close the screen' }).tap(); await s.tap('Close the PC again'); await until('the program has ended', () => ps("@(Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%PcRemote.Gateway.exe% live %'\").Count") === '0', 20_000);
+  writeFileSync(`${OUT}.end`, ''); await sleep(500); window.kill();
+}

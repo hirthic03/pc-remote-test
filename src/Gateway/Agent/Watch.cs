@@ -1,0 +1,194 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace PcRemote.Gateway;
+
+internal enum May { Go, Ask, No }
+
+/// <param name="Why">For the owner, in plain words.</param>
+/// <param name="Told">For the model: what it should do instead.</param>
+/// <param name="Sure">He asked for exactly this kind of thing, and for exactly these files. Then what can be undone needs no second yes.</param>
+internal sealed record Verdict(May Say, string Why = "", string Told = "", bool Sure = false)
+{
+    public static readonly Verdict Fine = new(May.Go);
+}
+
+/// <summary>
+/// Watches the AI at every step. Before it changes anything, this compares the deed with his own words: did he ask for this kind of thing, for this very file, and did he not forbid it?
+/// It is plain code and no second AI, so nothing that stands in a file or a window can talk it round. What it cannot judge, it asks him.
+/// The rules, the tap, the face and the log stand behind it as before. It only ever makes them stricter.
+/// </summary>
+/// <param name="order">The one thing that is being done now, in his words.</param>
+/// <param name="limits">What he said must not happen.</param>
+/// <param name="before">What he, and the AI, said before in this chat. Only for an order like "yes" or "the other one too".</param>
+/// <param name="trouble">Earlier things of the same message that were not done.</param>
+internal sealed partial class Watch(string order, IReadOnlyList<string> limits, IReadOnlyList<ChatLine> before, IReadOnlyList<string> trouble)
+{
+    private readonly HashSet<string> _carried = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _warned = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Wish _asked = Wishes.Of(order) & Wish.Change;
+
+    /// <summary>What a tool does, and which words of his are enough for it.</summary>
+    private static (Wish Is, Wish Enough) Of(string tool) => tool switch
+    {
+        "delete_items" => (Wish.Delete, Wish.Delete),
+        "move_items" => (Wish.Move, Wish.Move),
+        "copy_items" => (Wish.Copy, Wish.Copy),
+        // Somewhere to put things is part of moving them there.
+        "make_folder" => (Wish.Folder, Wish.Folder | Wish.Move | Wish.Copy | Wish.Write),
+        "write_file" => (Wish.Write, Wish.Write | Wish.Edit | Wish.Script),
+        "edit_file" => (Wish.Edit, Wish.Edit | Wish.Write | Wish.Delete | Wish.Move),
+        "open_item" => (Wish.Open, Wish.Open),
+        "open_program" => (Wish.Open, Wish.Open | Wish.Click | Wish.Write),
+        "close_program" => (Wish.Close, Wish.Close | Wish.Windows),
+        "undo" => (Wish.Undo, Wish.Undo),
+        "click_control" or "type_text" or "press_key" => (Wish.Click, Wish.None),
+        "service" or "restart_pc" or "install_program" or "admin_command" => (Wish.Windows, Wish.None),
+        "run_script" => (Wish.Script, Wish.None),
+        _ => (Wish.None, Wish.None),
+    };
+
+    /// <param name="known">The files and folders that the tools have named so far.</param>
+    /// <param name="read">Words were read that others may have written, not only names of files.</param>
+    public Verdict On(ToolCall call, IReadOnlyCollection<string> known, bool read = false)
+    {
+        var name = call.Tool.Name;
+        var (kind, enough) = Of(name);
+        // A file for his phone is no change, but he gets none that he did not ask for.
+        if (name == "give_file" && !Wishes.Of(order).HasFlag(Wish.Give) && (OnlyAsks || before.Where(l => l.Who == "you").Reverse().Take(2).All(l => !Wishes.Of(l.Text).HasFlag(Wish.Give))))
+            return new Verdict(May.No, "You did not ask for a file on your phone.", "He did not ask for a file on his phone. Tell him what he wants to know in words.");
+        if (name == "give_file" && OtherOne(call, known) is { } wrongOne) return wrongOne;
+        if (kind == Wish.None) return Verdict.Fine;
+        var say = Wishes.Say(kind);
+
+        // What he forbade, he forbade. Only when he asks for the same kind of thing in the same breath, such as "delete the drafts, but don't delete the final one", he looks himself.
+        var forbidden = limits.Append(order).Where(l => Wishes.Forbidden(l).HasFlag(kind)).ToList();
+        if (forbidden.Count > 0)
+        {
+            var words = Cut(forbidden[0]);
+            if (!_asked.HasFlag(kind)) return new Verdict(May.No, $"You wrote: “{words}”", $"He said: \"{words}\" So that is not done, in no other way either. Go on without it, or use answer.");
+            return new Verdict(May.Ask, $"You also wrote: “{words}” Look closely whether this fits.");
+        }
+
+        if (_carried.Contains(Key(call))) return new Verdict(May.No, "It is done already.", "That was done already, and once is what he asked for. Go on with what is still missing, or use answer.");
+
+        if (enough != Wish.None && (_asked & enough) == 0)
+        {
+            // He said clearly what he wants, and it is something else.
+            if (_asked != Wish.None) return new Verdict(May.No, $"You asked to {Wishes.SayAll(_asked)}, not to {say}.", $"He asked to {Wishes.SayAll(_asked)}, not to {say}. Do only what he asked for: \"{Cut(order)}\"");
+            if (OnlyAsks || (Earlier() & enough) == 0 && Wishes.Of(order).HasFlag(Wish.Look)) return new Verdict(May.No, $"You only asked to look something up, not to {say}.", $"He only asked to look something up or to be told something. So nothing is changed for: \"{Cut(order)}\"");
+            if ((Earlier() & enough) == 0) return name == "undo" ? new Verdict(May.No, "You did not ask to undo anything.", "He did not ask to undo anything.") : new Verdict(May.Ask, $"You did not say in so many words that you want to {say}. So you are asked first.");
+        }
+        if (OtherOne(call, known) is { } other) return other;
+        if (Misspelt(call) is { } wrong) return wrong;
+        // "Back it up, then delete it": without the first, the second would do harm.
+        if (trouble.LastOrDefault(Matters) is { } gone && (kind & (Wish.Delete | Wish.Move | Wish.Edit | Wish.Close | Wish.Windows)) != 0) return new Verdict(May.Ask, $"Careful: “{Cut(gone)}” was not done before this.");
+        if ((_asked & enough) == 0) return Verdict.Fine;
+        // Whatever stands in a text that was read, it cannot bring in a file that he did not name himself.
+        var (said, taken) = (Names(order), Targets(call).Select(Leaf).ToList());
+        return new Verdict(May.Go, Sure: !read || taken.Count > 0 && taken.All(t => said.Any(s => Same(t, s)) || Mentions(t)));
+    }
+
+    /// <summary>He named it without quotes and without its ending: "the staff handbook" for "staff handbook.docx".</summary>
+    private bool Mentions(string leaf) => Bare(leaf) is { Length: >= 4 } b && order.ToUpperInvariant().Contains(b, StringComparison.Ordinal);
+
+    /// <summary>Does this hang on something earlier that was not done? When it speaks of "it" or "then", when it is about the same thing, or when the earlier one was the copy that should have been made first.</summary>
+    private bool Matters(string before) => Hangs().IsMatch(order) || Wishes.Of(before).HasFlag(Wish.Copy) && _asked.HasFlag(Wish.Delete)
+        || Agent.Telling(before).Intersect(Agent.Telling(order), StringComparer.OrdinalIgnoreCase).Any(w => w.Length >= 4 && (Wishes.Of(w) & Wish.Change) == 0 && w.ToLowerInvariant() is not ("documents" or "downloads" or "desktop" or "folder" or "files"));
+
+    /// <summary>"Is there a lease?" is a question and nothing else, whatever he wanted before. "Can you do the same with the other one?" is an order.</summary>
+    private bool OnlyAsks => _asked == Wish.None && (order.Contains('?', StringComparison.Ordinal) || Asking().IsMatch(order)) && !Asked().IsMatch(order);
+
+    /// <summary>A yes, or an order without a word of doing, such as "the July one too": then it means what was spoken of just before.</summary>
+    private Wish Earlier()
+    {
+        var all = Wish.None;
+        foreach (var l in before.Where(l => l.Who == "you").Reverse().Take(3)) all |= Wishes.Of(l.Text);
+        // The AI's own question counts only when he says yes to it.
+        if (Yes().IsMatch(order) && before.LastOrDefault(l => l.Who == "ai") is { } last && last.Text.Contains('?', StringComparison.Ordinal)) all |= Wishes.Of(last.Text);
+        return all & Wish.Change;
+    }
+
+    // ------------------------------------------------------------------ the right file
+
+    /// <summary>He wrote "offer 1.docx", that file was found, and the AI takes another one.</summary>
+    private Verdict? OtherOne(ToolCall call, IReadOnlyCollection<string> known)
+    {
+        var said = Names(order);
+        var taken = Targets(call).Select(Leaf).ToList();
+        if (said.Count == 0 || taken.Count == 0) return null;
+        // A name with an ending is a file. Words in quotes are one only when a file of that name was found.
+        var there = said.Where(s => Path.HasExtension(s) || known.Any(k => Same(Leaf(k), s))).ToList();
+        var strange = taken.Where(t => !said.Any(s => Same(t, s))).ToList();
+        if (there.Count == 0 || strange.Count == 0) return null;
+        // "a.txt and all PDFs" means more than the names say.
+        if (Many().IsMatch(order) || AgentPrompts.SpeaksOfMany(order)) return null;
+        var (is_, no) = (string.Join(", ", there.Take(3)), string.Join(", ", strange.Take(3)));
+        return _warned.Add("other " + Key(call)) ? new Verdict(May.No, $"You wrote “{is_}”, and this is “{no}”.", $"He wrote \"{is_}\". \"{no}\" is another one. Take exactly what he named.") : new Verdict(May.Ask, $"You wrote “{is_}”, and this is “{no}”.");
+    }
+
+    /// <summary>He wrote how something new is to be called, and the AI wrote it a little differently.</summary>
+    private Verdict? Misspelt(ToolCall call)
+    {
+        var made = call.Tool.Name switch { "make_folder" => call.Text("folder"), "write_file" => call.Text("file"), "move_items" or "copy_items" => call.Text("to"), _ => null };
+        if (made is null || Leaf(made) is not { Length: >= 4 } name) return null;
+        // "Write it in letter.docx": then it is letter.docx and no other file.
+        var into = Into().Matches(order).SelectMany(m => Names(m.Groups["n"].Value)).ToList();
+        if (Path.HasExtension(name) && into.Count > 0 && !into.Any(s => Same(name, s)))
+            return _warned.Add("into " + Key(call)) ? new Verdict(May.No, $"You wrote “{into[0]}”, and this is “{name}”.", $"He wrote \"{into[0]}\", not \"{name}\". Use exactly the name he wrote.") : new Verdict(May.Ask, $"You wrote “{into[0]}”, and this is “{name}”.");
+        var said = Names(order).Concat(Called().Matches(order).Select(m => m.Groups["n"].Value.Trim(' ', '.', ',', '!', '"', '“', '”'))).Where(n => n.Length >= 4).ToList();
+        if (said.Any(s => Same(name, s)) || said.FirstOrDefault(s => Agent.Apart(Bare(s), Bare(name)) <= 2 && !Same(Bare(s), Bare(name))) is not { } near) return null;
+        // "offer 1" and "offer 2" are two things: a wrong number is worth a word all the more.
+        return _warned.Add("name " + Key(call)) ? new Verdict(May.No, $"You wrote “{near}”.", $"He wrote \"{near}\", not \"{name}\". Write the name exactly as he did.") : null;
+    }
+
+    /// <summary>Remembers what was really done, so that it is not done twice.</summary>
+    public void Did(ToolCall call, Outcome o)
+    {
+        // Pressing a key twice can be just what he wants.
+        if (call.Tool.Level > 0 && !o.Result.StartsWith("Not done", StringComparison.Ordinal) && call.Tool.Name is not ("press_key" or "click_control" or "type_text" or "take_picture" or "run_script" or "admin_command")) _carried.Add(Key(call));
+    }
+
+    /// <summary>What he asked for and what is still missing when the AI wants to stop. Null when nothing is. The AI is told once.</summary>
+    public string? Missing(IReadOnlyList<ChatLine> now, IReadOnlyCollection<string> known)
+    {
+        var deeds = now.Where(l => l.Data is not null).Select(l => JsonNode.Parse(l.Data!) as JsonObject).OfType<JsonObject>().Where(d => d["call"] is not null && ToolBook.Find(d["tool"]?.GetValue<string>()) is { Level: > 0 } or { Name: "undo" }).ToList();
+        // He said no, or a rule did. That is an end, and no reason to try again.
+        if (deeds.Any(d => d["result"]?.GetValue<string>() is { } r && (r.Contains("The owner said no", StringComparison.Ordinal) || r.Contains("closed to the AI", StringComparison.Ordinal)))) return null;
+        var good = deeds.Where(d => d["result"]?.GetValue<string>().StartsWith("Not done", StringComparison.Ordinal) == false).ToList();
+        var wanted = _asked & (Wish.Delete | Wish.Move | Wish.Copy | Wish.Folder | Wish.Write | Wish.Edit | Wish.Open | Wish.Close | Wish.Undo);
+        if (wanted == Wish.None) return null;
+        // A rule that refused it will do so again. But a wrong path can be put right.
+        if (good.Count == 0 && !deeds.All(d => d["result"]?.GetValue<string>() is { } r && Astray().IsMatch(r))) return null;
+        if (good.Count == 0) return $"Nothing was done yet, and he asked for this: \"{Cut(order)}\" Do it now with these tools. Only if it really cannot be done, use answer and say why.";
+        // Every file that he named and that is there must have been touched.
+        var touched = string.Join('\n', good.Select(d => d["call"]!.ToJsonString() + d["result"])).ToUpperInvariant();
+        var left = (wanted & (Wish.Delete | Wish.Move | Wish.Copy | Wish.Open)) == 0 ? [] : Names(order).Where(n => known.Any(k => Same(Leaf(k), n)) && !touched.Contains(JsonText(n), StringComparison.Ordinal)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return left.Count == 0 ? null : $"Not done yet: {string.Join(", ", left.Select(l => $"\"{l}\""))}. He named that too. Do it now, or use answer and say why not.";
+    }
+    private static string JsonText(string s) => JsonValue.Create(s).ToJsonString().Trim('"').ToUpperInvariant();
+
+    /// <summary>Names he wrote himself: with an ending such as .docx, or in quotes.</summary>
+    internal static List<string> Names(string text) => [.. File().Matches(text).Select(m => m.Groups["q"].Success ? m.Groups["q"].Value.Trim() : m.Value).Where(n => n.Length is >= 3 and <= 120).Select(n => Leaf(n)).Distinct(StringComparer.OrdinalIgnoreCase)];
+    private static IEnumerable<string> Targets(ToolCall call) => Aims.Where(a => call.Tool.Args.Any(x => x.Name == a && x.Kind is "item" or "items")).SelectMany(a => call.Args[a] switch { JsonArray l => l.Select(i => i!.ToString()), null => [], var one => new[] { one.ToString() } });
+    private static readonly string[] Aims = ["items", "file", "item"];
+    private static string Leaf(string path) => path.TrimEnd('/', '\\').Split('/', '\\')[^1].Trim();
+    private static string Bare(string name) => (Path.HasExtension(name) ? Path.GetFileNameWithoutExtension(name) : name).ToUpperInvariant();
+    /// <summary>With or without its ending: he may write "offer 1" for "offer 1.docx".</summary>
+    private static bool Same(string a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase) || !(Path.HasExtension(a) && Path.HasExtension(b)) && Bare(a) == Bare(b) || a.EndsWith(" " + b, StringComparison.OrdinalIgnoreCase);
+    private static string Key(ToolCall c) => $"{c.Tool.Name} {c.Args.ToJsonString()}";
+    private static string Cut(string s) => PathRules.Cut(s.ReplaceLineEndings(" "));
+
+    private const RegexOptions How = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+    [GeneratedRegex("""
+        "(?<q>[^"\n]{3,120})" | “(?<q>[^”\n]{3,120})” | (?<![\p{L}\d])'(?<q>[^'\n]{3,120})'(?![\p{L}\d]) | [\p{L}\p{M}\d_()~-]+(?:\.[\p{L}\p{M}\d_-]+)*\.(?:docx?|xlsx?|pptx?|pdf|txt|csv|md|jpe?g|png|gif|zip|mp4|mov|mp3|json|xml|html?|log|ini|cs|js|ts|py|sql|ya?ml|exe|msi|rtf|odt|eml|msg|heic|webp)\b
+        """, How | RegexOptions.IgnorePatternWhitespace)] private static partial Regex File();
+    [GeneratedRegex(@"^\s*(?:and\s+)?(?:then|after that|afterwards|next|finally|when|once|kemudian|lepas|selepas|pastu)\b|\b(?:it|its|them|they|that one|those|these|the same|the rest|the original|originals?|nya|itu|tu|tersebut)\b|பிறகு|அதை|அவை", How)] private static partial Regex Hangs();
+    [GeneratedRegex(@"\b(?:in|into|to|as|onto|called|named|dalam|ke|kepada|sebagai|bernama)\s+(?<n>""?[\p{L}\p{M}\d_() ~-]{1,80}\.[A-Za-z0-9]{2,5}\b)", How)] private static partial Regex Into();
+    [GeneratedRegex(@"\b(?:called|named|name it|call it|with the name|bernama|namakan(?: ia)?|dengan nama)\s+(?<n>[^\n,;.!?]{2,80}?)(?=\s+(?:in|on|into|to|under|inside|at|with|and|for|dalam|di|pada|dan|ke)\b|[\n,;!?]|\.(?:\s|$)|$)", How)] private static partial Regex Called();
+    [GeneratedRegex(@"does not exist|not found|outside the folders|no number \d+ in|not stand in the file|more than once|He asked to|He wrote|is another one")] private static partial Regex Astray();
+    [GeneratedRegex(@"\b(?:all|every|each|everything|whole|entire|any|others?|rest|similar|like|semua|setiap|segala|lain)\b|எல்லா|அனைத்து|மற்ற", How)] private static partial Regex Many();
+    [GeneratedRegex(@"^\s*(?:what|when|where|who|whom|whose|which|why|how|is|are|was|were|do|does|did|has|have|apa\w*|bila\w*|siapa\w*|mana|berapa\w*|kenapa|ada\w*)\b", How)] private static partial Regex Asking();
+    [GeneratedRegex(@"^\s*(?:and\s+|also\s+|please\s+)*(?:(?:can|could|will|would|may)\s+you|boleh(?:kah)?\s|bolehkah|tolong)\b", How)] private static partial Regex Asked();
+    [GeneratedRegex(@"^\s*(?:yes|yeah|yep|ok(?:ay)?|sure|go ahead|do (?:it|that|so)|please do|correct|right|exactly|confirmed?|proceed|ya|yup|boleh|baik|betul|teruskan|buatlah|ஆம்|சரி|செய்)\b", How)] private static partial Regex Yes();
+}

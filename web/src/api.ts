@@ -44,17 +44,19 @@ export const getStatus = async () => (await call('status')) as PcStatus;
 export const getLog = async (known: number) => (await call(`log?known=${known}`)) as LogReply;
 export interface ChatHead { id: string; title: string; updated: string }
 /** What the PC found when it checked an answer. own: nothing was read for it. missing: numbers and dates that stand nowhere. wrote: the same for a file it wrote. failed: the check itself did not work. told: what the PC worked out, when the answer says something else. deeds: what was really done, counted by the PC. */
-export interface Proof { found: number; own: boolean; failed?: boolean; told?: string; deeds?: string; missing: string[]; wrote?: string[]; part?: string; hard?: boolean; lines: { from: string; text: string }[];
+/** One thing out of a message with several. The state is counted by the PC, never told by the AI. */
+export interface Task { n: number; text: string; state: 'waiting' | 'doing' | 'done' | 'partly' | 'not done' | 'not found'; why: string }
+export interface Proof { tasks?: Task[]; watch?: string[]; found: number; own: boolean; failed?: boolean; told?: string; deeds?: string; missing: string[]; wrote?: string[]; part?: string; hard?: boolean; lines: { from: string; text: string }[];
   /** Only for the big model: how long it thought, which question it answers if others came after it, what it could not read, and that the first answer is better backed by the files. */
   thought?: boolean; minutes?: number; about?: string; saw?: string; weaker?: boolean }
 export interface ThinkJob { chat: string; n: number; question: string; model: string; phase: 'waiting' | 'waking' | 'reading' | 'thinking' | 'writing' | 'checking'; why: string | null; seconds: number; thought: number; text: string }
 /** The big model that thinks behind the chat. why: why it cannot be asked now. last: why it did not come although he asked for it by name. */
 export interface ThinkView { model: string | null; awake: boolean; own: boolean; why: string | null; auto: boolean; job: ThinkJob | null; wrote: { chat: string; n: number } | null; last: { chat: string; n: number; why: string } | null }
-export interface ChatLine { n: number; who: 'you' | 'ai' | 'did'; text: string; at: string; brain: string | null; undo: boolean; save: boolean; picture: string | null; proof?: Proof | null }
+export interface ChatLine { n: number; who: 'you' | 'ai' | 'did'; text: string; at: string; brain: string | null; undo: boolean; save: boolean; picture: string | null; give?: string | null; proof?: Proof | null }
 export interface Recipe { id: string; name: string; says: string }
 export interface Sign { challenge: string; rpId: string; credential: string; seconds: number }
-export interface Ask { id: string; lines: string[]; why: string; doubt?: string[]; until: string; plan: string | null; sign: Sign | null }
-export interface TurnEvent { n: number; chat: string; kind: 'text' | 'clear' | 'state' | 'brain' | 'step' | 'ask' | 'answered' | 'done' | 'failed'; text: string; data: unknown }
+export interface Ask { id: string; lines: string[]; why: string; doubt?: string[]; until: string; plan: string | null; sign: Sign | null; all?: boolean }
+export interface TurnEvent { n: number; chat: string; kind: 'text' | 'clear' | 'state' | 'brain' | 'step' | 'ask' | 'answered' | 'tasks' | 'watch' | 'done' | 'failed'; text: string; data: unknown }
 export interface BrainPart { name: string; state: 'Off' | 'Starting' | 'Ready' | 'Broken'; problem: string | null }
 export interface BrainView { small: BrainPart | null; main: BrainPart | null; why: string | null }
 export const listChats = async () => (await call('chats')) as ChatHead[];
@@ -62,8 +64,13 @@ export const newChat = async () => (await call('chats', {})) as ChatHead;
 export const openChat = async (id: string) => (await call(`chats/${id}`)) as { id: string; lines: ChatLine[]; follow: number | null };
 export const deleteChat = (id: string) => call(`chats/${id}/delete`, {});
 export const say = async (id: string, text: string) => ((await call(`chats/${id}/say`, { text })) as { follow: number }).follow;
-export const answerAsk = (id: string, yes: boolean, proof?: unknown) => call(`approvals/${id}`, { yes, ...(proof ? { proof } : {}) });
+export const answerAsk = (id: string, yes: boolean, proof?: unknown, all = false) => call(`approvals/${id}`, { yes, ...(proof ? { proof } : {}), ...(all ? { all } : {}) });
+/** A file that the AI handed over in the chat. */
+export interface Fetched { url: string; name: string; size: number; left?: number | null; file?: File }
+export const takeGiven = async (chat: string, n: number) => (await call(`chats/${chat}/give/${n}`, {})) as Fetched;
 export const undo = async (chat: string, n: number) => ((await call(`chats/${chat}/undo/${n}`, {})) as { text: string }).text;
+export const getAskFirst = async () => ((await call('ask-first')) as { on: boolean }).on;
+export const setAskFirst = (on: boolean) => call('ask-first', { on });
 export const listRecipes = async () => (await call('recipes')) as Recipe[];
 export const saveRecipe = (chat: string, n: number, name: string) => call('recipes', { chat, n, name });
 export const deleteRecipe = (id: string) => call(`recipes/${id}/delete`, {});

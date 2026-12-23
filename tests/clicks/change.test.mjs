@@ -5,7 +5,9 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync } from 
 import { join } from 'node:path';
 import { closeBrowser, sleep } from './stage.mjs';
 import { on as make } from './on.mjs';
-const { on, shot, fits } = make(test);
+const { on: plain, shot, fits } = make(test);
+// With the switch "Ask me before every change", so that every card can be looked at. What happens without it is tested in orders.test.mjs.
+const on = (name, work, options) => plain(name, async (s) => { writeFileSync(join(s.root, 'private/ask-first'), '1'); await work(s); }, options);
 after(closeBrowser);
 const act = (tool, args = {}) => ({ tool, args });
 const BOX = [{ if: '.', say: '{"box":"change"}' }];

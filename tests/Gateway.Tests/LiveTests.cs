@@ -220,7 +220,7 @@ public sealed class LiveTests : IDisposable
     public async Task A_message_of_an_impossible_length_ends_this_line_and_no_other()
     {
         Start();
-        await using (var line = new NamedPipeClientStream(".", _name, PipeDirection.InOut, PipeOptions.Asynchronous)) { await line.ConnectAsync(5000); await line.WriteAsync(new byte[] { 0xFF, 0xFF, 0xFF, 0x7F, 1, 2, 3 }); var room = new byte[1 << 20]; using var soon = new CancellationTokenSource(8000); try { while (await line.ReadAsync(room, soon.Token) > 0) { } } catch (IOException) { /* Closed. */ } }
+        await using (var line = new NamedPipeClientStream(".", _name, PipeDirection.InOut, PipeOptions.Asynchronous)) { await line.ConnectAsync(5000); var room = new byte[1 << 20]; using var soon = new CancellationTokenSource(8000); try { await line.WriteAsync(new byte[] { 0xFF, 0xFF, 0xFF, 0x7F, 1, 2, 3 }); while (await line.ReadAsync(room, soon.Token) > 0) { } } catch (IOException) { /* Closed. */ } }
         await using var phone = await CallAsync(); await phone.UntilExactAsync(_desk);
     }
 

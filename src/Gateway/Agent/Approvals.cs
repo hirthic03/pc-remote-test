@@ -14,18 +14,20 @@ public sealed class Approvals(ChainedLog log, TimeProvider time)
 
     /// <param name="Yes">Null: nobody answered.</param>
     /// <param name="Proof">The signature, for what needs one. Whoever carries it out checks it, not we.</param>
-    public sealed record Reply(bool? Yes, JsonObject? Proof);
+    /// <param name="All">And to all others of the same kind in this message.</param>
+    public sealed record Reply(bool? Yes, JsonObject? Proof, bool All = false);
 
     /// <summary>Shows the owner exactly what would happen, and waits. No answer is a no.</summary>
     /// <param name="sign">What the passkey must sign, or null when a tap is enough.</param>
     /// <param name="doubt">What the owner should look at twice.</param>
-    public async Task<Reply> AskAsync(TurnContext turn, string title, IReadOnlyList<string> lines, string why, CancellationToken stop, string? planId = null, JsonObject? sign = null, IReadOnlyList<string>? doubt = null)
+    /// <param name="all">The tool for which he may say yes to all of the same kind in this message, or null.</param>
+    public async Task<Reply> AskAsync(TurnContext turn, string title, IReadOnlyList<string> lines, string why, CancellationToken stop, string? planId = null, JsonObject? sign = null, IReadOnlyList<string>? doubt = null, string? all = null)
     {
         var id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(12));
         var answer = new TaskCompletionSource<Reply>(TaskCreationOptions.RunContinuationsAsynchronously);
         var life = sign?["seconds"]?.GetValue<int>() is { } seconds ? TimeSpan.FromSeconds(seconds) : Life;
         lock (_gate) _open = (id, sign is not null, answer);
-        turn.Tell("ask", title, new JsonObject { ["id"] = id, ["lines"] = new JsonArray([.. lines.Select(l => (JsonNode)l)]), ["why"] = why, ["doubt"] = new JsonArray([.. (doubt ?? []).Select(d => (JsonNode)d)]), ["until"] = (time.GetUtcNow() + life).ToString("O", System.Globalization.CultureInfo.InvariantCulture), ["plan"] = planId, ["sign"] = sign?.DeepClone() });
+        turn.Tell("ask", title, new JsonObject { ["id"] = id, ["lines"] = new JsonArray([.. lines.Select(l => (JsonNode)l)]), ["why"] = why, ["doubt"] = new JsonArray([.. (doubt ?? []).Select(d => (JsonNode)d)]), ["until"] = (time.GetUtcNow() + life).ToString("O", System.Globalization.CultureInfo.InvariantCulture), ["plan"] = planId, ["sign"] = sign?.DeepClone(), ["all"] = all is not null && sign is null });
         var reply = new Reply(null, null);
         try { reply = await answer.Task.WaitAsync(life, time, stop); }
         catch (TimeoutException) { /* Nobody answered. */ }
@@ -34,15 +36,16 @@ public sealed class Approvals(ChainedLog log, TimeProvider time)
             lock (_gate) _open = null;
             turn.Tell("answered", reply.Yes switch { true => "yes", false => "no", null => "too late" }, new JsonObject { ["id"] = id });
         }
-        log.Write("approval", $"{title}: {reply.Yes switch { true => sign is null ? "yes" : "signed", false => "no", null => "no answer" }}");
+        if (reply is { Yes: true, All: true } && all is not null && sign is null) turn.YesToAll.Add(all);
+        log.Write("approval", $"{title}: {reply.Yes switch { true => sign is null ? reply.All ? "yes to all of these" : "yes" : "signed", false => "no", null => "no answer" }}");
         return reply;
     }
 
-    public bool Answer(string id, bool yes, JsonObject? proof = null)
+    public bool Answer(string id, bool yes, JsonObject? proof = null, bool all = false)
     {
         lock (_gate) return _open is { } o && CryptographicOperations.FixedTimeEquals(System.Text.Encoding.UTF8.GetBytes(o.Id), System.Text.Encoding.UTF8.GetBytes(id))
             // A tap alone is never enough where a signature is asked for.
-            && !(yes && o.Sign && proof is null) && o.Answer.TrySetResult(new Reply(yes, proof));
+            && !(yes && o.Sign && proof is null) && o.Answer.TrySetResult(new Reply(yes, proof, all));
     }
 }
 
@@ -51,6 +54,13 @@ public sealed class Trust(AppPaths paths)
 {
     private readonly Lock _gate = new();
     private Dictionary<string, int>? _uses;
+
+    /// <summary>He wants to be asked before every change, also before one that he asked for in so many words and that can be undone.</summary>
+    public bool Strict
+    {
+        get => File.Exists(paths.AskFirst);
+        set { if (value) AtomicFile.Write(paths.AskFirst, "1"u8.ToArray()); else File.Delete(paths.AskFirst); }
+    }
 
     private Dictionary<string, int> Read()
     {

@@ -51,7 +51,9 @@ public static class Prompt
             if (need > tokens)
             {
                 if (keep.Count > 0) break;
-                line = line with { Text = line.Text[..Math.Min(line.Text.Length, Math.Max(200, tokens * 2))] + "\n(the rest was too long)" };
+                // What he wants to know stands at the beginning or at the end. So the middle gives way.
+                var most = Math.Max(200, tokens * 3 / Math.Max(1, Encoding.UTF8.GetByteCount(line.Text) / Math.Max(1, line.Text.Length)) - 100);
+                if (line.Text.Length > most) line = line with { Text = $"{line.Text[..(most / 2)]}\n(… the middle was too long and is left out …)\n{line.Text[^(most / 2)..]}" };
             }
             keep.Add(line);
             tokens -= need;

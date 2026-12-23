@@ -17,6 +17,9 @@ public sealed record ChatLine([property: JsonPropertyName("n")] long N, [propert
     /// <summary>Tells the phone that this step can be taken back.</summary>
     [JsonPropertyName("undo")] public bool CanUndo => UndoId is not null;
     [JsonPropertyName("picture")] public string? Picture => Data is not null && System.Text.Json.Nodes.JsonNode.Parse(Data) is System.Text.Json.Nodes.JsonObject d ? d["picture"]?.GetValue<string>() : null;
+    /// <summary>The name of a file that was handed over to the phone. Where it lies is not told.</summary>
+    [JsonPropertyName("give")] public string? Give => GivenPath?.Split('/', '\\')[^1];
+    [JsonIgnore] public string? GivenPath => Data is not null && System.Text.Json.Nodes.JsonNode.Parse(Data) is System.Text.Json.Nodes.JsonObject d ? d["give"]?.GetValue<string>() : null;
     /// <summary>Tells the phone that this step can become a button.</summary>
     [JsonPropertyName("save")] public bool CanSave => Data is not null && System.Text.Json.Nodes.JsonNode.Parse(Data) is System.Text.Json.Nodes.JsonObject d && d["call"] is not null && ToolBook.Find(d["tool"]?.GetValue<string>()) is { } t && t.Name != "undo" && (t.Level > 0 || t.In("pc")) && d["result"]?.GetValue<string>().StartsWith("Not done", StringComparison.Ordinal) != true;
     [JsonIgnore] public string? UndoId => Data is not null && System.Text.Json.Nodes.JsonNode.Parse(Data) is System.Text.Json.Nodes.JsonObject d && d["undone"] is null ? d["undo"]?.GetValue<string>() : null;

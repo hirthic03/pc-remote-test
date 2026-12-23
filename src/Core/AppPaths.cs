@@ -33,6 +33,7 @@ public sealed record AppPaths(string Program, string Data, string Inbox)
     public string Think => Path.Combine(Data, "think.json");
     /// <summary>How often each tool was used with the owner's tap and without trouble.</summary>
     public string Trust => Path.Combine(Data, "trust.json");
+    public string AskFirst => Path.Combine(Data, "ask-first");
     /// <summary>Which folders the AI may look into and change. Every part reads it, only an administrator writes it.</summary>
     public string FolderRules => Path.Combine(Path.GetDirectoryName(Data)!, "folders.json");
     /// <summary>The administrator helper's own folder: which phone may sign, its log, its passing files. Windows itself and administrators only.</summary>

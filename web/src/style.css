@@ -205,3 +205,23 @@ input[type="checkbox"]:checked::after { content: ''; width: 7px; height: 12px; m
 @media (max-height: 500px) and (orientation: landscape) { .tabs button { min-height: 46px; display: flex; justify-content: center; align-items: center; gap: 8px; } .plain, .before { justify-content: start; } .monitor { display: none; } .chat { padding-bottom: calc(76px + env(safe-area-inset-bottom)); } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 @media (prefers-contrast: more) { :root { --hair: currentColor; --quiet: var(--ink); } }
+
+/* What he asked for, one by one. */
+.tasks { display: grid; gap: 10px; margin: 0 0 8px; padding: 14px 16px; }
+.tasks h2 { margin: 0; color: var(--ink); }
+.tasks ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.tasks li { display: grid; grid-template-columns: 22px 1fr auto; gap: 10px; align-items: start; padding: 7px 0; font-size: 15px; color: var(--quiet); }
+.tasks li > i { width: 14px; height: 14px; margin: 4px; border-radius: 50%; border: 2px solid var(--track); }
+.tasks li[data-state="doing"] { color: var(--ink); }
+.tasks li[data-state="doing"] > i { border-color: var(--main); border-top-color: transparent; animation: turn 1s linear infinite; }
+.tasks li[data-state="done"] { color: var(--ink); }
+.tasks li[data-state="done"] > i { border: 0; background: var(--beam); }
+.tasks li[data-state="partly"] > i, .tasks li[data-state="not found"] > i { border-color: var(--warm); }
+.tasks li[data-state="not done"] > i { border-color: var(--bad); background: var(--bad); }
+.tasks li .quiet { font-size: 13px; padding-top: 2px; }
+@keyframes turn { to { rotate: 1turn; } }
+.watched summary { color: var(--warm); }
+.watched ul { margin: 4px 0 8px; padding-left: 20px; display: grid; gap: 6px; font-size: 15px; }
+.given { flex-basis: 100%; display: grid; gap: 10px; }
+.given .main { justify-self: start; max-width: 100%; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .tasks li[data-state="doing"] > i { animation: none; border-top-color: var(--main); } }

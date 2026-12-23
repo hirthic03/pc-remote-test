@@ -37,7 +37,27 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
     /// <summary>What an answer claims too much, said to the model. Null when it fits.</summary>
     public string? Fault(string answer) => Claims(answer) is not { } much ? null
         : Done.Count == 0 && Wanted ? "Nothing was changed on the PC, and your answer says that something was. Say that it was not done, and why."
+        : Wanted && False(answer) is { } lie ? $"Your answer says that something was {lie}. That is not true.{Hint}"
         : much && Done.Count > 0 && Partly ? $"Your answer says that everything was done. That is not true.{Hint}" : null;
+
+    /// <summary>A kind of deed that the answer claims and that nobody did, such as "deleted" when only something was copied.</summary>
+    public string? False(string answer)
+    {
+        if (Done.Count == 0) return null;
+        var done = string.Join('\n', Done);
+        foreach (var sentence in Sentence().Split(answer).Where(s => Claim().IsMatch(s) && !Negated().IsMatch(s)))
+            foreach (var (word, deed) in Kinds) if (word.IsMatch(sentence) && !deed.IsMatch(done)) return word.Match(sentence).Value.ToLowerInvariant();
+        return null;
+    }
+    private static readonly (Regex Word, Regex Deed)[] Kinds = [(Gone(), Deleting()), (Restarted(), Restarting()), (Shut(), Closing()), (Installed(), Installing())];
+    [GeneratedRegex(@"\b(deleted|erased|dipadam|dibuang)\b", How)] private static partial Regex Gone();
+    [GeneratedRegex(@"^(Deleting|Changing|Running)", RegexOptions.Multiline)] private static partial Regex Deleting();
+    [GeneratedRegex(@"\b(restarted|rebooted)\b", How)] private static partial Regex Restarted();
+    [GeneratedRegex(@"^(restart|Running|start)", How | RegexOptions.Multiline)] private static partial Regex Restarting();
+    [GeneratedRegex(@"\bclosed\b", How)] private static partial Regex Shut();
+    [GeneratedRegex(@"^(Closing|Clicking|Pressing|Running|stop)", How | RegexOptions.Multiline)] private static partial Regex Closing();
+    [GeneratedRegex(@"\binstalled\b", How)] private static partial Regex Installed();
+    [GeneratedRegex(@"^(Installing|Running)", RegexOptions.Multiline)] private static partial Regex Installing();
 
     /// <summary>Said to the owner in any case, when not all of it was done. It is counted and not written by the model.</summary>
     public string? Told => Done.Count == 0 ? Wanted || Refused.Count > 0 ? "Nothing was changed on the PC." : null
@@ -51,6 +71,9 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
             if (Claim().IsMatch(sentence) && !Negated().IsMatch(sentence)) found = found == true || Whole().IsMatch(sentence);
         return found;
     }
+
+    /// <summary>Does it say that something was not done or not found?</summary>
+    public static bool Denies(string answer) => Negated().IsMatch(answer);
 
     private const RegexOptions How = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     [GeneratedRegex(@"(?<=[.!?])\s+|\n+|;\s")] private static partial Regex Sentence();

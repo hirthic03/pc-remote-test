@@ -35,6 +35,7 @@ public sealed record CodeRequest([property: JsonPropertyName("code")] string? Co
 [JsonSerializable(typeof(IReadOnlyList<ChatHead>))]
 [JsonSerializable(typeof(ChatView))]
 [JsonSerializable(typeof(SayRequest))]
+[JsonSerializable(typeof(Switch))]
 [JsonSerializable(typeof(Started))]
 [JsonSerializable(typeof(TurnEvent))]
 internal sealed partial class GatewayJson : JsonSerializerContext;
@@ -181,9 +182,10 @@ internal static class Api
     private static CookieOptions CookieRules() => new() { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, Path = "/" };
     private static void SetCookie(HttpContext http, string token) => http.Response.Cookies.Append(Sessions.Cookie, token, CookieRules());
 
-    internal static async Task<T?> ReadAsync<T>(HttpContext http, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type) where T : class
+    internal static async Task<T?> ReadAsync<T>(HttpContext http, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type, int most = MaxBody) where T : class
     {
-        if (await BodyAsync(http) is not { } body) return null;
+        if (most > MaxBody && http.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size) size.MaxRequestBodySize = most;
+        if (await BodyAsync(http, most) is not { } body) return null;
         try { return JsonSerializer.Deserialize(body, type); }
         catch (JsonException) { return null; }
     }
@@ -195,7 +197,7 @@ internal static class Api
         catch (Exception e) when (e is JsonException or FormatException or NotSupportedException) { return null; }
     }
 
-    private static async Task<byte[]?> BodyAsync(HttpContext http)
+    private static async Task<byte[]?> BodyAsync(HttpContext http, int most = MaxBody)
     {
         var buffer = new MemoryStream();
         var chunk = new byte[8192];
@@ -204,7 +206,7 @@ internal static class Api
         {
             while ((read = await http.Request.Body.ReadAsync(chunk, http.RequestAborted)) > 0)
             {
-                if (buffer.Length + read > MaxBody) return null;
+                if (buffer.Length + read > most) return null;
                 buffer.Write(chunk, 0, read);
             }
         }
