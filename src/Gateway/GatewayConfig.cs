@@ -17,6 +17,8 @@ public sealed record GatewayConfig
     /// <summary>The big model for questions that need thought: a part of its name in Atomic Chat, and the port that Atomic Chat opens for other programs on this PC.</summary>
     [JsonPropertyName("thinker")] public string Thinker { get; set; } = "DeepSeek-V4.1-Flash";
     [JsonPropertyName("thinkerPort")] public int ThinkerPort { get; set; } = 1337;
+    /// <summary>Where Model Keeper answers, the owner's program that keeps the big model up to date. The model that it made the main one is used, whatever its name.</summary>
+    [JsonPropertyName("keeperPort")] public int KeeperPort { get; set; } = 4795;
 
     /// <summary>So much of the graphics card must be free before the big model is woken. Its engine says by itself when that is still too little.</summary>
     [JsonPropertyName("thinkerNeedMiB")] public int ThinkerNeedMiB { get; set; } = 5000;
@@ -52,7 +54,7 @@ public sealed record GatewayConfig
             throw new InvalidDataException("The owner's sign-in name is missing from the settings.");
         if (Port is < 1024 or > 65535)
             throw new InvalidDataException("The port in the settings is not valid.");
-        if (ThinkerPort is < 1 or > 65535 || string.IsNullOrWhiteSpace(Thinker))
+        if (ThinkerPort is < 1 or > 65535 || KeeperPort is < 1 or > 65535 || string.IsNullOrWhiteSpace(Thinker))
             throw new InvalidDataException("The settings for the big model are not valid.");
     }
 }

@@ -165,8 +165,33 @@ public sealed class AgentTests : IDisposable
     public void Things_that_he_calls_by_number(string order, string numbered, string keptNames, string keptNumbers)
     {
         Assert.Equal(numbered, string.Join(';', Watch.ByNumber(order).Where(n => n.Noun != "laporan" || n.Numbers.Count > 1).Select(n => $"{n.Noun} {string.Join(',', n.Numbers)}")));
-        var (names, numbers) = Watch.Kept(order); Assert.Equal(keptNames, string.Join(',', names)); Assert.Equal(keptNumbers, string.Join(',', numbers));
+        var kept = Watch.Kept(order); Assert.Equal(keptNames, string.Join(',', kept.Names)); Assert.Equal(keptNumbers, string.Join(',', kept.Numbers));
     }
+
+    /// <summary>What he wants to keep, in whatever words, and what the AI then may and may not take.</summary>
+    [Theory]
+    [InlineData("Move everything from Downloads to a new folder called \"Sorted\" in Documents, but not the supplier message.", "move_items", "Downloads/supplier message.txt", "Downloads/TNB bill Nov 2026.pdf")]
+    [InlineData("Delete all weekly reports except the newest five (26 to 30).", "delete_items", "Documents/Archive/report-26.txt", "Documents/Archive/report-25.txt")]
+    [InlineData("Delete all old drafts but keep the final one", "delete_items", "Documents/offer final.docx", "Documents/offer draft 1.docx")]
+    [InlineData("Move all files in Downloads to Documents, but not the Excel files", "move_items", "Downloads/costs.xlsx", "Downloads/bill.pdf")]
+    [InlineData("Delete everything in Documents that is older than a year. Do not touch the Finance folder.", "delete_items", "Documents/Finance/old.xlsx", "Documents/old.txt")]
+    [InlineData("Copy the bills to my desktop and leave the TNB bill where it is", "copy_items", "Downloads/TNB bill Nov 2026.pdf", "Downloads/Celcom bill.pdf")]
+    [InlineData("Padam semua laporan kecuali laporan 5", "delete_items", "Documents/laporan-05.txt", "Documents/laporan-06.txt")]
+    public void What_he_wants_to_keep_is_never_touched(string message, string tool, string keep, string take)
+    {
+        var orders = Orders.Of(message); var watch = new Watch(orders.All[^1].Text, orders.Limits, [], []);
+        ToolCall Call(string item) { var a = new JsonObject { ["items"] = "C:\\Users\\Omar\\" + item.Replace('/', '\\') }; if (tool != "delete_items") a["to"] = "documents/x/"; return ToolBook.Check(tool, a); }
+        for (var i = 0; i < 3; i++) Assert.Equal(May.No, watch.On(Call(keep), []).Say);
+        var fine = watch.On(Call(take), []); Assert.True(fine.Say != May.No, fine.Why);
+    }
+
+    [Theory]
+    [InlineData("Copy my notes to the desktop, not to Downloads")] [InlineData("Move the TNB bill to Documents and keep a copy of the TNB bill in Downloads")] [InlineData("Replace \"a\" in the original notes, not in the copy")] [InlineData("do not do anything that is not on this list")] [InlineData("Copies, not the originals.")] [InlineData("Do not delete it!")] [InlineData("Make sure not to change anything else")]
+    public void And_these_words_keep_nothing_certain(string text) { var k = Watch.Kept(text); Assert.Empty(k.Names); Assert.Empty(k.Numbers); Assert.Empty(k.Words); }
+
+    /// <summary>Three scripts with three folders of results, and no spending.txt: found with the real 4B.</summary>
+    [Fact]
+    public void Who_wants_a_certain_file_gets_no_script() => Assert.Equal(May.No, new Watch("After that make a file spending.txt in Documents with the two totals.", [], [], []).On(ToolBook.Check("run_script", new JsonObject { ["about"] = "totals", ["script"] = "x" }), ["C:\\x\\Expenses 2026.xlsx"]).Say);
 
     [Fact]
     public async Task The_PC_did_it_and_not_he()

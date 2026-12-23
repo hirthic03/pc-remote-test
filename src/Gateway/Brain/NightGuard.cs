@@ -5,6 +5,7 @@ namespace PcRemote.Gateway;
 
 /// <summary>
 /// Whether the Night worker needs the graphics card. It always comes first, and not knowing counts as "it needs it".
+/// A worker that has done all its jobs needs no card, though its window is still open. As soon as its list of jobs is changed, it comes first again.
 /// The worker is only there for a time. Once its sign of life is gone or a day old, there is no worker any more: nothing waits for it, and nothing is reported as a fault.
 /// If it ever comes back, its next sign of life is enough, and it comes first again.
 /// </summary>
@@ -30,7 +31,9 @@ internal static class NightGuard
         if (v is null || now - v.ReadAt > TimeSpan.FromMinutes(1) || v.ReadAt - now > TimeSpan.FromMinutes(1)) return Unknown;
         if (v.Problem is not null || v.BeatAt is not { } beat) return Unknown;
         if (v.Note?.StartsWith("stopped", StringComparison.Ordinal) == true) return null;
-        return now - beat > TimeSpan.FromMinutes(10) ? null : "The Night worker is using the graphics card.";
+        if (now - beat > TimeSpan.FromMinutes(10)) return null;
+        if (v.Note?.StartsWith("no job waiting", StringComparison.Ordinal) != true) return "The Night worker is using the graphics card.";
+        return v.JobsAt > beat ? "The Night worker got a new job and needs the graphics card." : null;
     }
 
     /// <summary>What a restart of the PC would interrupt. Null when nothing.</summary>

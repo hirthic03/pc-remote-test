@@ -25,6 +25,7 @@ public sealed class Notices(AppPaths paths, TimeProvider time)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { /* Without the note there is nothing to say about it. */ }
         try { if (Path.GetPathRoot(Path.GetFullPath(paths.Data)) is { } root && new DriveInfo(root) is { IsReady: true } d && d.TotalSize > Tight * 4 && d.AvailableFreeSpace < Tight) list.Add($"The disk {root.TrimEnd('\\', '/')} is nearly full. When it is full, PC Remote cannot write its log and stops doing things."); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { /* The page shows the disks as well. */ }
+        if (ModelNews.Notice(paths, now) is { } news) list.Add(news);
         return list;
     }
 

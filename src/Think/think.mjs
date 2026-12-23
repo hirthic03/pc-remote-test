@@ -95,15 +95,20 @@ let build, awake, waking;
 const wired = wireAtomicEngine({ layout, platform, env: process.env, facts, build: async () => build, settings: () => ({ timeout: 900 }), trustedHosts: [], log: (level, m) => { if (level !== 'info') console.error(m); },
   emit: (name) => { if (name === 'session:died') { awake = undefined; say({ state: 'asleep', why: 'The engine of DeepSeek ended by itself.' }); } } });
 
-/** Which models could be woken, the newest first: what the owner fetched last is what he wants to use. */
+/** The model that the owner's Model Keeper made the main one, because it won the test against the one before. Null without that program. */
+async function main() {
+  const at = value('--main') ?? (process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Model Keeper', 'data', 'active-model.json'));
+  try { const { model } = JSON.parse(await readFile(at, 'utf8')); return typeof model === 'string' ? model : null; } catch { return null; }
+}
+/** Which models could be woken: first the main one, whatever its name, then the newest. What the owner fetched last is what he wants to use. */
 async function able(want) {
-  const fits = (await wired.registry.list()).filter((e) => want.split('|').some((w) => e.id.includes(w.trim())));
+  const best = await main(), fits = (await wired.registry.list()).filter((e) => e.id === best || want.split('|').some((w) => e.id.includes(w.trim())));
   if (!fits.length) throw new Known('model', `No model with "${want}" in its name was found in Atomic Chat's folder.`);
   const complete = (await wired.check({})).models.map((m) => m.id);
   const all = [];
   for (const e of fits) if (complete.includes(e.id)) all.push([e.id, (await stat(join(e.dir, 'model.yml'))).mtimeMs]);
   if (!all.length) throw new Known('model', `The files of ${fits[0].id.split('/').at(-1)} are not complete, or this engine cannot run it.`);
-  return all.sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  return all.sort((a, b) => (b[0] === best) - (a[0] === best) || b[1] - a[1]).map(([id]) => id);
 }
 
 async function wake(want) {

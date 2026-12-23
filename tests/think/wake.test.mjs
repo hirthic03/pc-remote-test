@@ -23,7 +23,7 @@ function stage(options = {}, script = {}) {
   const set = (s) => writeFileSync(orders, JSON.stringify(s));
   set({ rules: [{ if: 'total', say: 'The total is RM 5,340. ✓' }], ...script });
   const start = () => {
-    const p = spawn(process.execPath, ['src/Think/dist/think.mjs', '--from', home, '--own', own, '--smi', smi], { env: { ...process.env, FAKE_MAYA: orders }, stdio: 'pipe' });
+    const p = spawn(process.execPath, ['src/Think/dist/think.mjs', '--from', home, '--own', own, '--smi', smi, '--main', join(dir, 'main.json')], { env: { ...process.env, FAKE_MAYA: orders }, stdio: 'pipe' });
     open.push(p);
     const said = [], waits = []; let err = '';
     p.stderr.on('data', (b) => err += b);
@@ -69,6 +69,15 @@ test('takes the newest complete DeepSeek, and the older one when the newest is s
   const whole = stage({ models: two }).start(); assert.match((await whole.wake()).model, /v2-Q2_K-Fast$/);
   const half = stage({ models: two, cut: [two[1]] }).start(); assert.match((await half.wake()).model, /RCO-IQ2_XXS$/);
   const pinned = stage({ models: two }).start(); assert.match((await pinned.wake('RCO-IQ2_XXS')).model, /RCO-IQ2_XXS$/);
+});
+
+test('the one that Model Keeper made the main one comes first, also with a name that nobody knew before', async () => {
+  const [old, fast, next] = ['DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO-IQ2_XXS', 'DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO-v2-Q2_K-Fast', 'DeepSeek-V5-Flash-0110-Uncensored-GSQ-RCO-Q2_K-Fast'];
+  const s = stage({ models: [old, fast, next] }), main = (t) => writeFileSync(join(s.dir, 'main.json'), t), woken = async () => { const h = s.start(); await h.until('asleep'); const a = await h.wake(); h.p.stdin.end(); await h.gone; return a.model?.split('/')[1]; };
+  const newest = await woken();
+  assert.notEqual(newest, next, 'without a word from it all is as before');
+  for (const m of [old, fast, next]) { main(JSON.stringify({ model: 'AtomicChat/' + m })); assert.equal(await woken(), m); }
+  for (const bad of ['{"model":', '{"model":7}', '[]', 'null', JSON.stringify({ model: 'AtomicChat/gone' })]) { main(bad); assert.equal(await woken(), newest); }
 });
 
 test('says in plain words why it cannot', async () => {

@@ -8,7 +8,7 @@ namespace PcRemote.Gateway;
 /// Else PC Remote wakes it itself, through the helper in his session, and lets it sleep again when it was not needed for a while.
 /// The graphics card holds one big model at a time, so the quick AI leaves the card to it. Whatever else uses the card goes first.
 /// </summary>
-public sealed class DeepSeek(AtomicChat app, GatewayConfig config, AppPaths paths, IMachine machine, TimeProvider time) : IThinker
+public sealed class DeepSeek(AtomicChat app, GatewayConfig config, AppPaths paths, IMachine machine, TimeProvider time, ModelNews? news = null) : IThinker
 {
     private const string Absent = "DeepSeek can only be woken while you are signed in to Windows on the PC. Open the screen of the PC here in the app and sign in.";
     /// <summary>How long it stays awake without a sign from here. Asked again and again while it is needed.</summary>
@@ -79,6 +79,7 @@ public sealed class DeepSeek(AtomicChat app, GatewayConfig config, AppPaths path
     /// <summary>The quick AI moves from the graphics card to the processor. It goes on answering meanwhile.</summary>
     private async Task MakeRoomAsync(CancellationToken stop)
     {
+        if (news is not null) await news.LendAsync(Lease, stop);
         try { await Pipe.AskAsync(paths.Pipe("brain"), "lend-card", new JsonObject { ["seconds"] = (int)Lease.TotalSeconds }, TimeSpan.FromSeconds(20), "", stop); }
         catch (PipeException) { /* No quick AI, so it holds no card. */ }
     }
@@ -101,6 +102,7 @@ public sealed class DeepSeek(AtomicChat app, GatewayConfig config, AppPaths path
 
     public async Task KeepAsync(TimeSpan time, CancellationToken stop)
     {
+        if (news is not null) await news.LendAsync(time, stop);
         try { await HandsAsync("deep-state", Want(time), stop); await Pipe.AskAsync(paths.Pipe("brain"), "lend-card", new JsonObject { ["seconds"] = (int)time.TotalSeconds }, TimeSpan.FromSeconds(20), "", stop); }
         catch (PipeException) { /* Without the helper it sleeps anyway. */ }
     }
@@ -108,6 +110,7 @@ public sealed class DeepSeek(AtomicChat app, GatewayConfig config, AppPaths path
     public async Task SleepAsync(CancellationToken stop)
     {
         try { await HandsAsync("deep-sleep", [], stop); } catch (PipeException) { /* Without the helper it sleeps anyway. */ }
+        if (news is not null) await news.LendAsync(TimeSpan.Zero, stop);
         try { await Pipe.AskAsync(paths.Pipe("brain"), "lend-card", new JsonObject { ["seconds"] = 0 }, TimeSpan.FromSeconds(20), "", stop); } catch (PipeException) { /* No quick AI. */ }
     }
 }

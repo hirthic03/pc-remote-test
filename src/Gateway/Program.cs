@@ -123,7 +123,7 @@ internal static class GatewayHost
             .AddSingleton<PhoneStore>().AddSingleton<SetupCode>().AddSingleton<Sessions>().AddSingleton<Passkeys>()
             .AddSingleton<ClosedSign>().AddSingleton<SetupTicket>().AddSingleton<MoveTicket>().AddSingleton<TailnetBook>().AddSingleton<Telemetry>()
             .AddSingleton<Door>()
-            .AddSingleton<ChatStore>().AddSingleton<ILanes, Lanes>().AddSingleton<Talker>().AddSingleton<IToolbox, Toolbox>().AddSingleton<AtomicChat>().AddSingleton<IThinker, DeepSeek>().AddSingleton<Thoughts>().AddHostedService(p => p.GetRequiredService<Thoughts>()).AddSingleton<Approvals>().AddSingleton<Trust>().AddSingleton<Undoer>().AddSingleton<Doer>().AddSingleton<Recipes>().AddSingleton<Pictures>().AddSingleton<Notices>().AddSingleton<Alerts>().AddHostedService<AlertWatch>().AddSingleton<IWorker, Agent>().AddSingleton<Turns>().AddSingleton<LiveLink>();
+            .AddSingleton<ChatStore>().AddSingleton<ILanes, Lanes>().AddSingleton<Talker>().AddSingleton<IToolbox, Toolbox>().AddSingleton<ModelNews>().AddHostedService(p => p.GetRequiredService<ModelNews>()).AddSingleton<AtomicChat>().AddSingleton<IThinker, DeepSeek>().AddSingleton<Thoughts>().AddHostedService(p => p.GetRequiredService<Thoughts>()).AddSingleton<Approvals>().AddSingleton<Trust>().AddSingleton<Undoer>().AddSingleton<Doer>().AddSingleton<Recipes>().AddSingleton<Pictures>().AddSingleton<Notices>().AddSingleton<Alerts>().AddHostedService<AlertWatch>().AddSingleton<IWorker, Agent>().AddSingleton<Turns>().AddSingleton<LiveLink>();
         change?.Invoke(builder);
         var app = builder.Build();
         app.UseMiddleware<Door>();

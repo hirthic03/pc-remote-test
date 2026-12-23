@@ -32,6 +32,14 @@ internal static partial class Wishes
     [GeneratedRegex(@"\b(?:files?|documents?|notes?|letters?|lists?|reports?|summar(?:y|ies)|tables?|sheets?|workbooks?|emails?|drafts?|texts?|readme|index|fail|dokumen|surat|senarai|nota|laporan|jadual)\b|கோப்பு(?!றை)|கடிதம்", How)] private static partial Regex Papers();
     [GeneratedRegex(@"\b(?:write|draft|note(?: down)?|jot|record|log|compose|tulis\w*|karang\w*|catat\w*)\b|எழுது|எழுதி", How)] private static partial Regex Writing();
 
+    /// <summary>The word of doing in an order: "Delete" in "Then delete report 3".</summary>
+    public static string Verb(string text)
+    {
+        var free = Orders.Mask(text);
+        var first = Book.Where(b => (b.Kind & (Wish.Change | Wish.Give | Wish.Look)) != 0).Select(b => b.Words.Match(free)).Where(m => m.Success).OrderBy(m => m.Index).FirstOrDefault();
+        return first is null ? "" : char.ToUpperInvariant(first.Value[0]) + first.Value[1..];
+    }
+
     /// <summary>What he says must not happen.</summary>
     public static Wish Forbidden(string text)
     {

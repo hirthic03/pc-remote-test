@@ -10,25 +10,36 @@ namespace PcRemote.Core;
 /// </remarks>
 public sealed class HeartbeatWatch(string path)
 {
-    private DateTime? _written;
+    private DateTime? _written, _jobs;
     private NightStatus? _status;
+
+    /// <summary>When the heartbeat and the list of jobs were written, from the folder listing alone.</summary>
+    private (DateTime? Beat, DateTime? Jobs) Listed()
+    {
+        var folder = new DirectoryInfo(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        return (folder.EnumerateFiles(Path.GetFileName(path)).FirstOrDefault()?.LastWriteTimeUtc, folder.EnumerateFiles("JOBS.json").FirstOrDefault()?.LastWriteTimeUtc);
+    }
+
+    /// <summary>Whether something was written since the last look. So a new job is known within moments.</summary>
+    public bool News()
+    {
+        try { return Listed() != (_written, _jobs); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return _written is not null; }
+    }
 
     public NightStatus Look(DateTimeOffset now)
     {
-        DateTime? written;
-        try
-        {
-            written = new DirectoryInfo(Path.GetDirectoryName(Path.GetFullPath(path))!).EnumerateFiles(Path.GetFileName(path)).FirstOrDefault()?.LastWriteTimeUtc;
-        }
-        catch (DirectoryNotFoundException) { written = null; }
+        DateTime? written, jobs;
+        try { (written, jobs) = Listed(); }
+        catch (DirectoryNotFoundException) { (written, jobs) = (null, null); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return new NightStatus { ReadAt = now, Problem = "The folder of the heartbeat could not be read just now." };
         }
-        if (written is null) return new NightStatus { ReadAt = now, Problem = NightStatus.NoFile };
-        if (_status is null || _status.Problem is not null || written != _written) _status = Read(now);
-        _written = written;
-        return _status with { ReadAt = now };
+        if (written is not null && (_status is null || _status.Problem is not null || written != _written)) _status = Read(now);
+        (_written, _jobs) = (written, jobs);
+        if (written is null) { _status = null; return new NightStatus { ReadAt = now, Problem = NightStatus.NoFile }; }
+        return _status! with { ReadAt = now, JobsAt = jobs is { } j ? new DateTimeOffset(j, TimeSpan.Zero) : null };
     }
 
     private NightStatus Read(DateTimeOffset now)

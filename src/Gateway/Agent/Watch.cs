@@ -80,7 +80,7 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
         if (_carried.Contains(Key(call))) return new Verdict(May.No, "It is done already.", "That was done already, and once is what he asked for. Go on with what is still missing, or use answer.");
 
         // He wants a certain file, or something done to his files. A script works on copies and puts what it makes into a folder of its own, so that would be something else.
-        if (name == "run_script" && !_asked.HasFlag(Wish.Script) && (Into().Matches(order).SelectMany(m => Names(m.Groups["n"].Value)).FirstOrDefault(Path.HasExtension) is { } wanted ? $"write {wanted}" : (_asked & (Wish.Delete | Wish.Move | Wish.Copy | Wish.Folder)) != 0 ? Wishes.SayAll(_asked) : null) is { } instead)
+        if (name == "run_script" && !_asked.HasFlag(Wish.Script) && (Into().Matches(order).SelectMany(m => Names(m.Groups["n"].Value)).FirstOrDefault(Path.HasExtension) is { } wanted || _asked.HasFlag(Wish.Write) && (wanted = Names(order).FirstOrDefault(n => Path.HasExtension(n) && !known.Any(k => Same(Leaf(k), n)))) is not null ? $"write {wanted}" : (_asked & (Wish.Delete | Wish.Move | Wish.Copy | Wish.Folder)) != 0 ? Wishes.SayAll(_asked) : null) is { } instead)
             return new Verdict(May.No, $"You asked to {instead}. A script cannot do that.", $"He asked to {instead}. A script cannot do that: it works on copies. Read what you need, and use the tools for changing files.");
         // "Rename notes.txt" is about the name of the file. Its words stay as they are.
         if (name is "edit_file" or "add_to_file" or "write_file" && NewName().IsMatch(order) && (_asked & ~(Wish.Move | Wish.Edit)) == 0) return new Verdict(May.No, "You asked for a new name, not for other words in the file.", "He wants the file to have a new name. Its words stay as they are. Use move_items, with the new name in \"to\".");
@@ -220,22 +220,66 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
         return false;
     }
 
-    /// <summary>What he wants to keep out of it: "but keep report-29.txt", "except 29", "not the final one.docx".</summary>
-    internal static (List<string> Names, List<long> Numbers) Kept(string text)
+    /// <summary>What he wants to keep out of it: "but keep report-29.txt", "except 29", "but not the supplier message", "except the newest five (26 to 30)".</summary>
+    /// <param name="Words">Each one is a thing that he names by some words, such as "supplier message".</param>
+    internal sealed record Keep(List<string> Names, List<long> Numbers, List<List<string>> Words);
+
+    internal static Keep Kept(string text)
     {
-        var (names, numbers) = (new List<string>(), new List<long>());
+        var all = new Keep([], [], []);
         var free = Orders.Mask(text);
         foreach (Match m in KeepOut().Matches(free))
         {
-            names.AddRange(Names(text.Substring(m.Groups["r"].Index, m.Groups["r"].Length)));
-            if (AnyNumber().Match(m.Groups["r"].Value) is { Success: true, Index: < 24 } n && !HowMany().IsMatch(m.Groups["r"].Value[..n.Index])) numbers.AddRange(AnyNumber().Matches(m.Groups["r"].Value).Select(x => long.TryParse(x.Value, out var v) ? v : -1));
+            var said = text.Substring(m.Groups["r"].Index, m.Groups["r"].Length);
+            // "Keep a copy in Documents" is a wish and no limit.
+            if (KeepsCopy().IsMatch(said)) continue;
+            var names = Names(said);
+            all.Names.AddRange(names);
+            foreach (var n in names) said = said.Replace(n, " ", StringComparison.OrdinalIgnoreCase);
+            // "The newest five (26 to 30)": which ones they are stands in the brackets. "The last 5" and "3 files" only say how many.
+            var which = Brackets().Match(said) is { Success: true } b && b.Value.Any(char.IsAsciiDigit) ? b.Value : HowMany().IsMatch(said) || Count().IsMatch(said) ? "" : said;
+            all.Numbers.AddRange(Spread(which));
+            foreach (var part in Between().Split(Brackets().Replace(said, " ")))
+            {
+                // "Except report 5": the number says which one, and the word alone would mean all of them.
+                if (part.Any(char.IsAsciiDigit)) continue;
+                var words = WordsOf().Matches(Rest().Split(part.Trim())[0]).Select(w => w.Value).Where(w => w.Length > 2 && !w.All(char.IsAsciiDigit) && !AgentPrompts.IsSmallWord(w) && !Idle().IsMatch(w)).ToList();
+                if (words.Any(w => w.Length > 3 || w.Any(char.IsUpper))) all.Words.Add(words);
+            }
         }
-        return (names, numbers);
+        return all;
     }
+
+    /// <summary>"26 to 30" are five numbers.</summary>
+    private static List<long> Spread(string list)
+    {
+        var numbers = new List<long>(); long? from = null; var range = false;
+        foreach (Match n in NumberOrTo().Matches(list))
+        {
+            if (!long.TryParse(n.Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var v)) { range = true; continue; }
+            if (range && from is { } f && v > f && v - f <= 500) for (var i = f + 1; i < v; i++) numbers.Add(i);
+            numbers.Add(v); (from, range) = (v, false);
+        }
+        return numbers;
+    }
+
+    /// <summary>Does this name fit words such as "supplier message", "Excel files" or "the final one"?</summary>
+    private static bool Fits(string leaf, List<string> words)
+    {
+        var end = Path.GetExtension(leaf).ToLowerInvariant();
+        return words.All(w => leaf.Contains(w, StringComparison.OrdinalIgnoreCase) || w.Length > 4 && w.EndsWith('s') && leaf.Contains(w[..^1], StringComparison.OrdinalIgnoreCase) || w.ToLowerInvariant() switch
+        {
+            "excel" or "workbook" or "workbooks" or "spreadsheet" or "spreadsheets" => end is ".xlsx" or ".xls" or ".csv" or ".xlsm", "word" => end is ".docx" or ".doc", "pdf" or "pdfs" => end == ".pdf", "text" => end is ".txt" or ".md",
+            "photo" or "photos" or "picture" or "pictures" or "image" or "images" or "gambar" => end is ".jpg" or ".jpeg" or ".png" or ".heic" or ".gif" or ".webp", "video" or "videos" => end is ".mp4" or ".mov" or ".mkv", "zip" or "zips" => end is ".zip" or ".7z" or ".rar", _ => false,
+        });
+    }
+
     private static List<long> NumbersIn(string leaf) => [.. AnyNumber().Matches(leaf).Where(m => m.Length <= 9).Select(m => long.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture))];
     private readonly List<Numbered> _numbered = ByNumber(order);
-    private readonly (List<string> Names, List<long> Numbers) _kept = Kept(order);
-    private bool Spared(string leaf) => _kept.Names.Any(n => Same(leaf, n)) || _kept.Numbers.Count > 0 && _numbered.Count > 0 && NumbersIn(leaf).Intersect(_kept.Numbers).Any() && !NumbersIn(leaf).Intersect(_numbered.SelectMany(n => n.Numbers).Except(_kept.Numbers)).Any();
+    private readonly Keep _kept = Kept(string.Join(". ", limits.Append(order)));
+    private bool Spared(string leaf) => _kept.Names.Any(n => Same(leaf, n)) || _kept.Words.Any(w => Fits(leaf, w)) || _kept.Numbers.Count > 0 && NumbersIn(leaf).Intersect(_kept.Numbers).Any() && !NumbersIn(leaf).Intersect(_numbered.SelectMany(n => n.Numbers).Except(_kept.Numbers)).Any();
+    /// <summary>The thing itself, or a folder that it lies in: "do not touch the Finance folder".</summary>
+    private bool SparedAt(string path) => Spared(Leaf(path)) || path.Split('/', '\\').SkipLast(1).Any(f => _kept.Words.Any(w => f.Equals(string.Join(' ', w), StringComparison.OrdinalIgnoreCase)));
     /// <summary>The things among those that were found which carry one of his numbers and the word he used for them.</summary>
     private List<string> Meant(IEnumerable<string> known) => [.. known.Select(Leaf).Distinct(StringComparer.OrdinalIgnoreCase).Where(k => !Spared(k) && _numbered.Any(n => k.Contains(n.Noun, StringComparison.OrdinalIgnoreCase) && NumbersIn(k).Intersect(n.Numbers).Any()))];
 
@@ -246,7 +290,7 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
     private Verdict? WrongNumber(ToolCall call, IReadOnlyCollection<string> known)
     {
         var taken = Targets(call).Select(Leaf).ToList();
-        if (taken.Where(Spared).ToList() is { Count: > 0 } spared) return new Verdict(May.No, $"You want to keep “{spared[0]}”.", $"He wants to keep \"{spared[0]}\". Leave it out and do only the others.");
+        if (Targets(call).Where(SparedAt).Select(Leaf).ToList() is { Count: > 0 } spared) return new Verdict(May.No, $"You want to keep “{spared[0]}”.", $"He wants to keep \"{spared[0]}\". Leave it out and do only the others.");
         if (_numbered.Count == 0) return null;
         var his = string.Join(", ", _numbered.Select(n => $"{n.Noun} {string.Join(", ", n.Numbers.Take(8))}"));
         var right = Meant(known) is { Count: > 0 } names ? $" He means: {string.Join(", ", names.Take(20))}." : " Look for the names that hold these numbers.";
@@ -367,6 +411,15 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
     [GeneratedRegex(@"^(?:file|folder|document|number|item|entry|result|point|option|thing|photo|picture|fail|dokumen|nombor|gambar|perkara)$", How)] private static partial Regex AnyThing();
     [GeneratedRegex(@"\d{1,6}|to|until|till|through|hingga|sampai|-|–", How)] private static partial Regex NumberOrTo();
     [GeneratedRegex(@"\d+")] private static partial Regex AnyNumber();
+    [GeneratedRegex(@"\([^)\n]{1,200}\)")] private static partial Regex Brackets();
+    [GeneratedRegex(@"^\s*(?:the\s+|my\s+)?\d+\s+\p{L}{3,}", How)] private static partial Regex Count();
+    [GeneratedRegex(@"^\s*(?:me\s+)?(?:a|one|another|the)?\s*(?:cop(?:y|ies)|backups?|salinan|record|note|list|eye)\b", How)] private static partial Regex KeepsCopy();
+    [GeneratedRegex(@"\s*(?:,|;|\band\b|\bor\b|\bdan\b|\batau\b|&)\s*", How)] private static partial Regex Between();
+    /// <summary>From here on it is no longer the name of the thing: "the TNB bill where it is".</summary>
+    [GeneratedRegex(@"\s+(?:in|from|on|at|where|as|for|to|into|because|since|it|is|are|which|that|alone|untouched|there|please|di|dalam|daripada|kerana|untuk)\b", How)] private static partial Regex Rest();
+    [GeneratedRegex(@"[\p{L}\p{M}\d][\p{L}\p{M}\d_-]*")] private static partial Regex WordsOf();
+    /// <summary>Words that name no certain thing.</summary>
+    [GeneratedRegex(@"^(?:anything|everything|nothing|something|others?|rest|else|files?|folders?|documents?|things?|ones?|originals?|cop(?:y|ies)|away|out|open|there|more|newest|oldest|latest|last|first|only|same|list|desktop|downloads?|pictures|music|videos|page|now|yet|just|also|even|really|necessary|needed|necessarily|sure|delete|move|copy|rename|change|touch|remove|open|write|apa-apa|fail|dokumen|yang|lain|semua|asal|four|five|six|seven|eight|nine|ten|two|three)$", How)] private static partial Regex Idle();
     [GeneratedRegex(@"\b(?:first|last|top|newest|oldest|latest|at least|only|pertama|terakhir)\b", How)] private static partial Regex HowMany();
     [GeneratedRegex(@"\b(?:keep|leave|except(?:\s+for)?|excluding|apart\s+from|other\s+than|besides|but\s+not|and\s+not|not|spare|(?:do\s+not|don['’]?t|never)\s+(?:delete|remove|touch|move|copy|change|rename)|kecuali|kekalkan|jangan\s+(?:padam|buang|sentuh|alih\w*|pindah\w*|ubah|salin))\s+(?<r>[^.;!?\n]{1,160})", How)] private static partial Regex KeepOut();
     /// <summary>He leaves it open which of the things he named is meant.</summary>

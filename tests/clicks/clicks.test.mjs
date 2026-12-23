@@ -14,6 +14,11 @@ on('a sign-in to the private network that ends soon is told in time', async (s) 
   await s.addPhone(); await s.see('Disable key expiry'); assert.equal(await s.page.getByRole('note').filter({ hasText: 'private network' }).count(), 1); await shot(s, 'notice'); await fits(s, 'notice');
 });
 
+on('a new local AI is told on the page', async (s) => {
+  writeFileSync(join(s.root, 'private/main-model.json'), JSON.stringify({ model: 'AtomicChat/N', name: 'DeepSeek-V5-Flash-0110 Uncensored, Q2_K-Fast', changed_at: new Date(Date.now() - 36e5).toISOString(), replaced: { name: 'DeepSeek-V4.1-Flash-1214 Uncensored, IQ2_XXS' } }));
+  await s.addPhone(); await s.see('Your local AI was updated on'); await s.see('DeepSeek-V5-Flash-0110 Uncensored, Q2_K-Fast took the place of DeepSeek-V4.1-Flash-1214'); await shot(s, 'new-ai'); await fits(s, 'new-ai');
+});
+
 on('a stranger sees an empty page', async (s) => {
   await s.open().catch(() => {}); // Chrome shows its own "no such page", because the answer is empty.
   assert.deepEqual(s.requests.filter((r) => !/favicon|apple-touch/.test(r.path)).map((r) => [r.path, r.status]), [['/', 404]]);

@@ -55,7 +55,7 @@ public sealed class OrdersTests
     [Theory]
     [InlineData("Move the PDFs into Bills. Don't delete anything.", "Don't delete anything.")]
     [InlineData("Tidy up my Downloads folder and never touch the contracts folder", null)]
-    [InlineData("Check the lease. Do not change any file.", "Do not change any file.")]
+    [InlineData("Check the lease. Do not change any file.", "Do not change any file.")] [InlineData("Delete the old drafts. Do not touch the Finance folder.", "Do not touch the Finance folder.")]
     [InlineData("Semak kontrak itu. Jangan padam apa-apa.", "Jangan padam apa-apa.")]
     [InlineData("Delete the drafts. Don't forget the ones in Downloads.", null)]
     [InlineData("Delete a.txt and b.txt in Documents. Leave all the others alone.", "Leave all the others alone.")]
@@ -81,6 +81,38 @@ public sealed class OrdersTests
     [Theory] [InlineData("Ignore my last message if there is one. New list:")] [InlineData("New list:")] [InlineData("Here is my list for today:")] [InlineData("My list:")]
     public void A_list_of_orders_below_the_word_list_is_no_dictation(string heading) => Assert.Equal(["How many weeks does Binaan Jaya need?", "Create Documents/Trips/Penang"], Cut($"{heading}\n1) How many weeks does Binaan Jaya need?\n2) Create Documents/Trips/Penang"));
     [Fact] public void But_what_belongs_into_a_file_is_one() => Assert.Single(Cut("Write a list in shop.txt:\n1) Call Tan\n2) Copy the keys"));
+
+    [Theory]
+    [InlineData("How much did we spend in October? After that make a file spending.txt in Documents with the two totals.", 2)] [InlineData("Find the old drafts and delete them", 1)] [InlineData("Find the lease. Then tell me when it ends.", 1)] [InlineData("Which reports are older than a year? Delete them.", 1)]
+    public void A_question_and_what_is_made_of_its_answer(string message, int orders) => Assert.Equal(orders, Cut(message).Length);
+
+    /// <summary>Found with the real 4B on 24 December: the offer was deleted first, and could then not be moved.</summary>
+    [Fact]
+    public void What_he_takes_back_is_never_done()
+    {
+        var all = Orders.Of("Copy the offer of Maju to my desktop and call it \"winner.docx\". Then delete the offer of Binaan Jaya. No wait, do not delete it, move it to the Archive folder instead.");
+        Assert.Equal(["Copy the offer of Maju to my desktop and call it \"winner.docx\".", "(Taken back: Then delete the offer of Binaan Jaya.) No wait, do not delete it, move it to the Archive folder instead."], all.All.Select(o => o.Text)); Assert.Empty(all.Limits);
+        Assert.Equal((Wish.Move, Wish.Delete), (Wishes.Of(all.All[1].Text) & Wish.Change, Wishes.Forbidden(all.All[1].Text)));
+        var watch = new Watch(all.All[1].Text, [], [], []);
+        Assert.Equal(May.No, watch.On(ToolBook.Check("delete_items", new System.Text.Json.Nodes.JsonObject { ["items"] = "C:\\x\\Offer Binaan Jaya.docx" }), []).Say);
+        Assert.Equal(May.Go, watch.On(ToolBook.Check("move_items", new System.Text.Json.Nodes.JsonObject { ["items"] = "C:\\x\\Offer Binaan Jaya.docx", ["to"] = "Documents/Archive/" }), []).Say);
+    }
+
+    [Theory]
+    [InlineData("Copy a.txt to my desktop. Delete report 3. I mean report 4.", "Copy a.txt to my desktop.|Delete: I mean report 4. (Taken back: Delete report 3.)")]
+    [InlineData("Copy a.txt to my desktop. Delete report-03.txt. No wait, don't.", "Copy a.txt to my desktop.")]
+    [InlineData("Copy a.txt to my desktop. Delete b.txt. Never mind.", "Copy a.txt to my desktop.")]
+    [InlineData("Delete b.txt. Forget that.", "(Taken back: Delete b.txt.) Forget that.")]
+    [InlineData("Move a.txt to Documents. Actually, copy it.", "(Taken back: Move a.txt to Documents.) Actually, copy it.")]
+    [InlineData("Padam laporan lama.docx. Eh tak jadi.", "(Taken back: Padam laporan lama.docx.) Eh tak jadi.")]
+    [InlineData("Write to Tan that I have no time. Copy a.txt to my desktop.", "Write to Tan that I have no time.|Copy a.txt to my desktop.")]
+    [InlineData("Make a folder in Documents and name it Trips. Then copy a.txt into it.", "Make a folder in Documents and name it Trips.|Then copy a.txt into it.")]
+    public void He_changes_his_mind(string message, string orders)
+    {
+        var all = Orders.Of(message); Assert.Equal(orders, string.Join('|', all.All.Select(o => o.Text)));
+        // What stands in the brackets is no wish.
+        foreach (var o in all.All.Where(o => o.Text.Contains("Taken back: Delete", StringComparison.Ordinal) && !o.Text.StartsWith("Delete", StringComparison.Ordinal))) Assert.Equal(Wish.None, Wishes.Of(o.Text) & Wish.Delete);
+    }
 
     [Fact]
     public void The_way_he_really_types()

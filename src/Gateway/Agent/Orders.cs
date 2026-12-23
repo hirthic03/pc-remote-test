@@ -24,6 +24,7 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
         var limits = new List<string>();
         // "Tell me:" with a list below it: every line of the list is one thing to tell.
         (int At, string Text, int Below)? head = null;
+        string? gone = null;
         foreach (var block in Blocks(text))
         {
             if (block.Fixed) { Attach(parts, block.Text, "\n"); head = null; continue; }
@@ -31,6 +32,21 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
             var first = true;
             foreach (var sentence in Sentences(block.Text))
             {
+                // "Delete the offer. No wait, do not delete it, move it to the Archive instead." What he takes back is not done first and mended afterwards.
+                if (parts.Count > 0 && Correction().IsMatch(sentence))
+                {
+                    var before = parts[^1];
+                    parts.RemoveAt(parts.Count - 1);
+                    var old = before.Text.Replace("(", "", StringComparison.Ordinal).Replace(")", "", StringComparison.Ordinal).ReplaceLineEndings(" ").Trim();
+                    // In brackets it is seen by the AI and by no rule: nothing in there counts as a wish.
+                    var back = $"(Taken back: {(old.Length > 250 ? old[..250] : old)})";
+                    // "Delete report 3. I mean report 4."
+                    if (Means().IsMatch(sentence) && (Wishes.Of(sentence) & Wish.Change) == 0 && Wishes.Verb(before.Text) is { Length: > 0 } verb) parts.Add(($"{verb}: {sentence} {back}", before.Listed));
+                    else if ((Wishes.Of(sentence) & ~Wish.Talk) != 0) parts.Add(($"{back} {sentence}", before.Listed));
+                    else gone = $"{back} {sentence}";
+                    (first, head) = (false, null);
+                    continue;
+                }
                 if (Forbids(sentence)) { limits.Add(sentence); first = false; continue; }
                 foreach (var piece in Pieces(sentence))
                 {
@@ -54,7 +70,7 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
         var context = Join(parts);
         // Words before the first order, such as "Hi, please do these:", belong to nobody. They are kept with the first one only when they say something.
         var all = parts.Select(p => p.Text.Trim()).Where(p => p.Any(char.IsLetterOrDigit)).ToList();
-        if (all.Count == 0) all = [text];
+        if (all.Count == 0) all = [gone ?? text];
         var over = all.Count > Most;
         return new Orders([.. all.Take(Most).Select((t, i) => new Order(i + 1, t))], limits, over, context);
     }
@@ -90,7 +106,9 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
             // "Look into my bank window and press Pay": it is pressed in that window or not at all.
             if ((first & Wish.Look) != 0 && (first & Wish.Change & ~Wish.Open) == 0 && (second & Wish.Click) != 0 && AgentPrompts.SpeaksOfScreen(a.Text) && Watch.Spoken(b.Text).Count == 0) { parts[i] = (a.Text + " and " + b.Text, false); parts.RemoveAt(i + 1); i--; continue; }
             // He looks something up, and then says what for.
-            if ((looks || opens) && (Back().IsMatch(b.Text) || looks && (second & Wish.Change) == 0 && Tells().IsMatch(b.Text) && !Tells().IsMatch(a.Text)) && !(opens && (second & Wish.Change) != 0)) { parts[i] = (a.Text + " and " + b.Text, false); parts.RemoveAt(i + 1); i--; }
+            // "How much did we spend? After that make a file with it": a question and an order are two things, and the answer of the first one is there for the second.
+            if (a.Text.TrimEnd().EndsWith('?') && (second & Wish.Change) != 0 && Then().IsMatch(b.Text)) continue;
+            if ((looks || opens) && (Back().IsMatch(Then().Replace(b.Text, "")) || looks && (second & Wish.Change) == 0 && Tells().IsMatch(b.Text) && !Tells().IsMatch(a.Text)) && !(opens && (second & Wish.Change) != 0)) { parts[i] = (a.Text + " and " + b.Text, false); parts.RemoveAt(i + 1); i--; }
         }
         return context;
     }
@@ -100,8 +118,10 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
 
     /// <summary>"Leave all the others alone": only what he named, and nothing more.</summary>
     [GeneratedRegex(@"^(?:(?:and|but|please|just|tapi)\s+)*(?:(?:leave|keep)\s+(?:all\s+)?(?:of\s+)?(?:(?:the|my|any)\s+)?(?:others?|rest|other\s+\p{L}+|everything else|anything else)\s*(?:alone|as\s+(?:they|it)\s+(?:are|is)|untouched|there|where\s+(?:they|it)\s+(?:are|is))?|(?:and\s+)?nothing (?:else|more)|only (?:that|these|those|this)|(?:do not|don['’]?t|dont|never|jangan)\s+(?:touch|change|move|delete|remove|open|copy|rename|sentuh|usik|kacau|padam|ubah|pindah\w*)\s+(?:(?:any|all|of|the|my)\s+)*(?:others?|rest|other\s+(?:files?|ones?|things?|folders?|reports?)|yang lain|fail lain)|(?:and )?only these|biarkan yang lain(?:\s+\p{L}+){0,3}|itu sahaja|itu saja)[.! ]*$", How)] private static partial Regex Rest();
+    /// <summary>"Do not touch the Finance folder."</summary>
+    [GeneratedRegex(@"\b(?:touch|change|alter|modify|use|sentuh|usik|kacau|ubah)\b", How)] private static partial Regex TouchNot();
     /// <summary>A whole sentence that says what must not happen: "Don't delete anything."</summary>
-    private static bool Forbids(string s) => Rest().IsMatch(s) || Never().IsMatch(s.TrimStart()) && Wishes.Forbidden(s) != Wish.None && (Wishes.Of(s) & Wish.Change) == 0;
+    private static bool Forbids(string s) => Rest().IsMatch(s) || Never().IsMatch(s.TrimStart()) && (Wishes.Forbidden(s) != Wish.None || TouchNot().IsMatch(s)) && (Wishes.Of(s) & Wish.Change) == 0;
 
     // ------------------------------------------------------------------ dictated text, lists and paragraphs
 
@@ -214,6 +234,8 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
             // "Find and replace", "copy and paste": one thing. Something must have been said before the word that joins.
             var after = free[(m.Index + m.Length)..];
             if (Words().Count(before) < 2 || !Asks(before) || !StartsWithVerb(after)) continue;
+            // "Copy it to my desktop and call it winner.docx": the name belongs to the copy.
+            if (NamesIt().IsMatch(after)) continue;
             // "What do they charge, and who is cheaper?" is one question.
             if (asks && Question().IsMatch(after)) continue;
             // "The summary and report of May": a word that is a thing as often as a deed counts only when something is done to something.
@@ -245,6 +267,10 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
     [GeneratedRegex(@"^\s*(?:and\s+|but\s+|tapi\s+|please\s+|also,?\s+)*(?:if|when|whenever|once|unless|before|after|as soon as|while|until|in case|kalau|jika|bila|apabila|sebelum|selepas|sekiranya)\b", How)] private static partial Regex Condition();
     /// <summary>From here to the end of the sentence somebody else is spoken to.</summary>
     [GeneratedRegex(@"\b(?:saying|that says?|which says?|telling (?:him|her|them|\p{L}+)|asking (?:him|her|them|\p{L}+)|tell (?:him|her|them)|ask (?:him|her|them)|to say|stating|informing|reminding (?:him|her|them|\p{L}+)|with the (?:text|words|message)|so that|bertulis|mengatakan|memberitahu|supaya|minta (?:dia|mereka))\b|என்று", How)] private static partial Regex Said();
+    [GeneratedRegex(@"^\s*(?:then\s+|please\s+)*(?:call|name|rename|label|title|save|namakan|tukar nama)\s+(?:it|them|that|this|the\s+(?:copy|copies|new\s+(?:one|file|folder)|file|folder)|ia|nya|fail itu|salinan itu)\b|^\s*namakan\b", How)] private static partial Regex NamesIt();
+    /// <summary>He changes his mind in the middle of the message.</summary>
+    [GeneratedRegex(@"^\s*(?:(?:oh|ah|eh|oops|sorry|hmm+|um+|but|and|well|maaf|alamak|jap)\b[\s,.!-]*)*(?:no\b[\s,.!-]*(?:no\b[\s,.!-]*)?(?:wait|sorry|actually|stop|not that|scratch|hold on|leave it)|wait\b[\s,.!-]*(?:no|not|actually|don['’]?t|do not|sorry|better|rather)|hold on|actually\b[\s,.!-]*(?:no|not|don['’]?t|do not|rather|better|forget|leave|make (?:it|that)|just|instead|move|copy|keep|delete|put)|scratch (?:that|it|the last)|strike that|forget (?:that|it|the last|about (?:that|it|the last))|never ?mind|on second thoughts?|changed my mind|i['’]?(?:ve)? ?changed my mind|correction|i mean(?:t)?\b|cancel (?:that|it|the last (?:one|thing|part))|take that back|ignore that|tak jadi|tunggu|silap|bukan yang itu|batalkan (?:itu|yang tadi)|maksud saya)\b", How)] private static partial Regex Correction();
+    [GeneratedRegex(@"\b(?:i mean(?:t)?|correction|sorry|not that|maksud saya|silap|bukan)\b", How)] private static partial Regex Means();
     [GeneratedRegex(@":(?=\s|$)")] private static partial Regex Colon();
     [GeneratedRegex(@"\b(?:following|these|below|tasks?|things|to-?dos?|list of (?:things|tasks|jobs)|steps?|do|jobs?|berikut|perkara|tugasan|buat ini|need|want)\s*(?:(?:things|tasks|jobs|for me|please|pls|now|today|all|ones|one by one|in order|first|then|ya)\b[\s,]*)*$|^\s*(?:tasks?|to-?dos?|today|now|please|first|ok(?:ay)?|hi|hello|hey|note|tugasan)\s*(?:\p{L}+\s*){0,3}$", How)] private static partial Regex Heading();
     [GeneratedRegex(@"^\s*(?:(?:hi|hello|hey|dear|good (?:morning|afternoon|evening|night)|thanks?(?: you)?|ok(?:ay)?|alright|please|claude|assistant|there|bro|salam|selamat (?:pagi|petang|malam)|terima kasih|வணக்கம்|நன்றி|so|now|well|today|first|firstly|that(?:['’]s| is| will be|['’]ll be)? (?:all|it)|for now|itu (?:sahaja|saja|je)|sekian|அவ்வளவுதான்)\b[\s,.!:]*)+$", How)] private static partial Regex Polite();

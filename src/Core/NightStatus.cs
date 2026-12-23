@@ -8,6 +8,8 @@ public sealed record NightStatus
 {
     [JsonPropertyName("readAt")] public required DateTimeOffset ReadAt { get; init; }
     [JsonPropertyName("beatAt")] public DateTimeOffset? BeatAt { get; init; }
+    /// <summary>When its list of jobs was changed last. Only the folder listing says so; the list itself is never opened.</summary>
+    [JsonPropertyName("jobsAt")] public DateTimeOffset? JobsAt { get; init; }
     [JsonPropertyName("note")] public string? Note { get; init; }
     [JsonPropertyName("job")] public string? Job { get; init; }
     [JsonPropertyName("model")] public string? Model { get; init; }

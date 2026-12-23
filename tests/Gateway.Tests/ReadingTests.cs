@@ -84,9 +84,15 @@ public sealed class ReadingTests
         Assert.Equal(6, watch.Look(Now.AddSeconds(10)).Done);
         File.SetLastWriteTimeUtc(file, written.AddSeconds(5));
         var s = watch.Look(Now.AddSeconds(20));
-        Assert.Equal((7, Now.AddSeconds(20)), (s.Done!.Value, s.ReadAt));
+        Assert.Equal((7, Now.AddSeconds(20)), (s.Done!.Value, s.ReadAt)); Assert.Null(s.JobsAt); Assert.False(watch.News());
+        // The list of jobs is seen in the folder and never opened.
+        var jobs = Path.Combine(folder, "JOBS.json");
+        using (var alone = new FileStream(jobs, FileMode.Create, FileAccess.ReadWrite, FileShare.None)) { alone.WriteByte(1); alone.Flush(); Assert.True(watch.News()); Assert.NotNull(watch.Look(Now).JobsAt); }
+        File.SetLastWriteTimeUtc(jobs, written); Assert.True(watch.News());
+        Assert.Equal((7, new DateTimeOffset(written)), (watch.Look(Now).Done!.Value, watch.Look(Now).JobsAt)); Assert.False(watch.News());
+        File.Delete(jobs); Assert.True(watch.News()); Assert.Null(watch.Look(Now).JobsAt);
         Directory.Delete(folder, true);
-        Assert.Equal("No heartbeat file was found.", watch.Look(Now).Problem);
+        Assert.Equal("No heartbeat file was found.", watch.Look(Now).Problem); Assert.True(new HeartbeatWatch(file).News() == false);
     }
 
     [Theory]

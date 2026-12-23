@@ -16,8 +16,8 @@ public sealed class WakeTests : IDisposable
     public WakeTests() { _paths = AppPaths.Under(_root); Directory.CreateDirectory(_paths.Inbox); Worker("stopped"); }
     public void Dispose() { for (var i = 0; ; i++) try { Directory.Delete(_root, true); return; } catch (IOException) when (i < 40) { Thread.Sleep(100); } }
 
-    private void Worker(string note, TimeSpan? beatAgo = null, TimeSpan? readAgo = null, string? problem = null) =>
-        File.WriteAllText(_paths.NightInbox, JsonSerializer.Serialize(new { readAt = _time.GetUtcNow() - (readAgo ?? default), beatAt = problem is null ? _time.GetUtcNow() - (readAgo ?? default) - (beatAgo ?? default) : (DateTimeOffset?)null, note, problem }));
+    private void Worker(string note, TimeSpan? beatAgo = null, TimeSpan? readAgo = null, string? problem = null, TimeSpan? jobsAgo = null) =>
+        File.WriteAllText(_paths.NightInbox, JsonSerializer.Serialize(new { readAt = _time.GetUtcNow() - (readAgo ?? default), beatAt = problem is null ? _time.GetUtcNow() - (readAgo ?? default) - (beatAgo ?? default) : (DateTimeOffset?)null, jobsAt = _time.GetUtcNow() - jobsAgo, note, problem }));
 
     /// <summary>A small program in the words of think.mjs. What it does with an order is told in JavaScript.</summary>
     private DeepKeeper Keeper(string onWake, string onSleep = "say({state:'asleep'})", string onLook = "say({look:{model:'a/DeepSeek-V4.1-Flash-1214'}})", string? program = null)
@@ -108,6 +108,18 @@ public sealed class WakeTests : IDisposable
         Assert.Equal(1, (await Until(k, "awake"))["port"]!.GetValue<int>());
         await Task.WhenAll(Enumerable.Range(0, 6).Select(i => k.AskAsync(i % 2 == 0 ? "deep-sleep" : "deep-wake", Keep(90), default)));
         await k.AskAsync("deep-sleep", [], default); await Until(k, "asleep");
+    }
+
+    /// <summary>Seen on his PC on 24 December: 155 of 155 jobs done, the window still open, and nobody could use the card.</summary>
+    [Theory]
+    [InlineData("no job waiting", 30, 3600, true)] [InlineData("no job waiting (exam jobs are held: core tests failed)", 59, 90, true)] [InlineData("no job waiting", 30, null, true)]
+    [InlineData("no job waiting", 30, 2, false)] [InlineData("no job waiting", 700, 2, true)] [InlineData("between jobs", 5, 3600, false)] [InlineData("checking the PC", 5, 3600, false)]
+    [InlineData("a list could not be read this time: x", 5, 3600, false)] [InlineData("waiting for Ollama (no answer); job a is not charged; trouble 1 in a row; next try in 5 min", 5, 3600, false)] [InlineData("working", 5, 3600, false)]
+    public void An_open_worker_without_a_job_leaves_the_card_until_it_gets_one(string note, int beatAgo, int? jobsAgo, bool free)
+    {
+        Worker(note, beatAgo: TimeSpan.FromSeconds(beatAgo), jobsAgo: jobsAgo is { } j ? TimeSpan.FromSeconds(j) : null);
+        Assert.Equal(free, NightGuard.Why(_paths, _time.GetUtcNow()) is null);
+        if (note.StartsWith("no job", StringComparison.Ordinal)) Assert.Null(NightGuard.Interrupted(_paths, _time.GetUtcNow()));
     }
 
     [Fact]

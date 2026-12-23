@@ -55,7 +55,7 @@ public interface IThinker
 /// Speaks with a big model on this PC: with the one that PC Remote woke itself, or with the one that the owner has loaded in Atomic Chat, through the address the app opens for other programs.
 /// Atomic Chat can also hand questions on to companies on the internet. Such a model is never used, because the owner's papers must not leave the PC.
 /// </summary>
-public sealed class AtomicChat(GatewayConfig config, HttpMessageHandler? wire = null) : IDisposable
+public sealed class AtomicChat(GatewayConfig config, HttpMessageHandler? wire = null, ModelNews? news = null) : IDisposable
 {
     /// <summary>The names under which Atomic Chat lists the programs that run a model on this PC itself.</summary>
     private static readonly HashSet<string> OnThisPc = new(StringComparer.Ordinal) { "atomic-engine", "llama.cpp", "llama.cpp-upstream", "strata" };
@@ -77,7 +77,7 @@ public sealed class AtomicChat(GatewayConfig config, HttpMessageHandler? wire = 
         }
         catch (Exception e) when (e is HttpRequestException or JsonException || e is OperationCanceledException && !stop.IsCancellationRequested) { throw new ModelException("Atomic Chat is not open on the PC. Open it there and load DeepSeek.", e); }
         var here = models.OfType<JsonObject>().Where(m => OnThisPc.Contains(Text(m["owned_by"])) && Text(m["id"]).Length > 0).ToList();
-        if (here.FirstOrDefault(m => Text(m["id"]).Contains(config.Thinker, StringComparison.OrdinalIgnoreCase)) is { } found)
+        if ((here.FirstOrDefault(m => Text(m["id"]) == news?.Main?.Id) ?? here.FirstOrDefault(m => Text(m["id"]).Contains(config.Thinker, StringComparison.OrdinalIgnoreCase))) is { } found)
             return new Loaded(Text(found["id"]), found["context_length"] is JsonValue v && v.TryGetValue<int>(out var c) && c >= 1024 ? c : 4096);
         throw new ModelException(here.Count == 0 ? "DeepSeek is not loaded. Open Atomic Chat on the PC and load it." : $"Atomic Chat has another model loaded, {new Loaded(Text(here[0]["id"]), 0).Name}. Load {config.Thinker} there.");
     }

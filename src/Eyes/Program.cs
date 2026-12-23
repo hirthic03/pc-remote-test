@@ -44,7 +44,8 @@ while (true)
         if (ReadTailnet(now) is { } note) Drop(paths.TailnetInbox, JsonSerializer.SerializeToUtf8Bytes(note, CoreJson.Default.TailnetNote));
     }
     if (once) return 0;
-    Thread.Sleep(TimeSpan.FromSeconds(10));
+    // Every ten seconds, or sooner when the worker or its owner wrote something.
+    for (var i = 0; i < 5; i++) { Thread.Sleep(TimeSpan.FromSeconds(2)); if (watch.News()) break; }
 }
 
 // The part that does the AI's work in this session runs as a process of its own, without a window. If it ends, it is started again, slower each time.
