@@ -31,7 +31,6 @@ internal static partial class AgentPrompts
         "Apa dalam folder Downloads?" {"box":"files"}
         "Bila mesyuarat dengan Encik Razak?" {"box":"files"}
         "Read the second one" {"box":"files"}
-        "Send me the lease as a file" {"box":"files"}
         "And how much was it last month?" {"box":"files"}
         "What do the three suppliers charge together?" {"box":"files"}
         "How many hours did Razif work in May and June?" {"box":"files"}
@@ -64,10 +63,14 @@ internal static partial class AgentPrompts
 
     public static bool SpeaksOfMany(string question) => Many().IsMatch(question);
     public static bool SpeaksOfRestart(string question) => Restart().IsMatch(question);
+    /// <summary>Does he speak of something that can be seen on the screen? "When does the crane arrive? It is in the minutes." does not, so nobody has to look into his windows for it.</summary>
+    public static bool SpeaksOfScreen(string question) => Screen().IsMatch(question);
+    [GeneratedRegex(@"\b(?:screens?|screenshots?|windows?|tabs?|browsers?|chrome|edge|firefox|brave|opera|whatsapp|telegram|teams|zoom|slack|discord|outlook|gmail|zoho|notepad|word|excel|powerpoint|acrobat|explorer|e-?mails?|mails?|inbox|pop-?ups?|dialogu?e?s?|box|buttons?|programs?|programmes?|apps?|applications?|running|visible|display(?:ed|s)?|showing|shows|on (?:the|my) (?:pc|computer|laptop|monitor|desktop)|open(?:ed)?|see|looks? like|cursor|errors?|pictures?|skrin|tetingkap|butang|paparan|terbuka|dibuka|buka|aplikasi|pelayar|emel|gambar|nampak)\b|திரை|சாளர|ஜன்னல்|செயலி|உலாவி|மின்னஞ்சல்|படம்|திறந்", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Screen();
     [GeneratedRegex(@"\b(all|every|each|many|hundreds|both|semua|setiap)\b.*\b(files?|rows?|lines?|csvs?|sheets?|documents?|folders?|fail|baris|dokumen)\b|\bscripts?\b|\bcsvs?\b|\brow by row\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Many();
     [GeneratedRegex(@"\b(restart|re-?start|reboot|shut ?down|shutdown|turn (it|the pc|the computer|my pc|my computer) off|turn off (it|the pc|the computer|my pc|my computer)|switch(ed)? off|power off|cancel|call (it|that) off|matikan|mula semula|hidupkan semula)\b|மறுதொடக்கம்|அணை", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Restart();
 
-    public static string Box(string box)
+    /// <param name="gives">With the tool that hands a file over to his phone.</param>
+    public static string Box(string box, bool gives = false)
     {
         var s = new StringBuilder("""
             You are PC Remote, the assistant on the owner's own Windows PC. You help him with tools. He is away and sees only your answers on his phone.
@@ -76,7 +79,7 @@ internal static partial class AgentPrompts
             Tools:
 
             """);
-        foreach (var t in ToolBook.All.Where(t => t.In(box)))
+        foreach (var t in ToolBook.All.Where(t => t.In(box) && (gives || !t.OnWish)))
         {
             s.Append(t.Name).Append(' ').Append('{').AppendJoin(", ", t.Args.Select(a => $"\"{a.Name}\"{(a.Needed ? "" : " (may be left out)")}: {a.About}")).Append("}: ").Append(t.About).Append(".\n");
         }

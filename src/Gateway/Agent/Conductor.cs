@@ -47,7 +47,7 @@ public sealed partial class Agent
             try
             {
                 box = await OneAsync(one, talk, orders.Limits, trouble, stop);
-                (p.State, p.Why) = Result(p.Order, one, box);
+                (p.State, p.Why) = Result(p.Order, one, box, language);
                 lost = 0;
             }
             catch (Exception e) when (e is ModelException or PipeException && !stop.IsCancellationRequested) { (p.State, p.Why) = (one.Steps.Any(Changed) ? Half : Bad, e.Message); lost++; }
@@ -88,7 +88,7 @@ public sealed partial class Agent
     private static bool Changed((string Text, JsonObject Data) s) => ToolBook.Find(s.Data["tool"]?.GetValue<string>()) is { } t && (t.Level > 0 || t.Name == "undo") && s.Data["result"]?.GetValue<string>() is { } r && !r.StartsWith("Not done", StringComparison.Ordinal) && !r.StartsWith("It is not known", StringComparison.Ordinal);
 
     /// <summary>What became of one thing. Counted out of what really happened on the PC, never taken from the words of the AI.</summary>
-    private static (string State, string Why) Result(Order order, TurnContext one, string box)
+    private static (string State, string Why) Result(Order order, TurnContext one, string box, string? language)
     {
         var tried = one.Steps.Where(s => ToolBook.Find(s.Data["tool"]?.GetValue<string>()) is { } t && (t.Level > 0 || t.Name == "undo")).ToList();
         var (good, bad) = (tried.Where(Changed).ToList(), tried.Where(s => !Changed(s)).ToList());
@@ -99,7 +99,7 @@ public sealed partial class Agent
         if (good.Count > 0) return left.Count > 0 ? (Half, left[^1].Text) : (Good, "");
         if (left.Count > 0) return (Bad, left[^1].Text);
         // He wanted something done, and nothing was. A question that sounds like a deed ("make a sum") was answered all the same.
-        if (box is "change" or "click" or "admin" && asked != Wish.None) return (Bad, one.Stopped.Count > 0 ? one.Stopped[^1] : "Nothing was changed on the PC for this.");
+        if (box is "change" or "click" or "admin" && asked != Wish.None) return (Bad, one.Stopped.Count > 0 ? one.Stopped[^1] : language switch { "Malay" => "Tiada apa yang diubah di PC untuk ini.", "Tamil" => "இதற்காகக் கணினியில் எதுவும் மாற்றப்படவில்லை.", _ => "Nothing was changed on the PC for this." });
         return NotFound().IsMatch(said) ? (Empty_, "") : (Good, "");
     }
 

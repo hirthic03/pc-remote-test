@@ -13,6 +13,8 @@ public sealed record Tool(string Name, string Box, int Level, string Where, bool
 {
     /// <summary>A tool can lie in more than one box, for example those that find a file.</summary>
     public bool In(string box) => Box.Split(' ').Contains(box);
+    /// <summary>Shown to the model only when he asks for it. One tool more in every question about his files made the small model look around for nothing: 147 seconds where it had been 54.</summary>
+    public bool OnWish => Name == "give_file";
 }
 
 public sealed record ToolCall(Tool Tool, JsonObject Args)
@@ -86,7 +88,7 @@ public static class ToolBook
 
     public static readonly IReadOnlyDictionary<string, string> Boxes = new Dictionary<string, string>
     {
-        ["files"] = "find, list, read or search files and folders on the PC, or send one to his phone",
+        ["files"] = "find, list, read or search files and folders on the PC",
         ["change"] = "make a new text, Word or Excel file, change, rename, move, copy or delete files and folders, show a file on the PC's own screen, and undo that",
         ["script"] = "go through all files of a kind or hundreds of rows with a small script, only when he speaks of all files, rows or CSVs",
         ["screen"] = "see what stands in the open windows on the PC's screen, or take a picture of the screen",

@@ -76,7 +76,7 @@ async function files(s, { ps }) {
   assert.throws(() => readFileSync(`${docs}\\held.pst`)); const h = await fetchAll(`${docs}\\held.pst`); assert.equal(h.sum, sum(held), JSON.stringify(h)); console.log('a file that a program keeps locked arrives whole');
   const zip = await ask('pack', { paths: [docs] }); let z; for (let i = 0; i < 240 && !(z = await ask('packed', { id: zip.id })).url; i++) await sleep(1000); assert.equal(z.left, 0, 'also the locked one is in the zip'); console.log(`the folder as a zip: ${z.size} bytes`); holder.kill();
   // Closed to the owner by its rights, and the heart of Windows, which is both closed and locked.
-  writeFileSync(`${docs}\\closed.txt`, 'only with the rights of Windows'); ps(`icacls '${docs}\\closed.txt' /inheritance:r /grant:r 'NT AUTHORITY\\SYSTEM:(R)' | Out-Null`); assert.throws(() => readFileSync(`${docs}\\closed.txt`)); const c = await fetchAll(`${docs}\\closed.txt`); assert.equal(c.sum, sum(Buffer.from('only with the rights of Windows')), JSON.stringify(c));
+  writeFileSync(`${docs}\\closed.txt`, 'only with the rights of Windows'); ps(`icacls '${docs}\\closed.txt' /inheritance:r /grant:r 'NT AUTHORITY\\SYSTEM:(R)' | Out-Null`); assert.equal(ps(`try { [IO.File]::ReadAllText('${docs}\\closed.txt') } catch { 'closed to its owner' }`), 'closed to its owner'); const c = await fetchAll(`${docs}\\closed.txt`); assert.equal(c.sum, sum(Buffer.from('only with the rights of Windows')), JSON.stringify(c));
   const sam = await fetchAll('C:\\Windows\\System32\\config\\SAM'); assert.equal(sam.head, 'regf', JSON.stringify(sam)); console.log('closed files arrive too, even the one that Windows guards most');
   assert.equal(ps('@(Get-CimInstance Win32_ShadowCopy).Count'), '0', 'no snapshot is left behind');
   // Names, the recycle bin, and a file from the phone.
@@ -90,6 +90,7 @@ async function files(s, { ps }) {
 /** At the very end, because the desktop is locked for it: the sign-in screen, and in again with a password that is typed on the phone. */
 export async function lock(s, { ps, icon, window, save }) {
   const password = `Pcr-${randomBytes(6).toString('hex')}-9`; ps(`net user ${process.env.USERNAME} '${password}' | Out-Null`);
+  if (await s.page.getByRole('button', { name: 'Close the screen' }).count()) await s.page.getByRole('button', { name: 'Close the screen' }).tap();
   await s.tap('Screen'); await s.title('Screen'); await s.tap('Open the screen'); await s.page.getByRole('application').waitFor(); await until('the window again', async () => near(await pixel(s, 300, 400), [244, 180, 0]), 30_000);
   await tool(s, 'More'); await tool(s, 'Lock the PC'); await s.page.getByText('Windows asks for you: permission or sign-in').waitFor({ timeout: 30_000 }); await sleep(3000); await save('locked');
   const locked = () => ps("@(Get-Process LogonUI -ErrorAction SilentlyContinue).Count"); assert.notEqual(locked(), '0', 'the sign-in screen is there');

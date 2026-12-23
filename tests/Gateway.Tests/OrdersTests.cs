@@ -62,7 +62,16 @@ public sealed class OrdersTests
     [InlineData("Copy a.txt to my desktop. Keep the rest as it is.", "Keep the rest as it is.")]
     [InlineData("Rename a.txt to b.txt. Nothing else.", "Nothing else.")]
     [InlineData("Move the offers. Leave a note on my desktop.", null)]
+    [InlineData("Documents கோப்புறையில் \"Visits\" என்ற புதிய கோப்புறையை உருவாக்கு. எதையும் அழிக்காதே.", "எதையும் அழிக்காதே.")]
+    [InlineData("offer.docx கோப்பை நகலெடு. எதையும் நீக்க வேண்டாம்.", "எதையும் நீக்க வேண்டாம்.")]
+    [InlineData("offer.docx கோப்பை நகலெடு. வேறு எதையும் மாற்றாதீர்கள்!", "வேறு எதையும் மாற்றாதீர்கள்!")]
+    [InlineData("offer.docx கோப்பை நகலெடு. எதையும் தொடாதே.", "எதையும் தொடாதே.")]
+    [InlineData("notes.txt கோப்பை அழி. Archive கோப்புறையை நகர்த்து.", null)]
     public void What_must_not_happen_is_a_limit_and_no_order(string message, string? limit) => Assert.Equal(limit is null ? [] : [limit], Orders.Of(message).Limits);
+
+    [Theory]
+    [InlineData("எதையும் அழிக்காதே", Wish.Delete)] [InlineData("எதையும் அழிக்காமல் offer.docx கோப்பை நகர்த்து", Wish.Delete)] [InlineData("கோப்புகளை நீக்காதீர்கள்", Wish.Delete)] [InlineData("notes.txt கோப்பை அழி", Wish.None)]
+    internal void A_Tamil_no_at_the_end_of_the_word_is_a_no(string text, Wish not) { Assert.Equal(not, Wishes.Forbidden(text)); Assert.Equal(not == Wish.None, Wishes.Of(text).HasFlag(Wish.Delete)); }
 
     [Theory]
     [InlineData("Do these things for me please:")] [InlineData("Hi, please do these:")] [InlineData("Do these things please:")] [InlineData("Please do the following tasks:")] [InlineData("Things to do today:")] [InlineData("Tolong buat perkara berikut:")] [InlineData("Can you do these for me:")] [InlineData("Tasks:")] [InlineData("I need you to do these things now:")] [InlineData("I am back from the site. Please sort these out one after the other, and only these:")] [InlineData("Can you take care of these for me today:")] [InlineData("Work through this list, one by one:")]

@@ -11,23 +11,25 @@ namespace PcRemote.Gateway;
 /// </summary>
 public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimeProvider time, ChainedLog? log = null) : IWorker
 {
-    private static readonly Dictionary<string, string> Fixed = ToolBook.Boxes.Keys.ToDictionary(b => b, AgentPrompts.Box);
-    /// <summary>The shapes of one action: for each kind of tools, and for each once more with less in it, for a question that only looks.</summary>
-    private static readonly Dictionary<(string Box, bool OnlyLooks), JsonObject> Shapes = Each((b, looks) => ToolBook.Shape(Allowed(b, looks), [.. AgentPrompts.Next(b, looks).Select(AgentPrompts.Go), "answer"]));
-    /// <summary>The same for his files, but without a way to the scripts. A few numbers are added up by code, and need no script that asks him first.</summary>
-    private static readonly JsonObject ShapeWithoutScripts = ToolBook.Shape(Allowed("files", true), [.. AgentPrompts.Next("files", true).Where(b => b != "script").Select(AgentPrompts.Go), "answer"]);
+    private static readonly Dictionary<string, string> Fixed = ToolBook.Boxes.Keys.ToDictionary(b => b, b => AgentPrompts.Box(b));
+    private static readonly string FixedWithGiving = AgentPrompts.Box("files", gives: true);
     /// <summary>
-    /// The first step with some tools has to use them. Without this, the small model likes to hand the question on, or to give up, before it has looked even once.
+    /// The shape of one action. The model server lets nothing else through.
+    /// Fresh: the first step with some tools has to use them. Without this, the small model likes to hand the question on, or to give up, before it has looked even once.
     /// Not for the administrator tools: there almost every step puts a card before the owner, so nothing may push the model into one.
+    /// Fresh and answered: something was looked up earlier in this chat, so the answer may be there already.
     /// </summary>
-    private static readonly Dictionary<(string Box, bool OnlyLooks), JsonObject> Arrivals = Each((b, looks) => ToolBook.Shape(Begin(b, looks)));
-    /// <summary>The same when something was looked up earlier in this chat, so the answer may be there already.</summary>
-    private static readonly Dictionary<(string Box, bool OnlyLooks), JsonObject> Returns = Each((b, looks) => ToolBook.Shape(Begin(b, looks), "answer"));
+    /// <param name="Scripts">A few numbers are added up by code, and need no script that asks him first.</param>
+    /// <param name="Screen">Whether there is a way from here to his open windows.</param>
+    private readonly record struct Form(string Box, bool OnlyLooks, bool Fresh, bool MayAnswer, bool Scripts, bool Screen, bool Gives);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Form, JsonObject> Shapes = [];
+    private static JsonObject ShapeOf(Form form) => Shapes.GetOrAdd(form, static f => f.Fresh
+        ? ToolBook.Shape(Begin(f.Box, f.OnlyLooks, f.Gives), f.MayAnswer ? ["answer"] : [])
+        : ToolBook.Shape(Allowed(f.Box, f.OnlyLooks, f.Gives), [.. AgentPrompts.Next(f.Box, f.OnlyLooks).Where(b => (f.Scripts || b != "script") && (f.Screen || b != "screen")).Select(AgentPrompts.Go), "answer"]));
 
-    private static Dictionary<(string, bool), JsonObject> Each(Func<string, bool, JsonObject> make) => ToolBook.Boxes.Keys.SelectMany(b => new[] { (b, true), (b, false) }).ToDictionary(k => k, k => make(k.b, k.Item2));
-    private static IEnumerable<Tool> Allowed(string box, bool onlyLooks) => ToolBook.All.Where(t => t.In(box) && (!onlyLooks || Harmless(t)));
+    private static IEnumerable<Tool> Allowed(string box, bool onlyLooks, bool gives) => ToolBook.All.Where(t => t.In(box) && (!onlyLooks || Harmless(t)) && (gives || !t.OnWish));
     /// <summary>What can be the first step. Nobody can click a button whose window he has not read.</summary>
-    private static IEnumerable<Tool> Begin(string box, bool onlyLooks) => Allowed(box, onlyLooks).Where(t => t.Name is not ("click_control" or "type_text"));
+    private static IEnumerable<Tool> Begin(string box, bool onlyLooks, bool gives) => Allowed(box, onlyLooks, gives).Where(t => t.Name is not ("click_control" or "type_text"));
     /// <summary>What a question that only looks may use, whichever tools it was handed to: looking, a picture for the owner, and a script in the closed box, which cannot reach his files.</summary>
     private static bool Harmless(Tool t) => t.Level == 0 && t.Name != "undo" || t.Name is "take_picture" or "run_script";
     private static readonly JsonObject CompareShape = new()
@@ -158,8 +160,10 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
     /// <summary>Something is to be done to a file or a folder that he names. Then code knows which tools are needed, and the AI is not asked. Null when it is not that clear.</summary>
     private static string? Sorted(string order)
     {
-        if (order.Contains('?', StringComparison.Ordinal)) return null;
         var wish = Wishes.Of(order);
+        // "Send me the lease as a file": that begins with finding it.
+        if (wish.HasFlag(Wish.Give) && (wish & (Wish.Change & ~(Wish.Click | Wish.Copy | Wish.Move | Wish.Open))) == 0 && Sends().IsMatch(order)) return "files";
+        if (order.Contains('?', StringComparison.Ordinal)) return null;
         const Wish Files = Wish.Delete | Wish.Move | Wish.Copy | Wish.Folder | Wish.Write | Wish.Edit;
         if ((wish & Files) == 0 || (wish & (Wish.Click | Wish.Windows | Wish.Script | Wish.Give | Wish.Open | Wish.Close)) != 0 || !Watch.Names(order).Any(Path.HasExtension)) return null;
         // "Read both offers. Then write comparison.txt" has to begin somewhere with the word of doing. "Tell me what a.txt says about the move" has not.
@@ -167,6 +171,8 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
     }
 
     [GeneratedRegex(@"(?:^|[.;,:\n]|\b(?:and|then|also|please|dan|kemudian|lalu|tolong))\s*(?:(?:and|then|also|please|after that|dan|kemudian|lepas itu|tolong),?\s+)*(?:write|create|make|save|copy|move|rename|delete|add|append|put|replace|change|update|edit|tulis|buat|simpan|salin|pindah\w*|padam|tambah|tukar|ubah)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex DoesIt();
+
+    [GeneratedRegex(@"\b(?:send|download|share|transfer|hantar\w*|muat turun|kongsi)\b(?![^.!?\n]*\b(?:screen|screenshot|picture of|window|skrin|e-?mail|message|whatsapp|mesej|emel)\b)[^.!?\n]{0,80}\b(?:me|my phone|phone|telefon|saya)\b|\bdownload (?:the|my|that|it|this)\b|\bmuat turun\b|பதிவிறக்க", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Sends();
 
     private async Task<string> RouteAsync(TurnContext turn, IReadOnlyList<ChatLine> lines, CancellationToken stop)
     {
@@ -176,7 +182,9 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         var newest = talk[^1].Text;
         var rest = new StringBuilder().User($"{(said.Length > 0 ? $"The conversation so far:\n{said}" : "")}Newest message: {(newest.Length > 1500 ? newest[..1500] + "…" : newest)}").Answer();
         var o = await AskAsync(turn, AgentPrompts.Router, _ => rest, RouterShape, 40, stop, warmth: 0);   // Always the same box for the same question.
-        return o["box"]?.GetValue<string>() is { } b && ToolBook.Boxes.ContainsKey(b) ? b : "talk";
+        var box = o["box"]?.GetValue<string>() is { } b && ToolBook.Boxes.ContainsKey(b) ? b : "talk";
+        // The small model once looked for the date of a crane in his open windows. Whoever speaks of nothing on the screen means his papers. If they hold nothing, the way to the windows is open again.
+        return box == "screen" && !AgentPrompts.SpeaksOfScreen(newest) && !lines.TakeLast(8).Any(l => l.Data is not null && l.Data.Contains("_window", StringComparison.Ordinal)) ? "files" : box;
     }
 
     /// <summary>One question from the first action to the answer.</summary>
@@ -219,7 +227,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             {
                 if (step >= (turn.OnMain ? 12 : 8)) { Note("answer", [], "That is enough. No more actions for this question."); break; }
                 turn.State(step == 0 ? "Thinking about the first step" : "Thinking about the next step");
-                var said = await agent.AskAsync(turn, Fixed[_box], b => Rest(b, null), Shape(), 3000, stop);
+                var said = await agent.AskAsync(turn, Words, b => Rest(b, null), Shape(), 3000, stop);
                 var tool = said["tool"]?.GetValue<string>();
                 if (tool == "answer")
                 {
@@ -289,11 +297,16 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
 
         private JsonObject Shape()
         {
-            var tools = (_box, _onlyLooks);
-            if (!_new || _box == "admin") return tools == ("files", true) && !AgentPrompts.SpeaksOfMany(Question) ? ShapeWithoutScripts : Shapes[tools];
+            var many = AgentPrompts.SpeaksOfMany(Question);
+            if (!_new || _box == "admin") return ShapeOf(new Form(_box, _onlyLooks, false, true, _box != "files" || !_onlyLooks || many, _box != "files" || !_onlyLooks || MaySee, _gives));
             // For a change he may have to be asked first what he wants. And what was looked up earlier in this chat may answer it already.
-            return _box is "change" or "script" || _seen && _handed == 0 ? Returns[tools] : Arrivals[tools];
+            return ShapeOf(new Form(_box, _onlyLooks, true, _box is "change" or "script" || _seen && _handed == 0, true, true, _gives));
         }
+
+        /// <summary>He speaks of a window, or nothing about it was found in his files.</summary>
+        private bool MaySee => AgentPrompts.SpeaksOfScreen(Question) || !_lines.Skip(lines.Count).Any(l => l.Data is not null && JsonNode.Parse(l.Data) is JsonObject d && (d["items"] is JsonArray { Count: > 0 } || d["tool"]?.GetValue<string>() == "read_file" && d["result"]?.GetValue<string>().StartsWith("Not done", StringComparison.Ordinal) == false));
+        private readonly bool _gives = lines.Where(l => l.Who == "you").TakeLast(3).Any(l => Wishes.Of(l.Text).HasFlag(Wish.Give));
+        private string Words => _box == "files" && _gives ? FixedWithGiving : Fixed[_box];
 
         private async Task ActAsync(JsonObject said, int room, CancellationToken stop)
         {
@@ -382,7 +395,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         /// <param name="answer">The answer that was just written, when something is asked about it.</param>
         private string Rest(IBrain brain, string? last, string? answer = null, string? more = null)
         {
-            var room = brain.Context - 3400 - Prompt.Tokens(Fixed[_box]);
+            var room = brain.Context - 3400 - Prompt.Tokens(Words);
             var p = new StringBuilder();
             foreach (var l in Prompt.Fit(_lines, brain.IsMain ? room : Math.Min(room, Math.Max(6000, Prompt.Tokens(Question) + 1500))))
             {
@@ -414,7 +427,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             var clue = AgentPrompts.Absent(Absent(Question, results));
             try
             {
-                var o = await agent.AskAsync(turn, Fixed[_box], b => Rest(b, AgentPrompts.Compare + clue), CompareShape, 160, stop, warmth: 0);
+                var o = await agent.AskAsync(turn, Words, b => Rest(b, AgentPrompts.Compare + clue), CompareShape, 160, stop, warmth: 0);
                 if (o["same"]?.GetValue<string>() != "no") return "";
                 // These words may have come out of a file, so nothing of them can end the brackets they stand in.
                 return AgentPrompts.MayDiffer(Ranking.Tame(o["asked"]?.GetValue<string>()));
@@ -434,7 +447,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             {
                 turn.State("Working it out");
                 var grounds = Checker.Grounds(_lines);
-                sum = await Reckoner.WorkOutAsync(w => agent.WordsAsync(turn, Fixed[_box], b => Rest(b, Reckoner.Way), w, stop), grounds);
+                sum = await Reckoner.WorkOutAsync(w => agent.WordsAsync(turn, Words, b => Rest(b, Reckoner.Way), w, stop), grounds);
             }
             return new Reckoned(order, sum?.Text, sum?.Result, Reckoner.AsksForDays(Question) ? Checker.Calendar(_lines, agent.Time) : [], deeds);
         }
@@ -450,7 +463,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             var ask = AgentPrompts.ValuesOf(Ranking.Wanted(Question));
             foreach (var warmth in (double[])[0, 0.5])
             {
-                if (await agent.WordsAsync(turn, Fixed[_box], b => Rest(b, ask), warmth, stop, Ranking.Shape, 420) is not { } listed) return null;
+                if (await agent.WordsAsync(turn, Words, b => Rest(b, ask), warmth, stop, Ranking.Shape, 420) is not { } listed) return null;
                 if (Ranking.Of(Question, listed, _lines, today) is { } order) return order;
                 // It wrote for minutes and nothing of it is of use. A second try would only cost more minutes.
                 if (listed.Length > 700) return null;
@@ -465,7 +478,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             ask += found.Hint;
             // What stands in a file is told and not made up, so the likeliest words are the best ones.
             await WriteAsync(b => Rest(b, ask), 0, stop);
-            await new Checker(turn, _lines, agent.Time, found, (words, warmth, s) => agent.WordsAsync(turn, Fixed[_box], b => Rest(b, ask, turn.Answer.ToString(), words), warmth, s),
+            await new Checker(turn, _lines, agent.Time, found, (words, warmth, s) => agent.WordsAsync(turn, Words, b => Rest(b, ask, turn.Answer.ToString(), words), warmth, s),
                 async (words, s) => { var said = turn.Answer.ToString(); turn.Clear(); await WriteAsync(b => Rest(b, ask, said, words), 0.2, s); }).ReadAsync(stop);
         }
 
@@ -480,7 +493,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
                 try
                 {
                     var looked = 0;
-                    await foreach (var w in brain.WriteAsync(new ModelAsk(Fixed[_box], rest(brain), null, Talker.AnswerTokens, attempt == 1 ? warmth : 0.3) { Grammar = shape }, stop))
+                    await foreach (var w in brain.WriteAsync(new ModelAsk(Words, rest(brain), null, Talker.AnswerTokens, attempt == 1 ? warmth : 0.3) { Grammar = shape }, stop))
                     {
                         turn.Write(w);
                         if (Echo.Cut(turn.Answer, ref looked) is { } at) { turn.Keep(at, Echo.Stopped); break; }

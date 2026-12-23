@@ -88,7 +88,8 @@ internal static partial class Wishes
     [GeneratedRegex(@"\b(?:do not|don['’]?t|dont|never|without|not to|must not|mustn['’]?t|should not|shouldn['’]?t|cannot|can['’]?t|may not|won['’]?t|no need to|instead of|rather than|jangan|tak (?:payah|usah|perlu|boleh)|tidak (?:perlu|boleh)|tanpa)\b", How)] private static partial Regex No();
     /// <summary>"Don't move it but copy it": the second word is wanted again.</summary>
     [GeneratedRegex(@"\b(?:but|just|only|instead|tapi|tetapi|sebaliknya|cuma|hanya|please)\b|,", How)] private static partial Regex But();
-    [GeneratedRegex(@"^\S*\s*(?:\S+\s+)?(?:வேண்டாம்|கூடாது|வேண்டா)")] private static partial Regex NoAfter();
-    [GeneratedRegex(@"\b(?:do not|don['’]?t|dont|never|without|jangan|tanpa)\s+(?:\p{L}+\s+){0,3}(?:chang(?:e|ing)|touch(?:ing)?|alter(?:ing)?|modify(?:ing)?|ubah|sentuh|kacau)\s+(?:\p{L}+\s+){0,2}(?:anything|any file|any files|any of|the files?|my files?|apa-apa|fail)\b|\b(?:just|only) (?:look|read|check|tell me)\b|\bread[- ]only\b", How)] private static partial Regex Nothing();
+    /// <summary>"அழிக்க வேண்டாம்", "அழிக்கக்கூடாது", "அழிக்காதே" and "அழிக்காமல்": in Tamil the no stands behind the deed or at the end of its word.</summary>
+    [GeneratedRegex(@"^[\p{L}\p{M}]*(?:ாதே|ாதீர்|ாதீங்|ாமல்)|^\S*\s*(?:\S+\s+)?(?:வேண்டாம்|கூடாது|வேண்டா)")] private static partial Regex NoAfter();
+    [GeneratedRegex(@"\b(?:do not|don['’]?t|dont|never|without|jangan|tanpa)\s+(?:\p{L}+\s+){0,3}(?:chang(?:e|ing)|touch(?:ing)?|alter(?:ing)?|modify(?:ing)?|ubah|sentuh|kacau)\s+(?:\p{L}+\s+){0,2}(?:anything|any file|any files|any of|the files?|my files?|apa-apa|fail)\b|\b(?:just|only) (?:look|read|check|tell me)\b|\bread[- ]only\b|(?:எதையும்|எதுவும்|கோப்பையும்|கோப்புகளையும்|கோப்புகளை)\s+(?:மாற்ற|தொட)\S*?\s*(?:ாதே|ாதீர்|ாதீங்|வேண்டாம்|கூடாது)", How)] private static partial Regex Nothing();
     [GeneratedRegex(@"[\p{L}\p{M}\d]+")] private static partial Regex Word();
 }

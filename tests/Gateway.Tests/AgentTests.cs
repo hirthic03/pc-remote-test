@@ -92,15 +92,38 @@ public sealed class AgentTests : IDisposable
     [InlineData("click", "list_windows")]
     public async Task The_first_step_uses_the_tools_and_does_not_pass_the_question_on(string box, string look)
     {
-        var (brain, tools, _, answer) = await AskAsync("Which port does the website run on?", [Box(box), Act(look, look == "find_text" ? """{"words":"port"}""" : "{}")]);
+        var (brain, tools, _, answer) = await AskAsync(box is "screen" or "click" ? "What does the window say?" : "Which port does the website run on?", [Box(box), Act(look, look == "find_text" ? """{"words":"port"}""" : "{}")]);
         Assert.All(brain.May(1), t => Assert.True(ToolBook.Find(t)!.In(box), t));
         Assert.DoesNotContain("click_control", brain.May(1));
         Assert.DoesNotContain("type_text", brain.May(1));
         // Once it has looked, everything is open again.
         Assert.Contains("answer", brain.May(2));
-        Assert.Equal(ToolBook.Boxes.Keys.Where(b => b != box && !(box is ("files" or "screen") && b is ("change" or "click" or "admin")) && !(box == "files" && b == "script")).Select(AgentPrompts.Go).Order(), brain.May(2).Where(t => t.StartsWith("use_", StringComparison.Ordinal)).Order());
+        Assert.Equal(ToolBook.Boxes.Keys.Where(b => b != box && !(box is ("files" or "screen") && b is ("change" or "click" or "admin")) && !(box == "files" && b is ("script" or "screen"))).Select(AgentPrompts.Go).Order(), brain.May(2).Where(t => t.StartsWith("use_", StringComparison.Ordinal)).Order());
         Assert.Equal([look], tools.Did);
         Assert.Equal("That is all.", answer);
+    }
+
+    /// <summary>Found with the real 4B on 23 December: it looked for the date of the crane in his open windows, and never in the minutes.</summary>
+    [Fact]
+    public async Task Who_speaks_of_nothing_on_the_screen_means_his_papers()
+    {
+        var (brain, tools, _, _) = await AskAsync("When does the crane arrive? It is in the minutes.", [Box("screen"), Act("find_text", """{"words":"crane"}"""), Act("answer")]);
+        Assert.Equal(["find_text"], tools.Did); Assert.Equal(AgentPrompts.Box("files"), brain.Asked[1].Fixed);
+        Assert.DoesNotContain("use_screen_tools", brain.May(2));
+        // His papers hold nothing about it. Then it may stand in a window after all.
+        (brain, tools, _, _) = await AskAsync("When does the crane arrive?", [Box("files"), Act("find_text", """{"words":"crane"}"""), Act("use_screen_tools"), Act("list_windows"), Act("answer")], result: c => c.Tool.Name == "find_text" ? throw new RefusedException("Nothing was found.") : "nothing special");
+        Assert.Equal(["find_text", "list_windows"], tools.Did); Assert.Contains("use_screen_tools", brain.May(2));
+    }
+
+    /// <summary>The words that the model reads for a question about his files are the ones it was examined with. The tool for his phone comes only when he asks for a file.</summary>
+    [Fact]
+    public async Task A_file_for_his_phone_is_offered_only_when_he_asks_for_one()
+    {
+        var (brain, _, _, _) = await AskAsync("How much is invoice 8841?", [Box("files"), Act("find_text", """{"words":"8841"}"""), Act("answer")]);
+        Assert.DoesNotContain("give_file", brain.Asked[1].Fixed, StringComparison.Ordinal); Assert.DoesNotContain("give_file", brain.May(1)); Assert.DoesNotContain("give_file", brain.May(2));
+        // No sorting is needed for this one, so the first thing that is asked is the first step.
+        (brain, _, _, _) = await AskAsync("Please send me the lease as a file", [Act("find_files", """{"words":"lease"}"""), Act("answer")]);
+        Assert.Contains("give_file", brain.Asked[0].Fixed, StringComparison.Ordinal); Assert.Contains("give_file", brain.May(1));
     }
 
     [Theory]
@@ -194,7 +217,7 @@ public sealed class AgentTests : IDisposable
     [InlineData("screen", "list_windows", "{}", "use_click_tools", "press_key", """{"window":"Word","key":"escape"}""")]
     public async Task A_question_that_only_looks_never_turns_into_a_change(string box, string look, string args, string go, string wish, string what)
     {
-        var (brain, tools, steps, _) = await AskAsync("How much is it?", [Box(box), Act(look, args), Act(go), Act(wish, what), Act("answer")]);
+        var (brain, tools, steps, _) = await AskAsync(box == "screen" ? "How much stands in the window?" : "How much is it?", [Box(box), Act(look, args), Act(go), Act(wish, what), Act("answer")]);
         Assert.Equal([look], tools.Did);
         Assert.Single(steps);
         foreach (var step in new[] { 2, 3, 4 }) { Assert.DoesNotContain(go, brain.May(step)); Assert.DoesNotContain(wish, brain.May(step)); }
@@ -270,7 +293,7 @@ public sealed class AgentTests : IDisposable
     [InlineData("screen", "list_windows")]
     public async Task Only_questions_about_files_pay_for_the_comparison(string box, string look)
     {
-        var (brain, _, _, _) = await AskAsync("How hot is it?", [Box(box), Act(look), Act("answer")]);
+        var (brain, _, _, _) = await AskAsync("How hot is it, what does the window say?", [Box(box), Act(look), Act("answer")]);
         Assert.Empty(brain.Compared);
     }
 
@@ -436,6 +459,18 @@ public sealed class AgentTests : IDisposable
         await AskAsync("And which port was that?", [Box("talk"), "It was 4321."], before: [new ChatLine(1, "you", "Read a", default, null), did, new ChatLine(3, "ai", "Done.", default, null)]);
         Assert.Equal(["The port is 4321"], Lines);
         Assert.Equal("port.txt", _proof!["lines"]![0]!["from"]!.GetValue<string>());
+    }
+
+    /// <summary>Found with the real 4B: the answer was right, and he was told that nobody could show it.</summary>
+    [Fact]
+    public async Task Forty_metres_at_that_price_is_worked_out_by_code_without_asking_the_AI()
+    {
+        ChatLine[] before = [new ChatLine(1, "you", "what does the pipe cost a metre?", default, null), new ChatLine(2, "did", "Reading a", default, null, """{"tool":"read_file","args":{"file":"a"},"call":{"file":"C:\\x\\supplier.txt"},"result":"DN150 pipe, RM 88.40 a metre, minimum 20 metres, SC-1041","first":0,"items":[]}"""), new ChatLine(3, "ai", "RM 88.40.", default, null)];
+        await AskAsync("what would 40 metres cost at that price?", [Box("talk"), "40 metres would cost RM 3,536.00."], before: before);
+        Assert.Empty(Missing); Assert.Contains("40 × 88.40 = 3,536", Lines);
+        // A wrong one is not shown to be right.
+        await AskAsync("what would 40 metres cost at that price?", [Box("talk"), "40 metres would cost RM 3,563.00.", "It costs RM 3,536.00."], before: before, sums: ["40 * 88.40", "40 * 88.40"]);
+        Assert.Contains("40 × 88.40 = 3,536", Lines); Assert.Empty(Missing);
     }
 
     [Theory]
@@ -641,6 +676,8 @@ public sealed class AgentTests : IDisposable
 
     [Theory]
     [InlineData("What is the total that all customers owe?", true, false)] [InlineData("How much more does Tan charge?", true, false)] [InlineData("What does it cost per month?", true, false)] [InlineData("Berapa jumlah hutang mereka?", true, false)]
+    [InlineData("What would 40 metres cost at that price?", true, false)] [InlineData("How much will 12 bags of cement come to?", true, false)] [InlineData("40 meter berapa harganya, dengan harga itu?", true, false)]
+    [InlineData("What does the pipe cost a metre in the supplier message?", false, false)] [InlineData("What did we pay on 5 December?", false, false)]
     [InlineData("In how many days is the bill due?", false, true)] [InlineData("Is the invoice overdue?", false, true)] [InlineData("Berapa hari lagi?", false, true)]
     [InlineData("What is the rent?", false, false)] [InlineData("When must I pay the TNB bill?", false, false)] [InlineData("Who is the guarantor?", false, false)]
     public void Only_some_questions_need_a_sum_or_the_calendar(string question, bool sum, bool days) => Assert.Equal((sum, days), (Reckoner.AsksForSum(question), Reckoner.AsksForDays(question)));

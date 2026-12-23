@@ -66,7 +66,7 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
     private async Task CheckTalkAsync(CancellationToken stop)
     {
         var proof = Look();
-        if (proof.Missing.Count > 0 && Sum().IsMatch(lines[^1].Text) && FactReader.Of(lines[^1].Text).Any(f => f.Amount is not null)) proof = await MendAsync(proof, stop, onlySums: true);
+        if (proof.Missing.Count > 0 && (Sum().IsMatch(lines[^1].Text) || Reckoner.AsksForSum(lines[^1].Text)) && FactReader.Of(lines[^1].Text).Any(f => f.Amount is not null)) proof = await MendAsync(proof, stop, onlySums: true);
         turn.Proof = proof.Found > 0 ? proof.ToJson() : Proof.Own();
     }
 
@@ -135,6 +135,7 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
     /// </summary>
     private async Task<(bool Right, string? Sum)> WorkOutAsync(Fact f, CancellationToken stop)
     {
+        if (Times(f) is { } plain) return (true, plain);
         decimal? before = null;
         foreach (var warmth in (double[])[0, 0.5])
         {
@@ -145,6 +146,15 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
             before = result;
         }
         return (false, null);
+    }
+
+    /// <summary>"What would 40 metres cost at that price?" His number times one that was read is the answer. Code sees that by itself, when it fits in one way only and the number is no small one that fits by chance.</summary>
+    private string? Times(Fact f)
+    {
+        if (f.Amount is not { } wanted || f.Value.Count(char.IsAsciiDigit) < 4 || lines.LastOrDefault(l => l.Who == "you")?.Text is not { } his || !Reckoner.AsksForSum(his)) return null;
+        var known = _read.SelectMany(r => FactReader.Of(r.Text)).Concat(FactReader.Of(_asked)).Where(o => o.Amount is > 1).DistinctBy(o => o.Value).Take(400).ToList();
+        var fits = (from a in FactReader.Of(his).Where(o => o.Amount is > 1).DistinctBy(o => o.Value) from b in known where a.Value != b.Value && Math.Abs(a.Amount!.Value) < 1e12m && Math.Abs(b.Amount!.Value) < 1e12m && a.Amount.Value * b.Amount.Value == wanted select (a, b)).Take(2).ToList();
+        return fits is [var (n, each)] ? Calculator.Show($"{Calculator.Number(n.Amount!.Value)} * {Calculator.Number(each.Amount!.Value)}", wanted) : null;
     }
 
     private bool Grounded(string sum) => Grounds(_asked, _read)(sum);
