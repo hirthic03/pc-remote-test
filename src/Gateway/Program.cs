@@ -12,6 +12,9 @@ return args.FirstOrDefault() switch
     "admin" => await AdminAsync(),
     "allow-admin" => AtThePc.AllowAdmin(paths),
     "deny-admin" => AtThePc.DenyAdmin(paths),
+    // The live screen, started by the administrator helper in the session that is on the monitor.
+    "live" when args.Length == 4 && OperatingSystem.IsWindows() => await LiveLauncher.RunAsync(paths, args[1], int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture), long.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture)),
+    "recycle" when args.Length == 2 && OperatingSystem.IsWindows() => Recycle(args[1]),
     "ask-hands" when args.Length == 3 => await AskHandsAsync(args[1], args[2]),
     "read-document" when args.Length == 2 => HandsService.ReadDocument(paths, args[1]),
     "new-code" => AtThePc.NewCode(paths),
@@ -38,6 +41,14 @@ async Task<int> HandsAsync()
         new HandsService(paths, p.GetRequiredService<TimeProvider>(), p.GetRequiredService<ILogger<HandsService>>(), OperatingSystem.IsWindows() ? new PcEyes() : null) { Reader = Environment.ProcessPath, Opener = OperatingSystem.IsWindows() ? new Opener() : null, Box = OperatingSystem.IsWindowsVersionAtLeast(10) ? new ClosedBox() : null, Screen = OperatingSystem.IsWindows() ? new Screen(p.GetRequiredService<TimeProvider>()) : null, Deep = DeepKeeper.Beside(paths, p.GetRequiredService<TimeProvider>(), p.GetRequiredService<ILogger<DeepKeeper>>()) }), paths);
 }
 
+// Puts one thing into the recycle bin of whoever runs it.
+[System.Runtime.Versioning.SupportedOSPlatform("windows")]
+static int Recycle(string path)
+{
+    try { new Opener().Recycle(path); return File.Exists(path) || Directory.Exists(path) ? 1 : 0; }
+    catch (Exception e) when (e is IOException or RefusedException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { return 1; }
+}
+
 // The only part with administrator rights.
 async Task<int> AdminAsync()
 {
@@ -46,6 +57,7 @@ async Task<int> AdminAsync()
     return await ServiceHost.RunAsync("PcRemoteAdmin", s => s.AddHostedService(p =>
         new AdminService(paths, p.GetRequiredService<TimeProvider>(), p.GetRequiredService<ILogger<AdminService>>(), runner)
         {
+            Live = OperatingSystem.IsWindows() ? new LiveLauncher(paths, p.GetRequiredService<ILogger<LiveLauncher>>()) : null,
             Alert = async text =>
             {
                 using var alerts = new Alerts(paths, new PhoneStore(paths), GatewayConfig.Load(paths.Config), TimeProvider.System, p.GetRequiredService<ILogger<Alerts>>());
@@ -111,10 +123,11 @@ internal static class GatewayHost
             .AddSingleton<PhoneStore>().AddSingleton<SetupCode>().AddSingleton<Sessions>().AddSingleton<Passkeys>()
             .AddSingleton<ClosedSign>().AddSingleton<SetupTicket>().AddSingleton<TailnetBook>().AddSingleton<Telemetry>()
             .AddSingleton<Door>()
-            .AddSingleton<ChatStore>().AddSingleton<ILanes, Lanes>().AddSingleton<Talker>().AddSingleton<IToolbox, Toolbox>().AddSingleton<AtomicChat>().AddSingleton<IThinker, DeepSeek>().AddSingleton<Thoughts>().AddHostedService(p => p.GetRequiredService<Thoughts>()).AddSingleton<Approvals>().AddSingleton<Trust>().AddSingleton<Undoer>().AddSingleton<Doer>().AddSingleton<Recipes>().AddSingleton<Pictures>().AddSingleton<Notices>().AddSingleton<Alerts>().AddHostedService<AlertWatch>().AddSingleton<IWorker, Agent>().AddSingleton<Turns>();
+            .AddSingleton<ChatStore>().AddSingleton<ILanes, Lanes>().AddSingleton<Talker>().AddSingleton<IToolbox, Toolbox>().AddSingleton<AtomicChat>().AddSingleton<IThinker, DeepSeek>().AddSingleton<Thoughts>().AddHostedService(p => p.GetRequiredService<Thoughts>()).AddSingleton<Approvals>().AddSingleton<Trust>().AddSingleton<Undoer>().AddSingleton<Doer>().AddSingleton<Recipes>().AddSingleton<Pictures>().AddSingleton<Notices>().AddSingleton<Alerts>().AddHostedService<AlertWatch>().AddSingleton<IWorker, Agent>().AddSingleton<Turns>().AddSingleton<LiveLink>();
         change?.Invoke(builder);
         var app = builder.Build();
         app.UseMiddleware<Door>();
+        app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(10), KeepAliveTimeout = TimeSpan.FromSeconds(20) });
         app.UseRouting();
         Api.Map(app);
         Pages.Map(app);

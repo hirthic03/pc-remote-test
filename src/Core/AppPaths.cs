@@ -19,6 +19,8 @@ public sealed record AppPaths(string Program, string Data, string Inbox)
     public string TailnetInbox => Path.Combine(Inbox, "tailnet.json");
     /// <summary>While this file exists, the AI does nothing on the PC. The owner makes and removes it with the icon near the clock.</summary>
     public string HandsStopped => Path.Combine(Inbox, "hands-stopped");
+    /// <summary>Somebody at the PC pressed "Stop the phone's screen". What was opened before this moment ends.</summary>
+    public string LiveStopped => Path.Combine(Inbox, "live-stopped");
     /// <summary>While this file exists, nobody gets in. Only someone at the PC can remove it.</summary>
     public string Closed => Path.Combine(Data, "closed.json");
 

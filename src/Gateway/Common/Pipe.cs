@@ -52,7 +52,8 @@ public static class Pipe
         if (next is not null) await next.DisposeAsync();
     }
 
-    private static NamedPipeServerStream Open(string name, IReadOnlyList<string> mayConnect, bool first)
+    /// <summary>One end of a pipe that stays open, for a stream instead of asks.</summary>
+    internal static NamedPipeServerStream Open(string name, IReadOnlyList<string> mayConnect, bool first)
     {
         var options = PipeOptions.Asynchronous | (first ? PipeOptions.FirstPipeInstance : PipeOptions.None);
         return OperatingSystem.IsWindows()
@@ -117,7 +118,13 @@ public static class Pipe
         try
         {
             await using var pipe = new NamedPipeClientStream(".", address.Name, PipeDirection.InOut, PipeOptions.Asynchronous, System.Security.Principal.TokenImpersonationLevel.Identification);
-            try { await pipe.ConnectAsync(2000, both.Token); }
+            try
+            {
+                for (var tries = 0; ; tries++)
+                    try { await pipe.ConnectAsync(2000, both.Token); break; }
+                    // It is there and only busy, because the PC is very busy. That is worth a little more patience than a part that is not there.
+                    catch (TimeoutException) when (tries < 4 && OperatingSystem.IsWindows() && Directory.EnumerateFiles(@"\\.\pipe\").Any(f => f.EndsWith('\\' + address.Name, StringComparison.OrdinalIgnoreCase))) { }
+            }
             catch (Exception e) when (e is TimeoutException or IOException or UnauthorizedAccessException) { throw new PipeException(absent, e); }
             if (OperatingSystem.IsWindows() && !MadeBy(pipe, address.Owner)) throw new PipeException("Another program pretends to be a part of PC Remote. It was not answered. Restart the PC.");
             begun = true;
@@ -133,7 +140,7 @@ public static class Pipe
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    private static bool MadeBy(NamedPipeClientStream pipe, string? owner)
+    internal static bool MadeBy(NamedPipeClientStream pipe, string? owner)
     {
         using var me = System.Security.Principal.WindowsIdentity.GetCurrent();
         return pipe.GetAccessControl().GetOwner(typeof(System.Security.Principal.SecurityIdentifier))?.Value == (owner ?? me.User!.Value);

@@ -152,19 +152,23 @@ internal static class Api
         signedIn.MapGet("/log", (AppPaths paths, long? known) => Json(ChainedLog.Look(paths.Log, 50, known), GatewayJson.Default.LogView));
 
         ChatApi.Map(signedIn);
+        LiveApi.Map(signedIn);
+        LiveApi.MapTake(api);
 
-        signedIn.MapPost("/sign-out", (HttpContext http, Sessions sessions, ChainedLog log) =>
+        signedIn.MapPost("/sign-out", (HttpContext http, Sessions sessions, LiveLink live, ChainedLog log) =>
         {
             sessions.End();
+            live.Close();
             http.Response.Cookies.Delete(Sessions.Cookie, CookieRules());
             log.Write("sign-out", "signed out");
             return Results.NoContent();
         });
 
-        signedIn.MapPost("/close", (Sessions sessions, ClosedSign closed, ChainedLog log) =>
+        signedIn.MapPost("/close", (Sessions sessions, ClosedSign closed, LiveLink live, ChainedLog log) =>
         {
             // Closing always works, even when the log does not.
             sessions.End();
+            live.Close();
             var kept = closed.PutUp();
             log.Write("closed", "the door was closed from the phone");
             return kept ? Results.NoContent() : Say(503, "The door is closed, but only until the PC restarts: its disk refused to save that.");

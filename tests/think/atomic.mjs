@@ -22,6 +22,9 @@ function gguf(meta, tensors) {
   return Buffer.concat([head, Buffer.alloc((32 - head.length % 32) % 32), Buffer.alloc(at)]);
 }
 
+/** The stand-in for the engine needs none of the large parts of the stage. */
+const light = (f) => !/[\\/](runtimes|wwwroot)([\\/]|$)/.test(f);
+
 let extra = 256;
 const letters = Array.from({ length: 256 }, (_, b) => String.fromCharCode((b >= 33 && b <= 126) || (b >= 161 && b <= 172) || b >= 174 ? b : extra++));
 const special = ['<｜System｜>', '<｜User｜>', '<｜Assistant｜>', '<think>', '</think>', '｜DSML｜'];
@@ -50,7 +53,7 @@ export function atomicHome(home, stageDir, { models = ['DeepSeek-V4.1-Flash-1214
   });
   const at = join(home, 'atomic-engine', 'backends', tag, target);
   mkdirSync(at, { recursive: true });
-  cpSync(stageDir, at, { recursive: true });
+  cpSync(stageDir, at, { recursive: true, filter: light });
   const exe = win ? '.exe' : '';
   renameSync(join(at, 'PcRemote.Stage' + exe), join(at, 'maya-ds4' + exe));
   if (!win) chmodSync(join(at, 'maya-ds4'), 0o755);
@@ -65,7 +68,7 @@ export function atomicHome(home, stageDir, { models = ['DeepSeek-V4.1-Flash-1214
 /** A stand-in for nvidia-smi, from the same program. */
 export function fakeSmi(dir, stageDir) {
   mkdirSync(dir, { recursive: true });
-  cpSync(stageDir, dir, { recursive: true });
+  cpSync(stageDir, dir, { recursive: true, filter: light });
   const exe = win ? '.exe' : '';
   renameSync(join(dir, 'PcRemote.Stage' + exe), join(dir, 'nvidia-smi' + exe));
   return join(dir, 'nvidia-smi' + exe);

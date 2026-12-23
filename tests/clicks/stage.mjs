@@ -31,6 +31,8 @@ rmSync(certs, { recursive: true });
 
 let browser;
 export async function openBrowser() {
+  // Without this the browser of a bare Linux replaces every name in another script by "download". No phone does that.
+  process.env.LC_ALL ??= 'C.UTF-8';
   browser ??= await pw[ENGINE].launch(ENGINE === 'chromium'
     ? { args: [`--ignore-certificate-errors-spki-list=${spki}`], ...(existsSync('/usr/bin/google-chrome') ? { executablePath: '/usr/bin/google-chrome' } : {}) } : {});
   return browser;
@@ -70,6 +72,21 @@ export class Stage {
       });
       out.on('error', () => { s.requests.push({ at: Date.now(), method: q.method, path: q.url, status: 502 }); if (!r.headersSent) r.writeHead(502); r.end(); });
       q.pipe(out);
+    });
+    // Lines that stay open, as the reverse proxy of Tailscale passes them on. They can be cut, slowed down and counted.
+    s.lines = new Set();
+    s.serve.on('upgrade', (q, socket, head) => {
+      const headers = Object.fromEntries(Object.entries(q.headers).filter(([k]) => !k.startsWith('tailscale-') && !k.startsWith('x-forwarded-') && k !== 'forwarded'));
+      Object.assign(headers, { 'x-forwarded-for': s.from, 'x-forwarded-proto': 'https', 'x-forwarded-host': q.headers.host, 'tailscale-user-login': s.login });
+      const inner = connect(s.port, '127.0.0.1', () => {
+        inner.write(`${q.method} ${q.url} HTTP/1.1\r\n${Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join('\r\n')}\r\n\r\n`); inner.write(head);
+        const line = { socket, inner, down: 0, slow: 0 }; s.lines.add(line); s.requests.push({ at: Date.now(), method: 'LINE', path: q.url, status: 101 });
+        let wait = Promise.resolve();
+        inner.on('data', (d) => { line.down += d.length; if (!s.slow) { if (!line.slow) { socket.write(d); return; } } line.slow++; inner.pause(); wait = wait.then(() => sleep(d.length / (s.slow || 1e6) * 1000)).then(() => { socket.write(d); line.slow--; inner.resume(); }); });
+        socket.pipe(inner);
+        const over = () => { s.lines.delete(line); socket.destroy(); inner.destroy(); }; for (const x of [socket, inner]) { x.on('error', over); x.on('close', over); }
+      });
+      inner.on('error', () => socket.destroy());
     });
     const servePort = await listen(s.serve);
     // Stands in for the private network's name service: only this one name leads anywhere.
@@ -114,6 +131,11 @@ export class Stage {
 
   /** What the stand-in for the AI says. The first rule that fits the newest question wins. */
   ai(rules, more = {}, which = 'small') { const f = join(this.root, `brain/${which}.json`); writeFileSync(`${f}.new`, JSON.stringify({ rules, ...more })); renameSync(`${f}.new`, f); }
+  /** Changes the pretend desktop. */
+  desk(name, on = '') { const f = join(this.root, `desk-${name}`); if (on === false) rmSync(f, { force: true }); else writeFileSync(f, String(on)); }
+  /** What the mouse and the keys did on the pretend desktop. */
+  did() { const f = join(this.root, 'live.txt'); return existsSync(f) ? readFileSync(f, 'utf8').trim().split('\n') : []; }
+  allowAdmin() { return execFileSync('dotnet', [DLL, this.root, 'allow-admin'], { encoding: 'utf8' }); }
   shaped = () => this.asked('small', 'shaped');
   asked(which = 'small', what = 'asked') { const f = join(this.root, `brain/${which}.json.${what}`); return existsSync(f) ? readFileSync(f, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []; }
   /** Loads the big model in the stand-in for Atomic Chat. Rules: { if, thought, say, delayMs, status, dieAfter, full, hold }. */

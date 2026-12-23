@@ -21,7 +21,8 @@ async function fits(s, where) {
   const bad = await s.page.evaluate(() => {
     const out = [], w = document.documentElement.clientWidth;
     if (document.documentElement.scrollWidth > w) out.push(`page is ${document.documentElement.scrollWidth} wide on ${w}`);
-    for (const e of document.querySelectorAll('button, input, textarea, summary')) {
+    for (const e of document.querySelectorAll('button, input, textarea:not(.typing), summary')) {
+      if (e.hidden) continue;
       const r = e.getBoundingClientRect(); if (r.height < 44) out.push(`${e.textContent} is only ${r.height} high`);
       if (r.right > w + 0.5 || r.left < -0.5) out.push(`${e.textContent} sticks out`);
     }
@@ -35,13 +36,13 @@ async function fits(s, where) {
   assert.deepEqual(r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(', ')}`), [], where);
 }
 
-/** options.faults: a fault this test provokes on purpose, so the gateway may report that one and no other. */
+/** options.faults: a fault this test provokes on purpose, so the gateway may report that one and no other. options.page: the same for what the browser says about it. */
 export const on = (test) => ({ shot, fits, on: (name, work, options = {}) => {
   test(name, { timeout: 90_000 }, async () => {
     const s = await Stage.start(options);
     try {
       await work(s);
-      assert.deepEqual(s.faults, [], 'the page reported faults');
+      assert.deepEqual(s.faults.filter((f) => !options.page?.test(f)), [], 'the page reported faults');
       assert.deepEqual(s.otherHosts, [], 'the page talked to another place');
       const reported = s.said.split(/^(?=\w+: )/m).filter((x) => /^(fail|crit):/.test(x) && !options.faults?.test(x));
       assert.deepEqual(reported, [], 'the gateway reported faults');

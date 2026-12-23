@@ -45,7 +45,7 @@ await app.RunAsync();
 return 0;
 
 IHostedService Brain(IServiceProvider p) => new BrainService(paths, new StageMachine(root), new StageClock(root), p.GetRequiredService<ILogger<BrainService>>());
-IHostedService Admin(IServiceProvider p) => new AdminService(paths, new StageClock(root), p.GetRequiredService<ILogger<AdminService>>(), new StageAdmin(root)) { Alert = text => File.AppendAllTextAsync(Path.Combine(root, "alerts.txt"), text + "\n") };
+IHostedService Admin(IServiceProvider p) => new AdminService(paths, new StageClock(root), p.GetRequiredService<ILogger<AdminService>>(), new StageAdmin(root)) { Live = new FakeLauncher(paths, root, p.GetRequiredService<ILogger<AdminService>>()), Alert = text => File.AppendAllTextAsync(Path.Combine(root, "alerts.txt"), text + "\n") };
 IHostedService Hands(IServiceProvider p) => new HandsService(paths, new StageClock(root), p.GetRequiredService<ILogger<HandsService>>(), new StagePcEyes(root)) { Store = Path.Combine(root, "undo"), Opener = new StageOpener(root), Box = new StageBox(), Screen = new StageScreen(root), Deep = Deep(p), Reader = Environment.ProcessPath, ReaderArguments = Environment.ProcessPath!.Contains("dotnet") ? [typeof(StageClock).Assembly.Location, root] : [root] };
 
 // With the real engine code of Atomic Chat, where a test asks for it. think.json: { "program": "node", "arguments": [] }

@@ -69,7 +69,7 @@ on('trouble is shown in plain words', async (s) => {
   s.machine({ ...GOOD, gpu: 'NVIDIA GeForce RTX 5060 Ti, 84, 99, 8000, 8151, 170' }); await s.see('Too hot');
   s.worker({ beatAt: new Date(Date.now() - 400_000).toISOString() }); await s.see('Silent'); await s.see('No sign of life for 6 min'); await shot(s, 'trouble');
   s.worker({}, 120); await s.see('the helper in your Windows session is not running');
-  s.worker({ problem: 'No heartbeat file was found.' }); await s.see('No heartbeat file was found.');
+  s.worker({ problem: 'No heartbeat file was found.' }); await s.page.getByRole('heading', { name: 'Night worker' }).waitFor({ state: 'detached' });
   s.machine({ ...GOOD, gpu: null }); await s.see('The graphics card did not answer.');
 });
 

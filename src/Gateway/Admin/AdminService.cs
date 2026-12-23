@@ -30,6 +30,9 @@ public sealed partial class AdminService(AppPaths paths, TimeProvider time, ILog
 {
     public static readonly TimeSpan Life = TimeSpan.FromMinutes(2);
     public IReadOnlyList<string> MayConnect { get; init; } = [ServiceSid.Of(GatewayHost.ServiceName)];
+    /// <summary>Shows the screen on the phone. Null: this Windows cannot do that.</summary>
+    public ILiveLauncher? Live { get; init; }
+    public static readonly TimeSpan LiveLongest = TimeSpan.FromHours(12);
     /// <summary>Sends the phone an alert that does not come from the gateway. It holds a code that the phone also works out from the words it shows.</summary>
     public Func<string, Task>? Alert { get; init; }
 
@@ -66,6 +69,11 @@ public sealed partial class AdminService(AppPaths paths, TimeProvider time, ILog
             {
                 "plan" => await PrepareAsync(ToolBook.Check(body["tool"]?.GetValue<string>(), body["args"] as JsonObject)),
                 "carry-out" => await CarryOutAsync(body["plan"]?.GetValue<string>() ?? "", body["proof"] as JsonObject),
+                "live-plan" => PrepareLive(),
+                "live-start" => await StartLiveAsync(body["plan"]?.GetValue<string>() ?? "", body["proof"] as JsonObject),
+                "live-stop" => StopLive(),
+                "live-attention" => await AttentionAsync(),
+                "live-state" => LiveState(),
                 _ => throw new RefusedException("The administrator helper does not know that."),
             };
         }
@@ -84,19 +92,66 @@ public sealed partial class AdminService(AppPaths paths, TimeProvider time, ILog
             "admin_command" => await CommandAsync(call.Text("about")!, call.Text("script")!.ReplaceLineEndings("\n").Trim()),
             _ => throw new RefusedException("The administrator helper cannot do that."),
         };
+        var (asked, challenge) = Wait(pin, lines, deed);
+        if (Alert is { } alert) _ = Task.Run(async () => { try { await alert($"Code {CodeOf(challenge)}. An administrator command waits for your face or finger."); } catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { logger.LogWarning(e, "The code could not be sent."); } });
+        return asked;
+    }
+
+    private (JsonObject Asked, byte[] Challenge) Wait(AdminPin pin, IReadOnlyList<string> lines, Func<Task<string>> deed)
+    {
         var id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         var challenge = ChallengeOf(id, lines);
         // A new one takes the place of the last one, so there is never more than one thing that a signature could mean.
         lock (_gate) _pending = new Pending(id, lines, challenge, time.GetUtcNow() + Life, deed);
-        if (Alert is { } alert) _ = Task.Run(async () => { try { await alert($"Code {CodeOf(challenge)}. An administrator command waits for your face or finger."); } catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { logger.LogWarning(e, "The code could not be sent."); } });
-        return new JsonObject
+        return (new JsonObject
         {
             ["plan"] = id, ["lines"] = new JsonArray([.. lines.Select(l => (JsonNode)l)]),
             ["sign"] = new JsonObject { ["challenge"] = System.Buffers.Text.Base64Url.EncodeToString(challenge), ["rpId"] = pin.Host, ["credential"] = System.Buffers.Text.Base64Url.EncodeToString(pin.Phone.CredentialId), ["seconds"] = (int)Life.TotalSeconds },
-        };
+        }, challenge);
     }
 
-    private async Task<JsonObject> CarryOutAsync(string id, JsonObject? proof)
+    private const string LiveWords = "Open this PC for this phone: its live screen, mouse, keyboard and all files";
+
+    /// <summary>The live screen reaches everything on the PC, so it needs the same signature as an administrator command.</summary>
+    private JsonObject PrepareLive()
+    {
+        if (Live is null) throw new RefusedException("The live screen only works on Windows.");
+        return Wait(Pin(), [LiveWords, "Also windows that ask for administrator rights, the sign-in screen, and files that are protected", $"Until you stop it, and at the latest after {LiveLongest.TotalHours:F0} hours"], () => Live.StartAsync(time.GetUtcNow() + LiveLongest)).Asked;
+    }
+
+    private async Task<JsonObject> StartLiveAsync(string id, JsonObject? proof)
+    {
+        var p = await SignedPendingAsync(id, proof);
+        if (p.Lines[0] != LiveWords) throw new RefusedException("That signature was meant for something else. Nothing was done.");
+        _log.Write("signed", LiveWords);
+        var pipe = await p.Do();
+        _log.Write("live", "the PC is open for the phone");
+        return new JsonObject { ["pipe"] = pipe };
+    }
+
+    private JsonObject StopLive()
+    {
+        if (Live is { Running: true }) { Live.Stop(); _log.Write("live", "the PC was closed for the phone"); }
+        return LiveState();
+    }
+
+    private async Task<JsonObject> AttentionAsync()
+    {
+        // Only while the owner has the screen open.
+        if (Live is not { Running: true }) throw new RefusedException("The live screen is not open.");
+        await Task.Run(Live.Attention);
+        return LiveState();
+    }
+
+    private JsonObject LiveState()
+    {
+        string? why = Live is null ? "The live screen only works on Windows." : null;
+        try { if (why is null) Pin(); } catch (RefusedException) { why = "Run \"Allow admin\" once at the PC. Then this phone may show the screen and use mouse and keyboard."; }
+        return new JsonObject { ["open"] = Live?.Running == true, ["why"] = why };
+    }
+
+    /// <summary>What the signature is for, once it is proved to be right. There is one try.</summary>
+    private async Task<Pending> SignedPendingAsync(string id, JsonObject? proof)
     {
         Pending p;
         lock (_gate)
@@ -112,11 +167,18 @@ public sealed partial class AdminService(AppPaths paths, TimeProvider time, ILog
         var pin = Pin();
         if (await SignedAsync(pin, p.Challenge, proof) is not { } count) { _log.Write("refused", $"wrong signature: {Cut(what)}"); throw new RefusedException("The signature is not right for this command. Nothing was done."); }
         if (count != pin.Phone.SignCount) AtomicFile.Write(paths.AdminPin, JsonSerializer.SerializeToUtf8Bytes(pin with { Phone = pin.Phone with { SignCount = count } }, GatewayJson.Default.AdminPin));
+        return p;
+    }
+
+    private async Task<JsonObject> CarryOutAsync(string id, JsonObject? proof)
+    {
+        var p = await SignedPendingAsync(id, proof);
+        if (p.Lines[0] == LiveWords) throw new RefusedException("That signature was meant for something else. Nothing was done.");
         if (!await _one.WaitAsync(0)) throw new RefusedException("Another administrator command is still running.");
         try
         {
             // No log, no action.
-            _log.Write("signed", Cut(what));
+            _log.Write("signed", Cut(string.Join(" / ", p.Lines).ReplaceLineEndings(" ")));
             var said = await p.Do();
             _log.Write("done", Cut(said.ReplaceLineEndings(" ")));
             return new JsonObject { ["text"] = said, ["brief"] = said.StartsWith("Done", StringComparison.Ordinal) ? "done" : "it did not go well" };

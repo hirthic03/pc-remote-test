@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { addThisPhone, alertsOff, alertsOn, alertState, ApiError, deleteRecipe, listRecipes, pressRecipe, closeDoor, getBrain, getThink, setThinkAuto, getLog, getState, getStatus, leaveCard, sayWhy, signIn, signOut, type BrainPart, type BrainView, type ThinkView, type AlertState, type LogReply, type PcStatus, type Recipe, type Step } from './api';
 import { checkLog, keep, lastMark } from './log';
 import { Chat, remember } from './Chat';
+import { Files } from './Files';
+import { Icon } from './Icon';
+import { phone } from './phone';
+import { Screen } from './Live';
 
 type View = { at: 'loading' } | { at: Step } | { at: 'away'; why: string } | { at: 'refused' } | { at: 'closed' };
 
@@ -79,18 +83,21 @@ function SignIn({ onDone }: { onDone: () => void }) {
   );
 }
 
-type Tab = 'chat' | 'pc';
+type Tab = 'chat' | 'screen' | 'files' | 'pc';
 interface InsideProps { fail: (e: unknown) => boolean; onSignedOut: () => void; onClosed: () => void }
+
+const TABS = [['chat', 'Chat'], ['screen', 'Screen'], ['files', 'Files'], ['pc', 'PC']] as const;
 
 function Inside(props: InsideProps) {
   const [tab, setTab] = useState<Tab>('chat');
+  // The screen of the PC gets the whole phone.
+  const [full, setFull] = useState(false);
   return (
     <>
-      {tab === 'chat' ? <Chat fail={props.fail} /> : <Home {...props} onChat={() => setTab('chat')} />}
-      <nav className="tabs" aria-label="Pages">
-        <button aria-current={tab === 'chat' ? 'page' : undefined} onClick={() => setTab('chat')}>Chat</button>
-        <button aria-current={tab === 'pc' ? 'page' : undefined} onClick={() => setTab('pc')}>PC</button>
-      </nav>
+      {tab === 'chat' ? <Chat fail={props.fail} /> : tab === 'screen' ? <Screen fail={props.fail} onFull={setFull} /> : tab === 'files' ? <Files fail={props.fail} /> : <Home {...props} onChat={() => setTab('chat')} />}
+      {!full && <nav className="tabs" aria-label="Pages">{TABS.map(([id, name]) => (
+        <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}><Icon name={id} />{name}</button>))}
+      </nav>}
     </>
   );
 }
@@ -101,6 +108,7 @@ function Home({ fail, onSignedOut, onClosed, onChat }: InsideProps & { onChat: (
   const [log, setLog] = useState<LogReply | null>(null);
   const [logProblem, setLogProblem] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  const [look, setLook] = useState(phone.look);
   const { busy, why, run } = useAction();
 
   useEffect(() => {
@@ -163,6 +171,7 @@ function Home({ fail, onSignedOut, onClosed, onChat }: InsideProps & { onChat: (
       </section>
       <footer>
         <button className="small" disabled={busy} onClick={() => run(async () => { await signOut(); onSignedOut(); })}>Lock</button>
+        <button className="small" onClick={() => { const to = look === 'dark' ? 'light' : 'dark'; phone.setLook(to); setLook(to); }}>{look === 'dark' ? 'Light look' : 'Dark look'}</button>
         {!asking && <button className="stop" onClick={() => setAsking(true)}>Close the door</button>}
         {asking && (
           <div className="ask" role="alertdialog" aria-label="Close the door">
@@ -177,25 +186,39 @@ function Home({ fail, onSignedOut, onClosed, onChat }: InsideProps & { onChat: (
   );
 }
 
+/** The heart of the PC at one look: how hot it is in the middle, and how much of the processor, the memory and the graphics card is in use around it. */
+function Core({ temp, arcs }: { temp: number | null; arcs: { name: string; part: number | null }[] }) {
+  const hot = temp !== null && temp >= 83, warm = temp !== null && temp >= 70;
+  return (
+    <div className={hot ? 'core hot' : warm ? 'core warm' : 'core'}>
+      <svg viewBox="0 0 200 200" aria-hidden="true">{arcs.map((a, i) => {
+        const r = 92 - i * 14, all = 2 * Math.PI * r, open = all * 0.78;
+        return <g key={a.name} className={`arc a${i}`}><circle cx="100" cy="100" r={r} strokeDasharray={`${open} ${all}`} /><circle className="fill" cx="100" cy="100" r={r} strokeDasharray={`${open * Math.min(1, Math.max(0, a.part ?? 0))} ${all}`} /></g>;
+      })}</svg>
+      <p className={hot ? 'big bad' : 'big'}>{temp !== null ? `${Math.round(temp)}°C` : 'No reading'}</p>
+    </div>
+  );
+}
+
 function Status({ s, old }: { s: PcStatus; old: boolean }) {
   const memoryUsed = s.memoryTotalBytes && s.memoryFreeBytes !== null ? 1 - s.memoryFreeBytes / s.memoryTotalBytes : null;
   const temp = s.gpu?.tempC ?? null;
+  const row = (kind: string, name: string, value: string, more?: string) => <li className={kind} key={name}><span>{name}</span><b>{value}</b>{more && <span className="quiet">{more}</span>}</li>;
   return (
     <div className={old ? 'status old' : 'status'}>
+      <section className="heart">
+        <h2>Heat and load</h2>
+        <Core temp={temp} arcs={[{ name: 'Processor', part: s.cpuPercent === null ? null : s.cpuPercent / 100 }, { name: 'Memory', part: memoryUsed }, { name: 'Graphics card', part: s.gpu?.busyPercent == null ? null : s.gpu.busyPercent / 100 }]} />
+        <ul className="legend">
+          {row('a0', 'Processor', s.cpuPercent === null ? 'No reading' : `${Math.round(s.cpuPercent)}%`)}
+          {row('a1', 'Memory', memoryUsed === null ? 'No reading' : `${Math.round(memoryUsed * 100)}%`, memoryUsed === null ? undefined : `${gib(s.memoryFreeBytes!)} free of ${gib(s.memoryTotalBytes!)}`)}
+          {s.gpu ? row('a2', 'Graphics card', s.gpu.busyPercent === null ? 'No reading' : `${Math.round(s.gpu.busyPercent)}%`, s.gpu.usedMiB !== null && s.gpu.totalMiB !== null ? `${gib(s.gpu.usedMiB * 1048576)} of ${gib(s.gpu.totalMiB * 1048576)} used` : undefined) : <li className="quiet">{s.gpuProblem}</li>}
+        </ul>
+        {temp !== null && temp >= 83 && <p className="bad">Too hot. Nothing is stopped by itself.</p>}
+      </section>
       <Night s={s} />
       <section>
-        <h2>Graphics card</h2>
-        {s.gpu ? <>
-          <p className={temp !== null && temp >= 83 ? 'big bad' : 'big'}>{temp !== null ? `${Math.round(temp)}°C` : 'No reading'}</p>
-          {temp !== null && temp >= 83 && <p className="bad">Too hot. Nothing is stopped by itself.</p>}
-          {s.gpu.usedMiB !== null && s.gpu.totalMiB !== null && <Bar label="Card memory" part={s.gpu.usedMiB / s.gpu.totalMiB} text={`${gib(s.gpu.usedMiB * 1048576)} of ${gib(s.gpu.totalMiB * 1048576)}`} />}
-          {s.gpu.busyPercent !== null && <Bar label="Busy" part={s.gpu.busyPercent / 100} text={`${Math.round(s.gpu.busyPercent)}%`} />}
-        </> : <p className="quiet">{s.gpuProblem}</p>}
-      </section>
-      <section>
-        <h2>PC</h2>
-        {s.cpuPercent !== null && <Bar label="Processor" part={s.cpuPercent / 100} text={`${Math.round(s.cpuPercent)}%`} />}
-        {memoryUsed !== null && <Bar label="Memory" part={memoryUsed} text={`${gib(s.memoryFreeBytes!)} free of ${gib(s.memoryTotalBytes!)}`} />}
+        <h2>Disks</h2>
         {s.disks.map((d) => <Bar key={d.name} label={`Disk ${d.name.replace(/\\$/, '')}`} part={1 - d.freeBytes / d.totalBytes} text={`${gb(d.freeBytes)} free of ${gb(d.totalBytes)}`} />)}
         <p className="quiet">On for {long(s.upSeconds)}</p>
       </section>

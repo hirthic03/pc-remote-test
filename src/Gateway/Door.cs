@@ -48,12 +48,16 @@ public sealed class Door(GatewayConfig config, PhoneStore phones, SetupCode code
         if (request.Headers.ContainsKey("Tailscale-Funnel-Request")) return "came from the public internet";
         if (!TailnetAddress.TryParse(One(request.Headers["X-Forwarded-For"]), out var address)) return "not from the private network";
         if (!string.Equals(One(request.Headers["Tailscale-User-Login"]), config.OwnerLogin, StringComparison.OrdinalIgnoreCase)) return "another person";
-        if (!HttpMethods.IsGet(request.Method))
+        // Download programs first ask how large a file is.
+        if (!HttpMethods.IsGet(request.Method) && !(HttpMethods.IsHead(request.Method) && request.Path.StartsWithSegments("/api/take")))
         {
             if (!HttpMethods.IsPost(request.Method)) return "unusual request";
             if (One(request.Headers.Origin) != config.Origin) return "sent by another website";
-            if (request.ContentType is not "application/json") return "unusual content";
+            // Pieces of a file have a kind of their own. Like JSON, another website cannot send it without being asked first.
+            if (request.ContentType is not "application/json" && !(request.ContentType == "application/octet-stream" && request.Path.StartsWithSegments("/api/files/put"))) return "unusual content";
         }
+        // Browsers let any website open such a line to anywhere. They only tell who it was.
+        if (request.Headers.ContainsKey("Upgrade") && One(request.Headers.Origin) != config.Origin) return "a line opened by another website";
         // A link to the front page may be tapped anywhere. Everything else must come from our own page.
         if (One(request.Headers["Sec-Fetch-Site"]) is { } site && site is not ("same-origin" or "none") && !IsFrontPageLink(request)) return "asked by another website";
 

@@ -21,6 +21,7 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
     <ProjectReference Include="../Core/Core.csproj" />
     <InternalsVisibleTo Include="PcRemote.Gateway.Tests" />
     <InternalsVisibleTo Include="PcRemote.Stage" />

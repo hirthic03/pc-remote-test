@@ -18,13 +18,13 @@ export class ApiError extends Error {
   constructor(readonly kind: 'away' | 'refused' | 'sign-in' | 'said', message: string) { super(message); }
 }
 
-async function call(path: string, body?: unknown): Promise<unknown> {
+async function call(path: string, body?: unknown, limit = 15_000): Promise<unknown> {
   let reply: Response;
   try {
     reply = await fetch(`/api/${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
-      credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(15_000),
+      credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(limit),
     });
   } catch {
     throw new ApiError('away', 'The PC cannot be reached.');
@@ -198,6 +198,55 @@ export const signAsk = async (a: Ask) => {
   if (!a.sign || !(await meaningOf(a)).honest) throw new ApiError('said', 'The words on the screen are not what would be signed. Nothing was signed.');
   return answerAsk(a.id, true, await prove(a.sign.challenge, a.sign.rpId, [a.sign.credential], a.sign.seconds * 1000));
 };
+
+/** The live screen: what is open, what has to be signed for it, and the signature over exactly these words. */
+export const liveState = async () => (await call('live')) as { open: boolean; why: string | null };
+export const livePlan = async () => { const p = (await call('live/plan', {})) as { plan: string; lines: string[]; sign: Sign }; return { id: p.plan, plan: p.plan, lines: p.lines, sign: p.sign, why: '', until: '' } satisfies Ask; };
+export const liveStart = async (a: Ask) => {
+  if (!a.sign || !(await meaningOf(a)).honest) throw new ApiError('said', 'The words on the screen are not what would be signed. Nothing was signed.');
+  await call('live/start', { plan: a.plan, proof: await prove(a.sign.challenge, a.sign.rpId, [a.sign.credential], a.sign.seconds * 1000) });
+};
+export const liveStop = () => call('live/stop', {});
+export const liveAttention = () => call('live/attention', {});
+
+export interface Place { name: string; path: string; drive?: boolean; free?: number; total?: number }
+export interface FileItem { name: string; path: string; folder: boolean; at?: string; size?: number; hidden?: boolean; cloud?: boolean }
+export const fileAsk = (verb: 'places' | 'list' | 'search' | 'download' | 'pack' | 'packed' | 'forget' | 'folder' | 'rename' | 'recycle' | 'begin' | 'end', body: unknown) => call(`files/${verb}`, body, 240_000);
+
+/** Sends one file in pieces. After a break it goes on by itself, and the same file chosen again later goes on where it stopped. Returns the name it got on the PC. */
+export async function putFile(folder: string, file: File, tell: (part: number) => void, stop: AbortSignal): Promise<string> {
+  const mark = toHex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${file.name}|${file.size}|${file.lastModified}`))).slice(0, 24);
+  const begin = async () => (await call('files/begin', { folder, name: file.name, size: file.size, mark })) as { id: string; have: number };
+  let { id, have } = await begin();
+  let broken = 0;
+  while (have < file.size) {
+    if (stop.aborted) return file.name;
+    tell(have / file.size);
+    try {
+      const piece = await file.slice(have, have + 1_500_000).arrayBuffer();
+      const r = await fetch(`/api/files/put/${id}/${have}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: piece, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.any([stop, AbortSignal.timeout(120_000)]) });
+      if (r.status === 401) throw new ApiError('sign-in', 'Sign in again.');
+      const said = (await r.json().catch(() => null)) as { have?: number; message?: string } | null;
+      if (!r.ok || said?.have === undefined) throw new ApiError(said?.message ? 'said' : 'away', said?.message ?? 'The PC cannot be reached.');
+      have = said.have; broken = 0;
+    } catch (e) {
+      if (stop.aborted) return file.name;
+      if (e instanceof ApiError && e.kind !== 'away') throw e;
+      if (e instanceof DOMException && (e.name === 'NotReadableError' || e.name === 'NotFoundError')) throw new ApiError('said', 'The phone does not give that file any more. Was it changed or moved?');
+      // The line broke. It is tried for about two minutes, then he is told.
+      if (++broken > 12) throw new ApiError('away', 'The line broke. Choose the same file again later, then it goes on where it stopped.');
+      await new Promise((r) => setTimeout(r, Math.min(1000 * 1.5 ** broken, 15_000)));
+      try { ({ id, have } = await begin()); } catch (f) { if (f instanceof ApiError && f.kind !== 'away') throw f; }
+    }
+  }
+  tell(1);
+  // The PC may ask itself twice, but it makes only one file of it.
+  for (let i = 0; ; i++) {
+    try { return ((await call('files/end', { id })) as { name: string }).name; }
+    catch (e) { if (!(e instanceof ApiError) || e.kind !== 'away' || i >= 6 || stop.aborted) throw e; await new Promise((r) => setTimeout(r, 1000 * 1.5 ** i)); }
+  }
+}
+const toHex = (b: ArrayBuffer) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, '0')).join('');
 
 /** Turns anything that can go wrong into one plain sentence. */
 export function sayWhy(e: unknown): string {
