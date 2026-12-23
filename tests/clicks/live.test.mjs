@@ -146,7 +146,8 @@ on('without his face nobody sees the screen, and with it only as long as he want
 
 on('Lock on the phone, and the closed door, end the screen at once', async (s) => {
   await s.addPhone('chat'); await open(s); await s.page.getByRole('button', { name: 'Close the screen' }).tap(); await s.home(); await s.tap('Lock'); await s.title('PC Remote');
-  await s.tap('Unlock'); await s.title('Chat'); await s.tap('Screen'); await s.title('Screen'); await sleep(500); assert.equal(await s.page.getByText('The PC is open for this phone.').count(), 0);
+  // He comes back to the page where he was.
+  await s.tap('Unlock'); await s.title('My PC'); await s.tap('Screen'); await s.title('Screen'); await sleep(500); assert.equal(await s.page.getByText('The PC is open for this phone.').count(), 0);
   await open(s); const { writeFileSync } = await import('node:fs'); const { join } = await import('node:path'); writeFileSync(join(s.root, 'private/closed.json'), '{}');
   await until('no line is left', () => s.lines.size === 0); await until('he is told', async () => await s.page.getByRole('application').count() === 0 || await s.page.getByText('The line broke').count() === 1);
 }, { faults: /./ });

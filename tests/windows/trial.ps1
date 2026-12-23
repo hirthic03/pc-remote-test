@@ -133,6 +133,17 @@ Check (-not (Get-Process PcRemote.* -ErrorAction SilentlyContinue)) 'nothing of 
 Check (-not [Diagnostics.EventLog]::SourceExists('PcRemoteGateway')) 'no event source is left'
 Check (-not (Test-Path (Join-Path (Split-Path $fake) 'serve'))) 'the private address is closed'
 $calls = Get-Content (Join-Path (Split-Path $fake) 'calls.txt'); Check (-not ($calls -match 'funnel')) 'Funnel was never touched'; $calls | Sort-Object -Unique | ForEach-Object { Write-Host "       tailscale $_" }
+Write-Host '== a second PC or laptop: another one is called pc already, and there is no worker, no card and no AI model'
+Set-Content -LiteralPath (Join-Path (Split-Path $fake) 'taken') -Value ''
+$empty = Join-Path $env:RUNNER_TEMP 'no models'; New-Item -ItemType Directory -Force $empty | Out-Null
+$bare = @('-Tailscale', $fake, '-Models', $empty); $own = "$env:COMPUTERNAME".ToLowerInvariant()
+$r = Setup $package 'install.ps1' $bare; Write-Host $r.Out; Check ($r.Code -eq 0 -and $r.Out -match [regex]::Escape("https://$own.tail1234.ts.net") -and $r.Out -notmatch 'pc-1') "it is called $own"
+Check ($r.Out -match 'no AI model. The screen, the files' -and $r.Out -match 'no graphics card for the main AI') 'without an AI model everything else is installed, and it says so'
+Check ((Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:47817/api/state' -Headers @{ Host = "$own.tail1234.ts.net"; 'X-Forwarded-For' = '100.101.102.103'; 'X-Forwarded-Proto' = 'https'; 'Tailscale-User-Login' = 'owner@example.com'; Origin = 'https://pc.tail1234.ts.net' }).Headers['Access-Control-Allow-Origin'] -eq 'https://pc.tail1234.ts.net') 'the app of the first PC may add it now'
+$r = Setup $package 'install.ps1' $bare; Check ($r.Code -eq 0 -and $r.Out -match [regex]::Escape("https://$own.tail1234.ts.net")) 'an update keeps its name'
+Check ((Get-Content (Join-Path (Split-Path $fake) 'calls.txt') | Select-Object -Last 3 | Out-String) -match "up --unattended --hostname=$own") 'and asks for that name from the start'
+$r = Setup $package 'uninstall.ps1' @('-Tailscale', $fake); Check ($r.Code -eq 0 -and (Nothing-There)) 'and it is removed again'
+Remove-Item (Join-Path (Split-Path $fake) 'taken')
 $r = Setup $package 'install.ps1' $given; Check ($r.Code -eq 0) 'it can be installed again'
 $r = Setup $package 'uninstall.ps1' @('-Tailscale', $fake); Check ($r.Code -eq 0 -and (Nothing-There)) 'and removed again'
 Write-Host "All $passed checks passed."

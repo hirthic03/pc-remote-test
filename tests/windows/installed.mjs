@@ -25,7 +25,7 @@ try {
   for (let i = 0; i < 40 && Number((await s.page.getByText(/of 600/).innerText()).split(' ')[0]) === first; i++) await sleep(1000);
   assert.ok(Number((await s.page.getByText(/of 600/).innerText()).split(' ')[0]) > first, 'the worker progress moves');
   await s.page.screenshot({ path: 'out/installed.png', fullPage: true });
-  await s.see(/whole, \d+ lines/); await s.page.locator('summary').tap(); await s.see('iPhone, 100.101.102.103 and fd7a:115c:a1e0::9');
+  await s.see(/whole, \d+ lines/); await s.page.locator('summary').filter({ hasText: /^Log/ }).tap(); await s.see('iPhone, 100.101.102.103 and fd7a:115c:a1e0::9');
   // The phone's second address is known too.
   s.from = 'fd7a:115c:a1e0::9'; await s.page.reload(); await s.home(); s.from = '100.101.102.103';
   assert.equal(await s.knock('100.64.0.5'), 404);

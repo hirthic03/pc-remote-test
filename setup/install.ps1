@@ -41,7 +41,8 @@ try {
     $node = Get-AuthenticodeSignature -LiteralPath (Join-Path $package 'app\gateway\think\node.exe')
     if ($node.Status -ne 'Valid' -or $node.SignerCertificate.Subject -notmatch 'OpenJS Foundation') { throw "node.exe is not signed by its makers ($($node.Status)). Nothing was changed." }
 
-    if (-not [Environment]::Is64BitOperatingSystem -or ([Environment]::OSVersion.Version.Build -lt 22000 -and -not $Quiet)) { throw 'This needs 64-bit Windows 11.' }
+    if (-not [Environment]::Is64BitOperatingSystem -or [Environment]::OSVersion.Version.Build -lt 19041) { throw 'This needs 64-bit Windows 11, or Windows 10 from version 2004 on.' }
+    if ($env:PROCESSOR_ARCHITEW6432 -eq 'ARM64' -or $env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { Say 'This PC has an ARM processor. PC Remote was never tested on one. It may work, but nobody has seen it.' }
     $policy = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -Name 'VerifiedAndReputablePolicyState' -ErrorAction SilentlyContinue
     if ($policy -and $policy.VerifiedAndReputablePolicyState -eq 1) {
         throw 'Smart App Control is on. It blocks every program without a paid signature, this one included. Nothing was changed. Tell Claude about this message.'
@@ -84,7 +85,11 @@ try {
         Say 'Do not use a nightworks.net address: Tailscale treats those as a business. Remember which account you use, the phone needs the same one.'
     }
     # Also run when it is signed in already, so that these settings are certain. unattended: it works before anyone signs in to Windows.
-    $up = Start-Process -FilePath $Tailscale -ArgumentList 'up --unattended --hostname=pc --accept-dns=false --accept-routes=false --reset' -NoNewWindow -PassThru
+    # The name of this PC must never change later, because the key on the phone belongs to it. So an update takes the name from before.
+    $wanted = 'pc'
+    $known = Join-Path $Private 'config.json'
+    if (Test-Path -LiteralPath $known) { $label = ((Get-Content -LiteralPath $known -Raw | ConvertFrom-Json).host -split '\.')[0]; if ($label -match '^[a-z0-9-]+$') { $wanted = $label } }
+    $up = Start-Process -FilePath $Tailscale -ArgumentList "up --unattended --hostname=$wanted --accept-dns=false --accept-routes=false --reset" -NoNewWindow -PassThru
     $opened = $false
     $until = (Get-Date).AddMinutes(10)
     while ($true) {
@@ -96,6 +101,14 @@ try {
         Start-Sleep -Seconds 2
     }
     if (-not $up.WaitForExit(20000)) { $up.Kill() }
+    # Another PC of yours is called "pc" already. This one then gets the name that Windows gave it, which tells you more than "pc-1".
+    if ($wanted -eq 'pc' -and $net.Self.DNSName -match '^pc-\d+\.') {
+        $own = ("$env:COMPUTERNAME".ToLowerInvariant() -replace '[^a-z0-9-]', '-').Trim('-')
+        if ($own) {
+            Invoke-Checked $Tailscale @('set', "--hostname=$own") 'Naming this PC' | Out-Null
+            for ($i = 0; $i -lt 60; $i++) { $net = Get-Net; if ($net -and (Get-Field $net.Self 'DNSName') -like "$own*") { break }; Start-Sleep -Seconds 1 }
+        }
+    }
     $hostName = $net.Self.DNSName.TrimEnd('.').ToLowerInvariant()
     $login = $net.User.PSObject.Properties[[string]$net.Self.UserID].Value.LoginName
     if (-not $login -or $hostName -notmatch '^[a-z0-9-]+(\.[a-z0-9-]+)+$') { throw 'Tailscale did not say who you are or what this PC is called.' }
@@ -127,7 +140,7 @@ try {
     if (-not (Get-Service -Name $AdminName -ErrorAction SilentlyContinue)) { New-Service -Name $AdminName -BinaryPathName ('"{0}" admin' -f $Gateway) -DisplayName 'PC Remote administrator' -Description 'Carries out administrator commands that were signed on the phone with Face ID or fingerprint.' -StartupType Automatic | Out-Null }
     Invoke-Checked $sc @('config', $AdminName, 'obj=', 'LocalSystem', 'start=', 'delayed-auto') 'Setting the account' | Out-Null
     Invoke-Checked $sc @('failure', $AdminName, 'reset=', '86400', 'actions=', 'restart/5000/restart/30000/restart/60000') 'Setting the restart rule' | Out-Null
-    Set-Ours $BrainName 'brain' 'PC Remote AI' 'Runs the local AI for PC Remote. It leaves the graphics card to the Night worker.'
+    Set-Ours $BrainName 'brain' 'PC Remote AI' 'Runs the local AI for PC Remote. It leaves the graphics card to other work.'
     if (-not [Diagnostics.EventLog]::SourceExists($ServiceName)) { New-EventLog -LogName Application -Source $ServiceName }
 
     # The private folder: Windows itself, administrators and the gateway. Nobody else, you without administrator rights included.
@@ -231,7 +244,7 @@ try {
         if (-not $Models) { $Models = [Environment]::GetEnvironmentVariable('OLLAMA_MODELS', 'Machine') }
         if (-not $Models) { $Models = Join-Path $env:USERPROFILE '.ollama\models' }
         # If Ollama's file cannot be used: the same model from its public page, checked against the fingerprint seen when this was built.
-        $wanted = @(
+        $choices = @(
             @{ name = 'qwen3.5:4b'; file = 'small.gguf'; gb = '2.7'; sum = '00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4'; url = 'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf' }
             @{ name = 'qwen3.5:9b'; file = 'main.gguf'; gb = '5.7'; sum = '03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8'; url = 'https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf' }
         )
@@ -250,19 +263,25 @@ try {
             [IO.File]::WriteAllText("$to.from", $m.sum)
             return $to
         }
-        $small = @(Get-Model $wanted[0])[-1]
-        $main = @(Get-Model $wanted[1])[-1]
+        # The main AI needs a graphics card of NVIDIA with 8 GB. A laptop without one is not made to load it for nothing.
+        $card = 0
+        $smi = Join-Path $system 'nvidia-smi.exe'
+        if (Test-Path -LiteralPath $smi) { $m = [regex]::Match((Invoke-Tool $smi @('--query-gpu=memory.total', '--format=csv,noheader,nounits')).Out, '\d+'); if ($m.Success) { $card = [int]$m.Value } }
+        $memory = [Math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
+        if ($memory -lt 12) { Say "This PC has $memory GB of memory. The AI takes about 4 GB while it works, so close large programs then, or say no below. Everything but the AI works without it." }
+        $small = @(Get-Model $choices[0])[-1]
+        $main = if ($card -ge 7500 -or $AnyAnswer) { @(Get-Model $choices[1])[-1] } else { Say 'This PC has no graphics card for the main AI. The small one does all the work.'; $null }
         $brains = @{}
         if ($small) { $brains.small = @{ name = 'qwen3.5:4b'; exe = (Join-Path $ProgramFolder 'llama-cpu\llama-server.exe'); model = $small; context = 16384; threads = 4 } }
         if ($main) { $brains.main = @{ name = 'qwen3.5:9b'; exe = (Join-Path $ProgramFolder 'llama-card\llama-server.exe'); model = $main; context = 16384; threads = 4; card = $true; needMiB = 6000; extra = @('--device', 'Vulkan0') } }
         [IO.File]::WriteAllText((Join-Path $Brain 'brain.json'), ($brains | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
-        if (-not $small) { throw 'The small AI has no model.' }
+        if (-not $small) { throw 'This PC has no AI model. The screen, the files and everything else on the phone work without it.' }
         Say 'Asking the small AI a sum. This takes up to a minute.'
         $r = Invoke-Tool $Gateway @('try-brain', 'small') 400
         Say $r.Out.Trim()
         if ($r.Code -ne 0 -and -not ($AnyAnswer -and $r.Code -eq 6)) { throw 'The small AI did not pass its test.' }
-        if (-not $main) { Say 'The main AI has no model. The small one does all the work.' }
-        else { Say 'The main AI uses the graphics card, so it is only tried when the Night worker is stopped. The phone shows how it goes.' }
+        if (-not $main) { Say 'The small AI does all the work.' }
+        else { Say 'The main AI uses the graphics card, so it is only tried when nothing else needs the card. The phone shows how it goes.' }
     } catch { $aiProblem = $_.Exception.Message; Say "NOT READY: $aiProblem Everything else goes on. Start this installer again to repeat this step." }
     Start-Service -Name $BrainName
     Start-Service -Name $AdminName
@@ -298,6 +317,7 @@ try {
         Write-Host ''
         Write-Host '  1. On your phone, install the Tailscale app and sign in with the same account.'
         Write-Host "  2. Open  https://$hostName  in Safari (iPhone) or Chrome (Android)."
+        Write-Host "     Is this your second PC or laptop? Then open PC Remote on your phone as always: page PC, Add a PC or laptop."
         Write-Host "  3. Type this code:  $($code.Out.Trim())   (it works for 20 minutes)" -ForegroundColor Green
         Write-Host '  4. Add the page to your Home Screen, open it from there, and turn on alerts on the page PC.'
         Write-Host '  5. If you want administrator commands from your phone: double-click "Allow admin" here afterwards.'

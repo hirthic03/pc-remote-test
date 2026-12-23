@@ -111,7 +111,7 @@ on('a picture of the screen is shown to the owner and never to the AI', async (s
   await s.addPhone('chat'); s.ai([{ if: '.', say: 'Here it is.' }], { boxes: SCREEN, acts: [{ if: 'sees the picture', say: act('answer') }, { if: '.', say: act('take_picture') }] });
   await s.page.getByLabel('Message').fill('show me the screen'); await s.tap('Send'); await card(s).waitFor({ timeout: 20_000 }); await s.tap('Yes, do it'); await s.see('Here it is.'); await s.page.getByRole('button', { name: 'Send' }).waitFor();
   const image = s.page.getByRole('img', { name: "Picture of the PC's screen" }); await image.waitFor(); assert.equal(await image.evaluate((i) => i.naturalWidth), 1); await s.page.getByRole('button', { name: 'Make the picture large' }).tap(); await shot(s, 'picture');
-  assert.doesNotMatch(JSON.stringify([s.asked(), s.shaped()]), /iVBOR/); const src = await image.getAttribute('src');
+  assert.doesNotMatch(JSON.stringify([s.asked(), s.shaped()]), /iVBOR/); const src = s.requests.findLast((r) => r.path.startsWith('/api/pictures/')).path;
   assert.equal(await s.page.evaluate(async (u) => (await fetch(u)).status, src), 200); s.ahead(31); assert.equal(await s.page.evaluate(async (u) => (await fetch(u)).status, src), 401);
   await s.page.reload(); await s.tap('Unlock'); await s.see('The picture is gone.'); assert.equal(await s.page.evaluate(async (u) => (await fetch(u)).status, src), 404);
 });
