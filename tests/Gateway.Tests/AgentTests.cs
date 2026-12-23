@@ -817,6 +817,20 @@ public sealed class AgentTests : IDisposable
     }
 
     [Fact]
+    public async Task A_script_is_no_way_round_what_he_asked_for()
+    {
+        // The real 4B made a table of its own with a script, when he wanted comparison.txt.
+        var script = Act("run_script", """{"about":"makes a table","script":"'x' | Set-Content .\\out\\result.csv"}""");
+        var (_, did, _) = await OrderAsync("Read both offers. Then write a file called comparison.txt in Documents with the prices of all of them", [script, Act("write_file", """{"file":"documents/comparison.txt","text":"A"}"""), Act("answer"), "It is written."]);
+        Assert.Equal(["write_file documents/comparison.txt A"], did);
+        (_, did, _) = await OrderAsync("Copy all the drafts to my desktop", [Box("script"), script, Act("answer"), Act("answer"), "It was not done."]);
+        Assert.Empty(did); Assert.Contains("A script cannot do that", Stopped[0]);
+        // For a sum it is just right.
+        (_, did, _) = await OrderAsync("Add up the RM column of all my CSV files", [Box("script"), script, Act("answer"), "It is 5."]);
+        Assert.Contains(did, d => d.StartsWith("run_script", StringComparison.Ordinal)); Assert.Empty(Stopped);
+    }
+
+    [Fact]
     public async Task The_wrong_file_the_wrong_name_and_the_same_thing_twice()
     {
         static string Look(ToolCall c) => c.Tool.Name == "find_files" ? "/d/offer 2.docx\n/d/offer 1.docx" : "";

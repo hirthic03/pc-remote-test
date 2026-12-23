@@ -5,6 +5,8 @@ function Note([string]$what) { [IO.File]::AppendAllText($Out, "$what`n", [Text.U
 $f = New-Object Windows.Forms.Form
 $f.FormBorderStyle = 'None'; $f.StartPosition = 'Manual'; $f.Location = '60,60'; $f.Size = '620,420'; $f.TopMost = $true; $f.BackColor = [Drawing.Color]::FromArgb(27, 79, 114); $f.Text = 'pcr test window'
 $t = New-Object Windows.Forms.TextBox; $t.Multiline = $true; $t.Location = '20,20'; $t.Size = '420,120'; $t.Font = New-Object Drawing.Font('Segoe UI', 12)
+# Text fields of this old kind do not know Ctrl+A by themselves. Every ordinary program does.
+$t.Add_KeyDown({ param($x, $e) if ($e.Control -and $e.KeyCode -eq 'A') { $t.SelectAll(); $e.SuppressKeyPress = $true } })
 $b = New-Object Windows.Forms.Button; $b.Text = 'Save'; $b.Location = '20,160'; $b.Size = '140,50'; $b.BackColor = [Drawing.Color]::FromArgb(154, 160, 166); $b.FlatStyle = 'Flat'
 $b.Add_Click({ Note ('text ' + $t.Text.Replace("`r`n", '\n')); $b.BackColor = [Drawing.Color]::FromArgb(30, 142, 62) })
 $p = New-Object Windows.Forms.Panel; $p.Location = '20,230'; $p.Size = '420,160'; $p.BackColor = [Drawing.Color]::FromArgb(244, 180, 0)

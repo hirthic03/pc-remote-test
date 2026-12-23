@@ -73,6 +73,9 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
 
         if (_carried.Contains(Key(call))) return new Verdict(May.No, "It is done already.", "That was done already, and once is what he asked for. Go on with what is still missing, or use answer.");
 
+        // He wants a certain file, or something done to his files. A script works on copies and puts what it makes into a folder of its own, so that would be something else.
+        if (name == "run_script" && !_asked.HasFlag(Wish.Script) && (Into().Matches(order).SelectMany(m => Names(m.Groups["n"].Value)).FirstOrDefault(Path.HasExtension) is { } wanted ? $"write {wanted}" : (_asked & (Wish.Delete | Wish.Move | Wish.Copy | Wish.Folder)) != 0 ? Wishes.SayAll(_asked) : null) is { } instead)
+            return new Verdict(May.No, $"You asked to {instead}. A script cannot do that.", $"He asked to {instead}. A script cannot do that: it works on copies. Read what you need, and use the tools for changing files.");
         // "Rename notes.txt" is about the name of the file. Its words stay as they are.
         if (name is "edit_file" or "add_to_file" or "write_file" && NewName().IsMatch(order) && (_asked & ~(Wish.Move | Wish.Edit)) == 0) return new Verdict(May.No, "You asked for a new name, not for other words in the file.", "He wants the file to have a new name. Its words stay as they are. Use move_items, with the new name in \"to\".");
         if (enough != Wish.None && (_asked & enough) == 0)
@@ -91,6 +94,9 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
         var (said, taken) = (Names(order), Targets(call).Select(Leaf).ToList());
         return new Verdict(May.Go, Sure: !read || taken.Count > 0 && taken.All(t => said.Any(s => Same(t, s)) || Mentions(t)));
     }
+
+    /// <summary>Does he want something new to lie on his PC afterwards? When he only asks for a sum, the files that a script leaves behind are not kept.</summary>
+    public bool WantsFiles => (_asked & (Wish.Write | Wish.Edit)) != 0;
 
     private readonly HashSet<string> _refusedAnew = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>May it write a file anew that is there already? Yes when he says so, or when the AI itself wrote that file in this chat and he wants it changed. Otherwise the AI is told once to add or to change instead, and then he is asked.</summary>

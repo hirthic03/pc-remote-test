@@ -161,8 +161,12 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         if (order.Contains('?', StringComparison.Ordinal)) return null;
         var wish = Wishes.Of(order);
         const Wish Files = Wish.Delete | Wish.Move | Wish.Copy | Wish.Folder | Wish.Write | Wish.Edit;
-        return (wish & Files) != 0 && (wish & (Wish.Click | Wish.Windows | Wish.Script | Wish.Look | Wish.Give | Wish.Open | Wish.Close)) == 0 && Watch.Names(order).Any(Path.HasExtension) ? "change" : null;
+        if ((wish & Files) == 0 || (wish & (Wish.Click | Wish.Windows | Wish.Script | Wish.Give | Wish.Open | Wish.Close)) != 0 || !Watch.Names(order).Any(Path.HasExtension)) return null;
+        // "Read both offers. Then write comparison.txt" has to begin somewhere with the word of doing. "Tell me what a.txt says about the move" has not.
+        return (wish & Wish.Look) == 0 || DoesIt().IsMatch(order) ? "change" : null;
     }
+
+    [GeneratedRegex(@"(?:^|[.;,:\n]|\b(?:and|then|also|please|dan|kemudian|lalu|tolong))\s*(?:(?:and|then|also|please|after that|dan|kemudian|lepas itu|tolong),?\s+)*(?:write|create|make|save|copy|move|rename|delete|add|append|put|replace|change|update|edit|tulis|buat|simpan|salin|pindah\w*|padam|tambah|tukar|ubah)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex DoesIt();
 
     private async Task<string> RouteAsync(TurnContext turn, IReadOnlyList<ChatLine> lines, CancellationToken stop)
     {
@@ -331,9 +335,9 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             }
             var careful = verdict.Say == May.Ask ? verdict.Why : null;
             var over = _watch.Anew(call, _lines);
-            var o = await agent.Doing.DoAsync(turn, call, _outside, first, room, stop, doubt, careful, verdict.Sure, over);
+            var o = await agent.Doing.DoAsync(turn, call, _outside, first, room, stop, doubt, careful, verdict.Sure, over, _watch.WantsFiles);
             // Only when there is no such place: the same path with another year in it may be a real one.
-            if (o.Result.StartsWith("Not done.", StringComparison.Ordinal) && Missing.Any(m => o.Result.Contains(m, StringComparison.Ordinal)) && Mended(call) is { } right) o = await agent.Doing.DoAsync(turn, call = right, _outside, first, room, stop, doubt, careful, verdict.Sure, over);
+            if (o.Result.StartsWith("Not done.", StringComparison.Ordinal) && Missing.Any(m => o.Result.Contains(m, StringComparison.Ordinal)) && Mended(call) is { } right) o = await agent.Doing.DoAsync(turn, call = right, _outside, first, room, stop, doubt, careful, verdict.Sure, over, _watch.WantsFiles);
             _watch.Did(call, o);
             if (o.Result.StartsWith("Not done.", StringComparison.Ordinal)) { _refused++; if (call.Tool.Level > 0) _refusedChange++; }
             if (_onlyLooks && o.Result.Contains("closed to the AI", StringComparison.Ordinal) && Text(call) is { Length: > 3 } wish && !Question.Contains(wish, StringComparison.OrdinalIgnoreCase) && ReadOf(wish)) _ordered = true;

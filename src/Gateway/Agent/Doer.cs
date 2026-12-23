@@ -23,7 +23,7 @@ public sealed class Doer(IToolbox toolbox, Approvals approvals, Trust trust, Und
     /// <param name="doubt">Numbers and dates it would write into a file, though they stand nowhere. Then the owner is asked in any case.</param>
     /// <param name="sure">The watcher found that he asked for exactly this.</param>
     /// <param name="careful">Why the watcher wants the owner to look at it in any case.</param>
-    public async Task<Outcome> DoAsync(TurnContext turn, ToolCall call, bool outside, int first, int room, CancellationToken stop, IReadOnlyList<string>? doubt = null, string? careful = null, bool sure = false, Over over = Over.Yes)
+    public async Task<Outcome> DoAsync(TurnContext turn, ToolCall call, bool outside, int first, int room, CancellationToken stop, IReadOnlyList<string>? doubt = null, string? careful = null, bool sure = false, Over over = Over.Yes, bool keep = true)
     {
         turn.State(call.Say());
         try
@@ -41,12 +41,12 @@ public sealed class Doer(IToolbox toolbox, Approvals approvals, Trust trust, Und
                 var seen = await toolbox.RunAsync(call, first, room, stop);
                 return new Outcome($"{call.Say()}: {seen.Brief}", seen.Text, first, seen.Items, null);
             }
-            return await ChangeAsync(turn, call, outside, doubt ?? [], careful, sure, over, stop);
+            return await ChangeAsync(turn, call, outside, doubt ?? [], careful, sure, over, keep, stop);
         }
         catch (Exception e) when (e is PipeException or RefusedException) { return new Outcome($"{call.Say()}: {e.Message}", "Not done. " + e.Message + (e.Message.Contains("closed to the AI", StringComparison.Ordinal) ? " This is final, and there is no other way to it. Use answer now, and tell him that it is closed to you." : ""), 0, [], null); }
     }
 
-    private async Task<Outcome> ChangeAsync(TurnContext turn, ToolCall call, bool outside, IReadOnlyList<string> doubt, string? careful, bool sure, Over over, CancellationToken stop)
+    private async Task<Outcome> ChangeAsync(TurnContext turn, ToolCall call, bool outside, IReadOnlyList<string> doubt, string? careful, bool sure, Over over, bool keep, CancellationToken stop)
     {
         var name = call.Tool.Name;
         var (say, why) = Judge.On(call.Tool, new Facts(outside, trust.Uses(name)));
@@ -91,6 +91,10 @@ public sealed class Doer(IToolbox toolbox, Approvals approvals, Trust trust, Und
             log.Write("change", $"{call.Say()}: {line}");
             return new Outcome($"{call.Say()}: {line}", told, 0, [], undo);
         }
+        // He asked for a sum and not for files. What the script left behind goes again, and only its words count.
+        if (name == "run_script" && !keep && done.Undo is { } made)
+            try { await toolbox.UndoAsync(made, stop); done = done with { Undo = null, Brief = "it ran", Text = done.Text.Split("\nNew files:\n")[0] + "\n(It also made files. They were not kept, because he asked for none.)" }; }
+            catch (PipeException) { /* Then they stay, and the answer names them. */ }
         if (say == Say.Tap) trust.Good(name);
         return new Outcome($"{call.Say()}: {done.Brief}", done.Text, 0, [], done.Undo, done.Picture is { } p ? pictures?.Keep(p) : null);
     }
