@@ -35,18 +35,33 @@ export async function live(s, { ps, atPc }) {
   // How quick it is on this machine, which has no graphics card and few cores.
   await tool(s, 'More'); await s.page.evaluate(() => { window.pictures = 0; const d = CanvasRenderingContext2D.prototype.drawImage; CanvasRenderingContext2D.prototype.drawImage = function (...a) { window.pictures++; return d.apply(this, a); }; }); writeFileSync(`${OUT}.film`, ''); await sleep(1500);
   const n = await s.page.evaluate(() => window.pictures); await sleep(5000); console.log(`${((await s.page.evaluate(() => window.pictures) - n) / 5).toFixed(1)} changes a second drawn on the phone`); rmSync(`${OUT}.film`);
-  // The window of Windows that asks for permission, on its own closed desktop, and Ctrl+Alt+Del.
+  // Ctrl+Alt+Del, on the closed desktop of Windows.
   await tool(s, 'More'); await tool(s, 'Ctrl+Alt+Del'); await s.page.getByText('Windows asks for you: permission or sign-in').waitFor({ timeout: 15_000 }).then(() => save('attention')).catch((e) => console.log(`Ctrl+Alt+Del showed nothing: ${e.message.split('\n')[0]}`));
   await tool(s, 'Special keys'); await tool(s, 'Esc'); await s.page.getByText('Windows asks for you').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {}); await tool(s, 'Special keys');
-  ps("Set-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System ConsentPromptBehaviorAdmin 2; Set-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System PromptOnSecureDesktop 1");
-  // A program that asks for administrator rights. The question stands on a closed desktop of its own, which ordinary remote programs cannot show. He says yes on the phone.
-  ps(`$a = New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -WindowStyle Hidden -Command "Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList ''-NoProfile -Command whoami /groups > C:\\pcr-elevated.txt''"'; Register-ScheduledTask -TaskName pcr-uac -Action $a -Principal (New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited) -Force | Out-Null; Start-ScheduledTask pcr-uac`);
-  await s.page.getByText('Windows asks for you: permission or sign-in').waitFor({ timeout: 40_000 }); await sleep(2500); await save('permission'); assert.equal(existsSync('C:\\pcr-elevated.txt'), false);
-  await tool(s, 'Special keys'); await tool(s, 'Alt'); await tool(s, 'Special keys'); await tool(s, 'Keyboard'); await s.page.getByRole('textbox', { name: 'Type on the PC' }).pressSequentially('y');
-  await until('the program has its rights', () => existsSync('C:\\pcr-elevated.txt') && /S-1-16-12288|High Mandatory/.test(readFileSync('C:\\pcr-elevated.txt').toString('utf16le') + readFileSync('C:\\pcr-elevated.txt', 'utf8')), 20_000).catch(async (e) => { await save('permission-no'); throw e; }); console.log('Windows asked for administrator rights, and the yes came from the phone');
-  await s.page.getByText('Windows asks for you').waitFor({ state: 'detached', timeout: 15_000 }); ps('Unregister-ScheduledTask pcr-uac -Confirm:$false'); await tool(s, 'Keyboard');
-  await files(s, { ps });
+  // One part that fails does not hide what the others show. The trial fails at the end all the same.
+  await part('the permission window', () => permission(s, { ps, save }), save);
+  await part('the files', () => files(s, { ps }), save);
   return { window, save };
+}
+
+export const failed = [];
+export async function part(name, run, save) { try { await run(); console.log(`PART OK: ${name}`); } catch (e) { failed.push(name); console.error(`PART FAILED: ${name}`, e); await save(`failed-${failed.length}`).catch(() => {}); } }
+
+/** A program that asks for administrator rights. The question stands on a closed desktop of its own, which ordinary remote programs cannot show. He says yes on the phone.
+ *  Windows never asks the built-in Administrator who runs this machine, so the program is started by an ordinary administrator, as on his PC. */
+async function permission(s, { ps, save }) {
+  const policy = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System', word = `Pcr-${randomBytes(8).toString('hex')}-9`, proof = 'C:\\Users\\Public\\pcr-elevated.txt', who = 'C:\\Users\\Public\\pcr-before.txt';
+  ps(`Set-ItemProperty ${policy} ConsentPromptBehaviorAdmin 2; Set-ItemProperty ${policy} PromptOnSecureDesktop 1; $p = ConvertTo-SecureString '${word}' -AsPlainText -Force; New-LocalUser -Name pcrboss -Password $p | Out-Null; Add-LocalGroupMember -Group Administrators -Member pcrboss`);
+  const ask = () => ps(`$c = New-Object Management.Automation.PSCredential ('pcrboss', (ConvertTo-SecureString '${word}' -AsPlainText -Force)); Start-Process powershell.exe -Credential $c -WorkingDirectory C:\\ -WindowStyle Hidden -ArgumentList '-NoProfile -Command "whoami /groups > ${who}; Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList ''-NoProfile -Command whoami /groups > ${proof}''"'`);
+  const text = (f) => existsSync(f) ? readFileSync(f).toString('utf16le') + readFileSync(f, 'utf8') : '';
+  const shown = () => s.page.getByText('Windows asks for you: permission or sign-in').waitFor({ timeout: 40_000 }), away = () => s.page.getByText('Windows asks for you').waitFor({ state: 'detached', timeout: 20_000 });
+  // First a no: Esc on the phone, and the program gets nothing.
+  ask(); await shown().catch((e) => { console.log('before:', text(who).slice(0, 3000)); throw e; }); assert.match(text(who), /S-1-16-8192/, 'it starts with ordinary rights'); await sleep(2500); await save('permission'); assert.equal(existsSync(proof), false);
+  await tool(s, 'Special keys'); await tool(s, 'Esc'); await away(); await sleep(3000); assert.equal(existsSync(proof), false, 'a no is a no'); console.log('Windows asked for administrator rights, and the no came from the phone');
+  // Then a yes.
+  ask(); await shown(); await sleep(2500); await tool(s, 'Alt'); await tool(s, 'Special keys'); await tool(s, 'Keyboard'); await s.page.getByRole('textbox', { name: 'Type on the PC' }).pressSequentially('y');
+  await until('the program has its rights', () => /S-1-16-12288/.test(text(proof)), 20_000).catch(async (e) => { await save('permission-no'); throw e; }); console.log('Windows asked for administrator rights, and the yes came from the phone');
+  await away(); await tool(s, 'Keyboard'); ps('Remove-LocalUser -Name pcrboss');
 }
 
 /** Every file: also one that a program locks, one that is closed to its own owner, and the one that Windows itself holds most firmly. */

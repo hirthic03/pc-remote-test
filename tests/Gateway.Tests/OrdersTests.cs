@@ -65,8 +65,10 @@ public sealed class OrdersTests
     public void What_must_not_happen_is_a_limit_and_no_order(string message, string? limit) => Assert.Equal(limit is null ? [] : [limit], Orders.Of(message).Limits);
 
     [Theory]
-    [InlineData("Do these things for me please:")] [InlineData("Hi, please do these:")] [InlineData("Do these things please:")] [InlineData("Please do the following tasks:")] [InlineData("Things to do today:")] [InlineData("Tolong buat perkara berikut:")] [InlineData("Can you do these for me:")] [InlineData("Tasks:")] [InlineData("I need you to do these things now:")]
+    [InlineData("Do these things for me please:")] [InlineData("Hi, please do these:")] [InlineData("Do these things please:")] [InlineData("Please do the following tasks:")] [InlineData("Things to do today:")] [InlineData("Tolong buat perkara berikut:")] [InlineData("Can you do these for me:")] [InlineData("Tasks:")] [InlineData("I need you to do these things now:")] [InlineData("I am back from the site. Please sort these out one after the other, and only these:")] [InlineData("Can you take care of these for me today:")] [InlineData("Work through this list, one by one:")]
     public void A_heading_above_a_list_is_nothing_to_do(string heading) => Assert.Equal(["Copy a.txt to my desktop", "Rename b.txt to c.txt"], Cut($"{heading}\n1. Copy a.txt to my desktop\n2. Rename b.txt to c.txt"));
+    [Theory] [InlineData("Sort these files by date:")] [InlineData("Move these into the Archive folder:")] [InlineData("Go through these invoices and add them up:")]
+    public void And_so_is_a_wish_for_what_stands_below(string heading) => Assert.StartsWith(heading, Cut($"{heading}\n- a.pdf\n- b.pdf")[0], StringComparison.Ordinal);
     [Fact]
     public void After_a_text_in_quotes_he_goes_on_ordering() => Assert.Equal(["Create these folders in Documents: Clients, Suppliers and Taxes 2027.", "Then write a file called index.txt in Documents/Clients with this text: \"Binaan Jaya, Maju Bina\".", "Then copy TNB bill Nov 2026.pdf from Downloads to Documents/Suppliers.", "Then add \"Folders are ready\" to todo.txt on the desktop.", "Then tell me the amount of the TNB bill."],
         Cut("Create these folders in Documents: Clients, Suppliers and Taxes 2027. Then write a file called index.txt in Documents/Clients with this text: \"Binaan Jaya, Maju Bina\". Then copy TNB bill Nov 2026.pdf from Downloads to Documents/Suppliers. Then add \"Folders are ready\" to todo.txt on the desktop. Then tell me the amount of the TNB bill."));
@@ -94,7 +96,7 @@ public sealed class OrdersTests
         for (var n = 0; n < 4000; n++)
         {
             var m = string.Join(' ', Enumerable.Range(0, dice.Next(1, 14)).Select(_ => pieces[dice.Next(pieces.Length)])); if (!m.Any(char.IsLetter)) continue;
-            var o = Orders.Of(m); var kept = string.Join(' ', o.All.Select(a => a.Text).Concat(o.Limits));
+            var o = Orders.Of(m); var kept = string.Join(' ', o.All.Select(a => a.Text).Concat(o.Limits).Append(o.Context));
             foreach (Match w in Regex.Matches(m, @"[\p{L}\p{M}\d.,]*[\p{L}\p{M}\d]")) if (w.Value.TrimStart('.', ',') is { Length: > 0 } word && word.ToLowerInvariant() is not ("and" or "then" or "dan" or "பிறகு") && !char.IsDigit(word[0])) Assert.True(kept.Contains(word, StringComparison.Ordinal), $"\"{word}\" of «{m}» is gone: {kept}");
             Assert.All(o.All, a => Assert.True(a.Text.Trim().Length > 0));
         }

@@ -12,7 +12,8 @@ public sealed record Order(int N, string Text);
 /// </summary>
 /// <param name="All">The things to do, in his order.</param>
 /// <param name="Limits">What he said must not happen, such as "don't delete anything". It holds for every part.</param>
-public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<string> Limits, bool TooMany = false)
+/// <param name="Context">What he tells before his first order, such as "I am back from the site. The customer is Tan Brothers." The AI hears it, but it is nothing to do.</param>
+public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<string> Limits, bool TooMany = false, string Context = "")
 {
     public const int Most = 40;
 
@@ -50,12 +51,12 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
                 }
             }
         }
-        Join(parts);
+        var context = Join(parts);
         // Words before the first order, such as "Hi, please do these:", belong to nobody. They are kept with the first one only when they say something.
         var all = parts.Select(p => p.Text.Trim()).Where(p => p.Any(char.IsLetterOrDigit)).ToList();
         if (all.Count == 0) all = [text];
         var over = all.Count > Most;
-        return new Orders([.. all.Take(Most).Select((t, i) => new Order(i + 1, t))], limits, over);
+        return new Orders([.. all.Take(Most).Select((t, i) => new Order(i + 1, t))], limits, over, context);
     }
 
     private static void Attach(List<(string Text, bool Listed)> parts, string more, string glue = " ")
@@ -67,12 +68,16 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
     // ------------------------------------------------------------------ what belongs together
 
     /// <summary>"Find the lease and tell me when it ends" is one thing, and so is "find the old drafts and delete them". And a greeting before the first order is none.</summary>
+    /// <summary>"Please sort these out one after the other, and only these:" But "Sort these files by date:" is a wish.</summary>
+    [GeneratedRegex(@"(?:^|[.!?\n]\s*)(?:(?:please|can you|could you|now|so|then|i (?:need|want) you to|kindly|just|and|help me(?: to)?|let['’]?s)\s+)*(?:do|sort|handle|take care of|work (?:through|on)|go through|complete|finish|get|help(?: me)? with|run through|carry out|tackle|deal with)\s+(?:(?:all|each|every one)\s+)?(?:of\s+)?(?:these|the following|those|this list|my list|the list|them)(?:\s+(?:things|tasks|jobs|items|points|steps|chores|to-?dos?))?(?:\s+(?:out|done|off))?(?<more>(?![^:\n]*\b(?:files?|folders?|photos?|pictures|documents?|docs|pdfs?|invoices|bills|offers|by (?:date|name|size|type)|into|in my|on my)\b)[^.:\n]{0,70}):\s*$", How)] private static partial Regex SortThese();
     [GeneratedRegex(@"^\s*(?:(?:tolong|sila|kemudian|lepas itu|boleh)\s+)*(?:buat|buatkan|selesaikan)\s+(?:semua\s+)?(?:perkara|tugasan|kerja|benda|yang)?\s*(?:ini|berikut|di bawah)\s*(?:ya|untuk saya|sekarang)?\s*:?\s*$", How)] private static partial Regex DoThese();
-    private static void Join(List<(string Text, bool Listed)> parts)
+    private static string Join(List<(string Text, bool Listed)> parts)
     {
+        var context = "";
         // "Do these things for me please:" is a heading above the list and nothing to do. Given to an AI as a wish of its own, it would mean everything and anything.
-        if (parts.Count > 1) parts.RemoveAll(p => p.Text.TrimEnd().EndsWith(':') && Heading().IsMatch(p.Text.TrimEnd().TrimEnd(':')) && ((Wishes.Of(p.Text) & ~Wish.Talk) == 0 || DoThese().IsMatch(p.Text)));
-        if (parts.Count > 1 && !Asks(parts[0].Text)) { if (Heading().IsMatch(parts[0].Text.TrimEnd(':', ' ')) || Polite().IsMatch(parts[0].Text)) parts.RemoveAt(0); else { parts[1] = (parts[0].Text + " " + parts[1].Text, parts[1].Listed); parts.RemoveAt(0); } }
+        if (parts.Count > 1 && !parts[0].Listed && SortThese().Match(parts[0].Text) is { Success: true, Index: > 0 } cut) context = parts[0].Text[..cut.Index].Trim(' ', '.') + ".";
+        if (parts.Count > 1) parts.RemoveAll(p => p.Text.TrimEnd().EndsWith(':') && (Heading().IsMatch(p.Text.TrimEnd().TrimEnd(':')) || SortThese().IsMatch(p.Text)) && ((Wishes.Of(p.Text) & ~Wish.Talk) == 0 || DoThese().IsMatch(p.Text) || SortThese().Match(p.Text) is { Success: true } m && (Wishes.Of(m.Groups["more"].Value) & ~Wish.Talk) == 0));
+        if (parts.Count > 1 && !Asks(parts[0].Text)) { if (!Heading().IsMatch(parts[0].Text.TrimEnd(':', ' ')) && !Polite().IsMatch(parts[0].Text)) context = $"{context} {parts[0].Text}".Trim(); parts.RemoveAt(0); }
         for (var i = 0; i + 1 < parts.Count; i++)
         {
             var (a, b) = (parts[i], parts[i + 1]);
@@ -83,6 +88,7 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
             // He looks something up, and then says what for.
             if ((looks || opens) && (Back().IsMatch(b.Text) || looks && (second & Wish.Change) == 0 && Tells().IsMatch(b.Text) && !Tells().IsMatch(a.Text)) && !(opens && (second & Wish.Change) != 0)) { parts[i] = (a.Text + " and " + b.Text, false); parts.RemoveAt(i + 1); i--; }
         }
+        return context;
     }
 
     /// <summary>Does it ask for something at all?</summary>
@@ -155,7 +161,7 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
         {
             var before = free[..m.Index];
             // "Do the following:" is a heading, "Write to Mr Tan:" is a dictation.
-            if (Heading().IsMatch(before)) return null;
+            if (Heading().IsMatch(before) || SortThese().IsMatch(free[..(m.Index + 1)])) return null;
             if (Texts().IsMatch(before)) return m.Index + 1;
         }
         return null;

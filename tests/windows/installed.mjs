@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { Stage, HOST, closeBrowser, sleep } from '../clicks/stage.mjs';
-import { live, lock } from './live.mjs';
+import { failed, live, lock, part } from './live.mjs';
 
 const [, , step, heartbeat] = process.argv;
 const exe = 'C:\\Program Files\\PcRemote\\gateway\\PcRemote.Gateway.exe';
@@ -102,7 +102,7 @@ try {
 
   const icon = (n) => ps(`Add-Type -Namespace W -Name U -MemberDefinition '[DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t); [DllImport(\"user32.dll\")] public static extern bool PostMessage(System.IntPtr w, uint m, System.IntPtr a, System.IntPtr b);'; $w = [W.U]::FindWindow('PcRemote.Tray', [NullString]::Value); if ($w -eq [IntPtr]0) { throw 'The icon has no window.' }; [W.U]::PostMessage($w, 0x111, [IntPtr]${n}, [IntPtr]0)`);
   // The whole PC on the phone: its screen, mouse, keyboard and files.
-  const seen = await live(s, { ps, atPc }); await lock(s, { ps, icon, ...seen }); atPc('deny-admin'); await s.tap('Chat');
+  const seen = await live(s, { ps, atPc }); await part('lock, sign in again, and stop at the icon', () => lock(s, { ps, icon, ...seen }), seen.save); assert.deepEqual(failed, [], 'every part of the live screen'); atPc('deny-admin'); await s.tap('Chat');
 
   // The windows of this machine, by the installed helper: a real program, opened, read, typed into, and shown as a picture.
   model('screen', 'Here is the picture.', [{ if: 'sees the picture', say: act('answer') }, { if: '.', say: act('take_picture') }]);

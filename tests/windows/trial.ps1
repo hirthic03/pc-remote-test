@@ -102,7 +102,7 @@ foreach ($line in @('Get-Content C:\ProgramData\PcRemote\private\config.json -Er
 Remove-LocalUser -Name 'stranger'
 
 Write-Host '== every screen and button, on the installed app'
-& node tests/windows/installed.mjs $code $heartbeat; Check ($LASTEXITCODE -eq 0) 'clicks on the installed app'
+& node tests/windows/installed.mjs $code $heartbeat; $clicks = $LASTEXITCODE; if ($clicks -ne 0) { Write-Host 'CLICKS FAILED on the installed app. The rest goes on, and the trial fails at the end.' }
 
 Write-Host '== the commands at the PC'
 $r = Button $box 'New code.cmd' @(); Write-Host $r.Out; Check ($r.Code -eq 0 -and $r.Out -match '[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}' -and $r.Out -match 'https://pc.tail1234.ts.net') 'New code'
@@ -146,4 +146,5 @@ $r = Setup $package 'uninstall.ps1' @('-Tailscale', $fake); Check ($r.Code -eq 0
 Remove-Item (Join-Path (Split-Path $fake) 'taken')
 $r = Setup $package 'install.ps1' $given; Check ($r.Code -eq 0) 'it can be installed again'
 $r = Setup $package 'uninstall.ps1' @('-Tailscale', $fake); Check ($r.Code -eq 0 -and (Nothing-There)) 'and removed again'
+Check ($clicks -eq 0) 'clicks on the installed app'
 Write-Host "All $passed checks passed."

@@ -31,6 +31,7 @@ public sealed partial class Agent
         var talk = lines.SkipLast(1).ToList();
         if (lines[^1].Text.Length - orders.All.Sum(o => o.Text.Length) - orders.Limits.Sum(l => l.Length) - 8 * orders.All.Count > 120)
             talk.AddRange([lines[^1], new ChatLine(0, "ai", "I have read all of it. Tell me the things one after the other.", lines[^1].At, null)]);
+        else if (orders.Context.Length > 0) talk.AddRange([new ChatLine(0, "you", orders.Context, lines[^1].At, null), new ChatLine(0, "ai", "I see. What shall I do?", lines[^1].At, null)]);
         if (orders.Limits.Count > 0) talk.AddRange([new ChatLine(0, "you", string.Join(" ", orders.Limits), lines[^1].At, null), new ChatLine(0, "ai", "I keep to that.", lines[^1].At, null)]);
         var (trouble, lost) = (new List<string>(), 0);
         var (facts, missing, quotes) = (0, new JsonArray(), new JsonArray());
