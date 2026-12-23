@@ -10,21 +10,49 @@ internal sealed record Reckoned(Ranking? Order, string? Sum, decimal? Result, IR
 {
     /// <summary>"10% cheaper than in their offer": the same percent of every price that was read, worked out by code. The small model once made 160,050 of 184,500.</summary>
     public IReadOnlyList<string> Shares { get; init; } = [];
+    /// <summary>"Which reports between 1 and 12 are still there?": counted by code out of the names. The small model named the 7 and the 12 and forgot the 11.</summary>
+    public Counted? Range { get; init; }
     public string SharesHint => Shares.Count == 0 ? "" : $" The PC has worked out the percent for every price that was read: {string.Join("; ", Shares)}. Take the one that he asks for, and work out no other.";
     public static readonly Reckoned Nothing = new(null, null, null, [], Deeds.None);
 
     /// <summary>Said to the model before it answers.</summary>
     public string Hint => (Order is null ? "" : $" The PC has compared the values, and this is right: {Order.Text}.") + (Sum is null ? "" : $" The PC has worked it out, and this is right: {Sum}. Give that result.")
-        + SharesHint + (Calendar.Count == 0 ? "" : " The calendar says: " + string.Join(' ', Calendar)) + Deeds.Hint;
+        + (Range is null ? "" : $" {Range.Text} Name exactly these.") + SharesHint + (Calendar.Count == 0 ? "" : " The calendar says: " + string.Join(' ', Calendar)) + Deeds.Hint;
     /// <summary>What proves an answer beside the files. A sum may be rounded in an answer.</summary>
     public IEnumerable<Quote> Proofs => [.. Order is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Order.Text)], .. Sum is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Sum, Rounded: true, Result: true)], .. Shares.Select(s => new Quote(Proof.WorkedOut, s, Rounded: true, Result: true)), .. Calendar.Select(c => new Quote(Proof.WorkedOut, c, Result: true))];
 
     /// <summary>What an answer has wrong, said to the model. Null when it fits what code found.</summary>
-    public string? Fault(string answer) => Deeds.Fault(answer) ?? Order?.Fault(answer) ?? (GivesResult(answer) ? null : $"The PC has worked it out: {Sum}. The answer has to give that result.");
+    public string? Fault(string answer) => Deeds.Fault(answer) ?? Order?.Fault(answer) ?? (Range is { } r && !r.Told(answer) ? $"The answer does not name them all. {r.Text}" : null) ?? (GivesResult(answer) ? null : $"The PC has worked it out: {Sum}. The answer has to give that result.");
     /// <summary>The same, said to the owner.</summary>
-    public string? Told(string answer) => Order?.Fault(answer) is not null ? $"the PC compared the values, {Order.Text}" : GivesResult(answer) ? null : $"the PC worked it out, {Sum}";
+    public string? Told(string answer) => Order?.Fault(answer) is not null ? $"the PC compared the values, {Order.Text}" : Range is { } r && !r.Told(answer) ? $"the PC counted the names. {r.Text}" : GivesResult(answer) ? null : $"the PC worked it out, {Sum}";
 
     private bool GivesResult(string answer) => Result is not { } r || FactReader.Of(answer).Any(f => f.StandsIn(Fact.Number(r.ToString("0.############", CultureInfo.InvariantCulture), ""), rounded: true));
+}
+
+/// <summary>Things with a number in their name, within the numbers that he asked about.</summary>
+internal sealed partial record Counted(long From, long To, IReadOnlyList<(long N, string Name)> There)
+{
+    public string Text => There.Count == 0 ? $"The PC has looked at the names: there is none between {From} and {To}." : $"The PC has looked at the names: between {From} and {To} there are exactly {There.Count}: {string.Join(", ", There.Take(60).Select(t => t.Name))}.";
+    /// <summary>Every one of them is named, alone or as a part of "8 to 12".</summary>
+    public bool Told(string answer)
+    {
+        if (There.Count is 0 or > 60) return true;
+        var (said, spans) = (Watch.NumbersIn(answer).ToHashSet(), Spans().Matches(answer).Select(m => (A: long.Parse(m.Groups["a"].Value, CultureInfo.InvariantCulture), B: long.Parse(m.Groups["b"].Value, CultureInfo.InvariantCulture))).Where(s => s != (From, To)).ToList());
+        return There.All(t => said.Contains(t.N) || spans.Any(s => t.N >= s.A && t.N <= s.B));
+    }
+
+    /// <summary>What he asked about and what is there, out of the last list of a folder that was shown as a whole.</summary>
+    /// <param name="listed">The names of that list.</param>
+    public static Counted? Of(string question, IReadOnlyList<string> listed)
+    {
+        if (Between().Match(question) is not { Success: true } m || (Wishes.Of(question) & Wish.Change) != 0) return null;
+        var (a, b, noun) = (long.Parse(m.Groups["a"].Value, CultureInfo.InvariantCulture), long.Parse(m.Groups["b"].Value, CultureInfo.InvariantCulture), m.Groups["noun"].Value);
+        if (noun.Length > 3 && noun.EndsWith('s')) noun = noun[..^1];
+        var all = listed.Where(n => n.Contains(noun, StringComparison.OrdinalIgnoreCase)).ToList();
+        return a >= b || all.Count == 0 ? null : new Counted(a, b, [.. all.SelectMany(n => Watch.NumbersIn(n).Take(1).Where(x => x >= a && x <= b).Select(x => (x, n))).OrderBy(x => x.x)]);
+    }
+    [GeneratedRegex(@"\b(?<noun>\p{L}{3,})\s+(?:(?:numbered|numbers?|with\s+(?:the\s+)?numbers?|nos?\.?|nombor)\s+)?(?:between|from|antara|dari)\s+(?:number\s+)?(?<a>\d{1,6})\s+(?:and|to|dan|hingga|sampai)\s+(?<b>\d{1,6})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Between();
+    [GeneratedRegex(@"(?<a>\d{1,6})\s*(?:to|-|–|hingga|sampai|until|through)\s*(?<b>\d{1,6})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Spans();
 }
 
 /// <summary>Which questions need a sum or the calendar. The model is asked only for the way to the result, never for the result.</summary>

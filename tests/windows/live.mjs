@@ -51,7 +51,8 @@ export async function part(name, run, save) { try { await run(); console.log(`PA
  *  Windows never asks the built-in Administrator who runs this machine, so the program is started by an ordinary administrator, as on his PC. */
 async function permission(s, { ps, save }) {
   const policy = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System', word = `Pcr-${randomBytes(8).toString('hex')}-9`, at = 'C:\\Users\\Public';
-  const text = (f) => existsSync(`${at}\\${f}`) ? readFileSync(`${at}\\${f}`, 'utf8') : '';
+  // The program may still be writing it. Then it is empty for this moment.
+  const text = (f) => { try { return existsSync(`${at}\\${f}`) ? readFileSync(`${at}\\${f}`, 'utf8') : ''; } catch (e) { if (e.code === 'EBUSY') return ''; throw e; } };
   ps(`Set-ItemProperty ${policy} ConsentPromptBehaviorAdmin 2; Set-ItemProperty ${policy} PromptOnSecureDesktop 1; $p = ConvertTo-SecureString '${word}' -AsPlainText -Force; New-LocalUser -Name pcrboss -Password $p | Out-Null; Add-LocalGroupMember -Group Administrators -Member pcrboss; Copy-Item tests\\windows\\asker.ps1 ${at}\\pcr-asker.ps1`);
   // Nobody waits for this one, and it gets none of our pipes: it stays open until the end, and whoever read from its pipe would wait as long.
   const start = spawn('powershell.exe', ['-NoProfile', '-Command', `$env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine'); $p = New-Object Security.SecureString; '${word}'.ToCharArray() | ForEach-Object { $p.AppendChar($_) }; Start-Process powershell.exe -Credential (New-Object Management.Automation.PSCredential ('pcrboss', $p)) -WorkingDirectory C:\\ -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File ${at}\\pcr-asker.ps1 -At ${at}'`], { stdio: 'ignore' });

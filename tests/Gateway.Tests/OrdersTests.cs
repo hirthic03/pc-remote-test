@@ -86,6 +86,29 @@ public sealed class OrdersTests
     [InlineData("How much did we spend in October? After that make a file spending.txt in Documents with the two totals.", 2)] [InlineData("Find the old drafts and delete them", 1)] [InlineData("Find the lease. Then tell me when it ends.", 1)] [InlineData("Which reports are older than a year? Delete them.", 1)]
     public void A_question_and_what_is_made_of_its_answer(string message, int orders) => Assert.Equal(orders, Cut(message).Length);
 
+    /// <summary>He types quickly on a small keyboard. Most of these are mistakes he really made or that everybody makes.</summary>
+    [Theory]
+    [InlineData("coppy the lease to my dekstop", "copy the lease to my desktop")] [InlineData("Delte report 3 and remvoe report 4", "Delete report 3 and remove report 4")] [InlineData("dont delte anythng", "dont delete anything")] [InlineData("downloud the offer", "download the offer")]
+    [InlineData("i want to dowoad it", "i want to download it")] [InlineData("moev it to the fodler Bills", "move it to the folder Bills")] [InlineData("renmae a.txt to b.txt", "rename a.txt to b.txt")] [InlineData("creat a new flie", "create a new file")] [InlineData("pls del report 3 exept page 2", "please delete report 3 except page 2")]
+    [InlineData("dun delete my files", "don't delete my files")] [InlineData("jgn padam laporan itu", "jangan padam laporan itu")] [InlineData("evrything excpt the docment", "everything except the document")] [InlineData("Opne the scren", "Open the screen")]
+    public void Mistyped_words_are_understood(string typed, string meant) => Assert.Equal(meant, Spelling.Right(typed));
+
+    [Theory]
+    [InlineData("Is there more in the store? Some of it was made late.")] [InlineData("Write \"delte me\" into remvoe.txt")] [InlineData("Ask Mr Moev and the company Coppy about the price")] [InlineData("The letter to Salim is about the fire, the film and the market")] [InlineData("Copy C:\\Data\\delte\\x.txt to documents/moev")]
+    [InlineData("Saya mahu tahu bila kedai itu buka semula dan siapa yang menyimpan laporan")] [InlineData("கோப்பை நகலெடு, delete வேண்டாம்")] [InlineData("Find the owner, the former partner and the closest offices")] [InlineData("What did they leave behind, and who saved the pictures?")] [InlineData("www.delte.com and delte@example.com")]
+    public void And_real_words_and_names_stay_as_they_are(string text) => Assert.Equal(text, Spelling.Right(text));
+
+    /// <summary>"Do not forget to" is an order and no limit.</summary>
+    [Theory]
+    [InlineData("Do not forget to copy lease.txt to my desktop.", 4)] [InlineData("Don't forget to delete a.txt", 1)] [InlineData("Please dont forget to move lease.txt to Documents!", 2)] [InlineData("Jangan lupa salin lease.txt ke desktop.", 4)] [InlineData("Never mind the mess, just delete a.txt", 1)]
+    [InlineData("Do not hesitate to delete a.txt", 1)] [InlineData("Why not copy lease.txt to my desktop?", 4)] [InlineData("I cannot find the lease, please copy it to my desktop", 4)] [InlineData("It does not matter which one, delete one of the two drafts", 1)]
+    public void These_words_forbid_nothing(string message, int wish)
+    {
+        var all = Orders.Of(message); Assert.Empty(all.Limits); var one = Assert.Single(all.All);
+        Assert.Equal(((Wish)wish, Wish.None), (Wishes.Of(one.Text) & Wish.Change, Wishes.Forbidden(one.Text)));
+        var k = Watch.Kept(one.Text); Assert.Empty(k.Names); Assert.DoesNotContain(k.Words, w => w.Contains("lease") || w.Contains("drafts"));
+    }
+
     /// <summary>However he numbers his list. With "1 - " two things were once taken for one, and the second was not done.</summary>
     [Theory]
     [InlineData("1 - rename \"notes.txt\" to \"site notes.txt\"\n2 - what time is the meeting?\n3 - delete report-30.txt, it is a duplicate")] [InlineData("1- rename \"notes.txt\" to \"site notes.txt\"\n2- what time is the meeting?\n3- delete report-30.txt, it is a duplicate")]
@@ -122,6 +145,7 @@ public sealed class OrdersTests
     [InlineData("Change the date in notes.txt to 29 December. Then show me the whole file. Then undo that change and show me the file again.", "Change the date in notes.txt to 29 December.|Then show me the whole file.|Then undo that change|show me the file again.")]
     [InlineData("After that add a fourth line \"transport,120\" and read the whole file back to me.", "After that add a fourth line \"transport,120\"|read the whole file back to me.")]
     [InlineData("Copy a.txt to my desktop. Delete report-03.txt. No wait, don't.", "Copy a.txt to my desktop.")]
+    [InlineData("- how long does it take?\n- put both offers into a zip? no, forget that, just copy both offers to my desktop\n- and what did the repair cost", "how long does it take?|(Taken back: put both offers into a zip?) no, forget that, just copy both offers to my desktop|and what did the repair cost")]
     [InlineData("Copy a.txt to my desktop. Delete b.txt. Never mind.", "Copy a.txt to my desktop.")]
     [InlineData("Delete b.txt. Forget that.", "(Taken back: Delete b.txt.) Forget that.")]
     [InlineData("Move a.txt to Documents. Actually, copy it.", "(Taken back: Move a.txt to Documents.) Actually, copy it.")]

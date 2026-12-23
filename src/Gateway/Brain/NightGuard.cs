@@ -16,8 +16,13 @@ internal static class NightGuard
 
     public static NightStatus? Read(AppPaths paths)
     {
-        try { return AtomicFile.ReadOrNull(paths.NightInbox) is { Length: <= NightStatus.MaxBytes } b ? JsonSerializer.Deserialize(b, CoreJson.Default.NightStatus) : null; }
-        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { return null; }
+        // Caught in the very moment in which it is written anew: a blink later it is whole. A long thought must not end for that.
+        for (var i = 0; ; i++)
+        {
+            try { return AtomicFile.ReadOrNull(paths.NightInbox) is { Length: <= NightStatus.MaxBytes } b ? JsonSerializer.Deserialize(b, CoreJson.Default.NightStatus) : null; }
+            catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { if (i == 4) return null; }
+            Thread.Sleep(30);
+        }
     }
 
     /// <summary>There is no worker any more. This holds also when the helper that looks for it is not running: without a sign-in there is no worker either.</summary>

@@ -242,6 +242,28 @@ public sealed class AgentTests : IDisposable
         Assert.NotEmpty(_proof!["missing"]!.AsArray());
     }
 
+    /// <summary>Found with the real 4B on 24 December: 7, 11 and 12 were left, and it named 7 and 12.</summary>
+    [Fact]
+    public async Task What_is_left_between_two_numbers_is_counted_by_code()
+    {
+        var left = new[] { 7 }.Concat(Enumerable.Range(11, 20)).Select(n => Path.Combine(_root, "Archive", $"report-{n:00}.txt")).ToArray();
+        var (brain, answer) = await WithAsync(new Listing(_ => left), "list which reports between 1 and 12 are still there.", [Box("files"), Act("list_folder", """{"folder":"documents/archive"}"""), Act("answer"), "Report 7 and report 12 are still there.", "The reports 7, 11 and 12 are still there."]);
+        Assert.Equal("The reports 7, 11 and 12 are still there.", answer); Assert.Contains("there are exactly 3: report-07.txt, report-11.txt, report-12.txt", brain.Asked[^2].Rest, StringComparison.Ordinal);
+        await WithAsync(new Listing(_ => left), "Which reports between 1 and 12 are still there?", [Box("files"), Act("list_folder", """{"folder":"documents/archive"}"""), Act("answer"), "Report 7 and report 12.", "Report 7 and report 12."]);
+        Assert.Contains("report-11.txt", _proof!["told"]!.GetValue<string>(), StringComparison.Ordinal);
+    }
+    [Theory] [InlineData("7 and 11 to 12", true)] [InlineData("reports 07, 11, 12", true)] [InlineData("between 1 and 12: 7 and 12", false)] [InlineData("7, 12", false)]
+    public void Every_one_must_be_named(string answer, bool all) => Assert.Equal(all, Counted.Of("Which reports between 1 and 12 are there?", ["report-07.txt", "report-11.txt", "report-12.txt", "report-13.txt", "notes 3.txt"])!.Told(answer));
+
+    [Fact]
+    public async Task A_folder_that_is_there_already_is_no_refusal()
+    {
+        var turn = await AskAsync("Write a letter to Aida and save it as aida.docx in Documents/Letters.", [Box("change"), Act("make_folder", """{"folder":"documents/letters"}"""), Act("write_file", """{"file":"documents/letters/aida.docx","text":"Dear Aida"}"""), Act("answer"), "It is saved."], refuse: null, result: null);
+        Assert.Equal("It is saved.", turn.Answer);
+        var d = Deeds.Of([new ChatLine(1, "you", "x", default, null), new ChatLine(0, "did", "Making the folder x: That folder exists already.", default, null, """{"tool":"make_folder","call":{"folder":"x"},"result":"Not done. That folder exists already."}"""), new ChatLine(0, "did", "Writing y: done", default, null, """{"tool":"write_file","call":{"file":"y"},"result":"Done."}""")], true);
+        Assert.Empty(d.Refused); Assert.Single(d.Done); Assert.Null(d.Told);
+    }
+
     /// <summary>Found with the real 4B on 24 December: "the bond" was taken for the folder Bonds.</summary>
     [Fact]
     public void A_folder_that_is_called_nearly_the_same_is_not_the_file()

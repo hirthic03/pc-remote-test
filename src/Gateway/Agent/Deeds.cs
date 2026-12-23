@@ -29,6 +29,9 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
     /// <summary>Said to the AI when it has used up its steps. Every other word to it is no sign that the work is unfinished.</summary>
     public const string Enough = "That is enough. No more actions for this question.";
 
+    /// <summary>The folder that it wanted to make is there already. That is as good as made, and nothing was refused.</summary>
+    internal static bool ThereAlready(JsonObject d) => d["tool"]?.GetValue<string>() == "make_folder" && d["result"]?.GetValue<string>().Contains("folder exists already", StringComparison.Ordinal) == true;
+
     /// <param name="lines">The conversation. Only what came after the newest question counts.</param>
     public static Deeds Of(IReadOnlyList<ChatLine> lines, bool wanted)
     {
@@ -40,6 +43,7 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
             if (d["call"] is null) { cut |= d["result"]?.GetValue<string>().Contains(Enough, StringComparison.Ordinal) == true; continue; }
             if (ToolBook.Find(d["tool"]?.GetValue<string>()) is not { } tool || tool.Level == 0 && tool.Name != "undo") continue;
             var result = d["result"]?.GetValue<string>() ?? "";
+            if (ThereAlready(d)) continue;
             (result.StartsWith("Not done", StringComparison.Ordinal) || result.StartsWith("It is not known", StringComparison.Ordinal) ? refused : done).Add(l.Text.Length > 200 ? l.Text[..200] + "…" : l.Text);
         }
         return new Deeds(done, refused, cut && done.Count + refused.Count > 0, wanted);

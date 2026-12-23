@@ -126,8 +126,9 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
     [GeneratedRegex(@"^(?:(?:and|but|please|just|tapi)\s+)*(?:(?:leave|keep)\s+(?:all\s+)?(?:of\s+)?(?:(?:the|my|any)\s+)?(?:others?|rest|other\s+\p{L}+|everything else|anything else)\s*(?:alone|as\s+(?:they|it)\s+(?:are|is)|untouched|there|where\s+(?:they|it)\s+(?:are|is))?|(?:and\s+)?nothing (?:else|more)|only (?:that|these|those|this)|(?:do not|don['’]?t|dont|never|jangan)\s+(?:touch|change|move|delete|remove|open|copy|rename|sentuh|usik|kacau|padam|ubah|pindah\w*)\s+(?:(?:any|all|of|the|my)\s+)*(?:others?|rest|other\s+(?:files?|ones?|things?|folders?|reports?)|yang lain|fail lain)|(?:and )?only these|biarkan yang lain(?:\s+\p{L}+){0,3}|itu sahaja|itu saja)[.! ]*$", How)] private static partial Regex Rest();
     /// <summary>"Do not touch the Finance folder."</summary>
     [GeneratedRegex(@"\b(?:touch|change|alter|modify|use|anything|sentuh|usik|kacau|ubah|apa-apa)\b", How)] private static partial Regex TouchNot();
+    [GeneratedRegex(@"\b(?:do\s+not|don['’]?t|dont|never|please\s+not|jangan)\s+(?:forget|hesitate|fail|be\s+afraid|be\s+shy|lupa|segan)(?:\s+(?:to|and|untuk))?\b", How)] private static partial Regex DoNotForget();
     /// <summary>A whole sentence that says what must not happen: "Don't delete anything."</summary>
-    private static bool Forbids(string s) => Rest().IsMatch(s) || Never().IsMatch(s.TrimStart()) && (Wishes.Forbidden(s) != Wish.None || TouchNot().IsMatch(s)) && (Wishes.Of(s) & Wish.Change) == 0;
+    private static bool Forbids(string s) => Rest().IsMatch(s) || Never().IsMatch(Mask(s).TrimStart()) && (Wishes.Forbidden(s) != Wish.None || TouchNot().IsMatch(s)) && (Wishes.Of(s) & Wish.Change) == 0;
 
     // ------------------------------------------------------------------ dictated text, lists and paragraphs
 
@@ -212,6 +213,8 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
         void Hide(int a, int b) { for (var i = a; i < b; i++) if (o[i] != '\n') o[i] = 'x'; }
         foreach (Match m in Quoted().Matches(s)) Hide(m.Index + 1, m.Index + m.Length - 1);
         foreach (Match m in Named().Matches(new string(o))) Hide(m.Index, m.Index + m.Length);
+        // "Do not forget to delete it" says: delete it.
+        foreach (Match m in DoNotForget().Matches(new string(o))) for (var i = m.Index; i < m.Index + m.Length; i++) o[i] = ' ';
         return new string(o);
     }
 
@@ -281,7 +284,7 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
     [GeneratedRegex(@"^\s*(?:then\s+|please\s+)*(?:call|name|rename|label|title|save|namakan|tukar nama)\s+(?:it|them|that|this|the\s+(?:copy|copies|new\s+(?:one|file|folder)|file|folder)|ia|nya|fail itu|salinan itu)\b|^\s*namakan\b", How)] private static partial Regex NamesIt();
     [GeneratedRegex(@"^\s*(?:(?:but|and|please|only|just|as|hanya)\s+)*(?:(?:the |a )?cop(?:y|ies)\b[^.!?]{0,30}\b(?:not|instead|rather)\b|cop(?:y|ies) only\b|salinan (?:sahaja|saja)|bukan (?:yang )?asal|not the originals?\b|in (?:that|this) order\b|one (?:by one|after the other|at a time)\b|the originals? (?:stay|stays|must stay|should stay|remain)\b)[^.!?]{0,60}[.! ]*$", How)] private static partial Regex Manner();
     /// <summary>He changes his mind in the middle of the message.</summary>
-    [GeneratedRegex(@"^\s*(?:(?:oh|ah|eh|oops|sorry|hmm+|um+|but|and|well|maaf|alamak|jap)\b[\s,.!-]*)*(?:no\b[\s,.!-]*(?:no\b[\s,.!-]*)?(?:wait|sorry|actually|stop|i mean(?:t)?|not that|scratch|hold on|leave it)|wait\b[\s,.!-]*(?:no|not|actually|don['’]?t|do not|sorry|better|rather)|hold on|actually\b[\s,.!-]*(?:no|not|don['’]?t|do not|rather|better|forget|leave|make (?:it|that)|just|instead|move|copy|keep|delete|put)|scratch (?:that|it|the last)|strike that|forget (?:that|it|the last|about (?:that|it|the last))|never ?mind|on second thoughts?|changed my mind|i['’]?(?:ve)? ?changed my mind|correction|i mean(?:t)?\b|cancel (?:that|it|the last (?:one|thing|part))|take that back|ignore that|tak jadi|tunggu|silap|bukan yang itu|batalkan (?:itu|yang tadi)|maksud saya)\b", How)] private static partial Regex Correction();
+    [GeneratedRegex(@"^\s*(?:(?:oh|ah|eh|oops|sorry|hmm+|um+|but|and|well|maaf|alamak|jap)\b[\s,.!-]*)*(?:(?:no|nah|nope|tak|bukan)\b[\s,.!-]*(?:no\b[\s,.!-]*)?(?:wait|sorry|actually|stop|i mean(?:t)?|not that|scratch|hold on|leave (?:it|that)|forget (?:that|it|about)|never ?mind|don['’]?t|do not|instead|rather|better|just)|wait\b[\s,.!-]*(?:no|not|actually|don['’]?t|do not|sorry|better|rather)|hold on|actually\b[\s,.!-]*(?:no|not|don['’]?t|do not|rather|better|forget|leave|make (?:it|that)|just|instead|move|copy|keep|delete|put)|scratch (?:that|it|the last)|strike that|forget (?:that|it|the last|about (?:that|it|the last))|never ?mind|on second thoughts?|changed my mind|i['’]?(?:ve)? ?changed my mind|correction|i mean(?:t)?\b|cancel (?:that|it|the last (?:one|thing|part))|take that back|ignore that|tak jadi|tunggu|silap|bukan yang itu|batalkan (?:itu|yang tadi)|maksud saya)\b", How)] private static partial Regex Correction();
     [GeneratedRegex(@"\b(?:i mean(?:t)?|correction|sorry|not that|maksud saya|silap|bukan)\b", How)] private static partial Regex Means();
     [GeneratedRegex(@":(?=\s|$)")] private static partial Regex Colon();
     [GeneratedRegex(@"\b(?:following|these|below|tasks?|things|to-?dos?|list of (?:things|tasks|jobs)|steps?|do|jobs?|berikut|perkara|tugasan|buat ini|need|want)\s*(?:(?:things|tasks|jobs|for me|please|pls|now|today|all|ones|one by one|in order|first|then|ya)\b[\s,]*)*$|^\s*(?:tasks?|to-?dos?|today|now|please|first|ok(?:ay)?|hi|hello|hey|note|tugasan)\s*(?:\p{L}+\s*){0,3}$", How)] private static partial Regex Heading();

@@ -265,6 +265,8 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
             all.Numbers.AddRange(Spread(Year().Replace(which, " ")));
             foreach (var part in Between().Split(Brackets().Replace(said, " ")))
             {
+                // "..., delete one of the two": there he goes on with something else.
+                if (Wishes.Of(part.TrimStart().Split(' ')[0]) is var w0 && (w0 & Wish.Change) != 0) break;
                 // "Except report 5": the number says which one, and the word alone would mean all of them.
                 if (Year().Replace(part, " ").Any(char.IsAsciiDigit)) continue;
                 var words = WordsOf().Matches(Rest().Split(part.Trim())[0]).Select(w => w.Value).Where(w => w.Length > 2 && !AgentPrompts.IsSmallWord(w) && !Idle().IsMatch(w)).ToList();
@@ -301,7 +303,7 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
     private static int? Month(string word) => Array.FindIndex(Months, m => m.Contains(word, StringComparer.OrdinalIgnoreCase)) is >= 0 and var i ? i + 1 : null;
     private static readonly string[][] Months = [["January", "Januari"], ["February", "Februari"], ["March", "Mac"], ["April"], ["May", "Mei"], ["June", "Jun"], ["July", "Julai"], ["August", "Ogos"], ["September"], ["October", "Oktober"], ["November"], ["December", "Disember"]];
 
-    private static List<long> NumbersIn(string leaf) => [.. AnyNumber().Matches(leaf).Where(m => m.Length <= 9).Select(m => long.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture))];
+    internal static List<long> NumbersIn(string leaf) => [.. AnyNumber().Matches(leaf).Where(m => m.Length <= 9).Select(m => long.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture))];
     private readonly List<Numbered> _numbered = ByNumber(order);
     private readonly Keep _kept = Kept(string.Join(". ", limits.Append(order)));
     private bool Spared(string leaf) => _kept.Names.Any(n => Same(leaf, n)) || _kept.Words.Any(w => Fits(leaf, w)) || _kept.Numbers.Count > 0 && NumbersIn(leaf).Intersect(_kept.Numbers).Any() && !NumbersIn(leaf).Intersect(_numbered.SelectMany(n => n.Numbers).Except(_kept.Numbers)).Any();
@@ -518,7 +520,7 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
     /// <summary>Words that name no certain thing.</summary>
     [GeneratedRegex(@"^(?:anything|everything|nothing|something|others?|rest|else|files?|folders?|documents?|things?|ones?|originals?|cop(?:y|ies)|away|out|open|there|more|newest|oldest|latest|last|first|only|same|list|desktop|downloads?|pictures|music|videos|page|now|yet|just|also|even|really|necessary|needed|necessarily|sure|delete|move|copy|rename|change|touch|remove|open|write|apa-apa|fail|dokumen|yang|lain|semua|asal|four|five|six|seven|eight|nine|ten|two|three)$", How)] private static partial Regex Idle();
     [GeneratedRegex(@"\b(?:first|last|top|newest|oldest|latest|at least|only|pertama|terakhir)\b", How)] private static partial Regex HowMany();
-    [GeneratedRegex(@"\b(?:keep|leave|except(?:\s+for)?|excluding|apart\s+from|other\s+than|besides|but\s+not|and\s+not|not|spare|(?:do\s+not|don['’]?t|never)\s+(?:delete|remove|touch|move|copy|change|rename)|kecuali|kekalkan|jangan\s+(?:padam|buang|sentuh|alih\w*|pindah\w*|ubah|salin))\s+(?<r>[^.;!?\n]{1,160})", How)] private static partial Regex KeepOut();
+    [GeneratedRegex(@"\b(?:keep|leave|except(?:\s+for)?|excluding|apart\s+from|other\s+than|besides|(?<=(?:^|[,;(]|\b(?:but|and|or|that\s+(?:is|are)|which\s+(?:is|are)|yang))\s*)(?:not|bukan)|spare|(?:do\s+not|don['’]?t|never)\s+(?:delete|remove|touch|move|copy|change|rename)|kecuali|kekalkan|jangan\s+(?:padam|buang|sentuh|alih\w*|pindah\w*|ubah|salin))\s+(?<r>[^.;!?\n]{1,160})", How)] private static partial Regex KeepOut();
     /// <summary>He leaves it open which of the things he named is meant.</summary>
     [GeneratedRegex(@"\b(?:the\s+(?:old|new|older|newer|oldest|newest|larger|smaller|bigger|cheaper|dearer|other|wrong|empty|shorter|longer)\s*(?:one|file|version|copy)?|whichever|either|one\s+of|if|unless|or|yang\s+(?:lama|baru|lebih|paling)|salah\s+satu|jika|kalau|atau)\b", How)] private static partial Regex Choice();
     [GeneratedRegex(@"\b(?:in|into|to|as|onto|called|named|dalam|ke|kepada|sebagai|bernama)\s+(?<n>""?[\p{L}\p{M}\d_() ~-]{1,80}\.[A-Za-z0-9]{2,5}\b)", How)] private static partial Regex Into();

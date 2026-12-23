@@ -53,6 +53,8 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
     public async Task WorkAsync(TurnContext turn, IReadOnlyList<ChatLine> lines, CancellationToken stop)
     {
         var box = "files";
+        // What he meant, not what his thumb hit. His own message stays in the chat as he wrote it.
+        lines = [.. lines.SkipLast(1), lines[^1] with { Text = Spelling.Right(lines[^1].Text) }];
         try { box = await WorkWithAiAsync(turn, lines, stop); }
         catch (ModelException e) when (!stop.IsCancellationRequested) { if (!await WithoutAiAsync(turn, lines, e.Message, stop)) throw; }
         // The big model may go on with it, see Thoughts.
@@ -467,6 +469,10 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             catch (ModelException e) when (!e.Lost) { return ""; }
         }
 
+        /// <summary>The names in the last list for this question that was shown to its end.</summary>
+        private List<string> Listed() => _lines.Skip(lines.Count).Reverse().Select(l => l.Data is null ? null : JsonNode.Parse(l.Data) as JsonObject).OfType<JsonObject>()
+            .FirstOrDefault(d => d["tool"]?.GetValue<string>() is "list_folder" or "find_files" && d["items"] is JsonArray { Count: > 0 } && d["result"]?.GetValue<string>() is { } r && !r.Contains("are not shown", StringComparison.Ordinal) && !r.StartsWith("No name", StringComparison.Ordinal)) is { } d ? [.. d["items"]!.AsArray().Select(i => i!.ToString().TrimEnd('/', '\\').Split('/', '\\')[^1])] : [];
+
         /// <summary>Everything about the question that code can work out better than the model.</summary>
         private async Task<Reckoned> ReckonAsync(CancellationToken stop)
         {
@@ -485,7 +491,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
                 var grounds = Checker.Grounds(_lines);
                 sum = await Reckoner.WorkOutAsync(w => agent.WordsAsync(turn, Words, b => Rest(b, Reckoner.Way), w, stop), grounds);
             }
-            return new Reckoned(order, sum?.Text, sum?.Result, Reckoner.AsksForDays(Question) ? Checker.Calendar(_lines, agent.Time) : [], deeds) { Shares = shares };
+            return new Reckoned(order, sum?.Text, sum?.Result, Reckoner.AsksForDays(Question) ? Checker.Calendar(_lines, agent.Time) : [], deeds) { Shares = shares, Range = Counted.Of(Question, Listed()) };
         }
 
         /// <summary>The model lists what is to be compared, and code compares.</summary>

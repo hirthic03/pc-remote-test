@@ -100,6 +100,8 @@ public sealed partial class Agent
     private static (string State, string Why) Result(Order order, TurnContext one, string box, string? language)
     {
         var tried = one.Steps.Where(s => ToolBook.Find(s.Data["tool"]?.GetValue<string>()) is { } t && (t.Level > 0 || t.Name == "undo")).ToList();
+        if (tried.Count > 0 && tried.All(s => Deeds.ThereAlready(s.Data))) return (Good, "That folder was there already.");
+        tried.RemoveAll(s => Deeds.ThereAlready(s.Data));
         var (good, bad) = (tried.Where(Changed).ToList(), tried.Where(s => !Changed(s)).ToList());
         var said = one.Answer.ToString();
         var asked = Wishes.Of(order.Text) & Wish.Change & ~Wish.Script;
