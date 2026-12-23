@@ -11,7 +11,7 @@ const exe = 'C:\\Program Files\\PcRemote\\gateway\\PcRemote.Gateway.exe';
 const atPc = (verb) => { const r = spawnSync(exe, [verb], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(`${verb}: ${r.stdout}${r.stderr}`); return r.stdout.trim(); };
 // PowerShell 7 started this. Its own folder of modules must not reach Windows PowerShell, which then cannot load its own.
 const plain = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() !== 'psmodulepath'));
-const ps = (line) => { const r = spawnSync('powershell.exe', ['-NoProfile', '-Command', line], { encoding: 'utf8', env: plain }); if (r.status !== 0) throw new Error(r.stdout + r.stderr); return r.stdout.trim(); };
+const ps = (line) => { const r = spawnSync('powershell.exe', ['-NoProfile', '-Command', line], { encoding: 'utf8', env: plain, timeout: 180_000 }); if (r.status !== 0) throw new Error(r.stdout + r.stderr); return r.stdout.trim(); };
 let n = 0, note = 'working';
 const beat = () => writeFileSync(heartbeat, JSON.stringify({ time: new Date().toISOString(), note, current: { id: 'exam-on-the-test-machine', model: 'qwen3.5:9b', done: n++, total: 600 }, gpu_temp_c: 61 }));
 
