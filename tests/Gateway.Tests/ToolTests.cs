@@ -21,7 +21,7 @@ public sealed class ToolTests : IDisposable
         File.WriteAllText(Path.Combine(_root, "outside", "x.txt"), "private");
         _rules = new PathRules(new FolderRules { Look = [_home], Change = [_docs, Path.Combine(_home, "Desktop")], Keep = [_night], Names = new() { ["documents"] = _docs, ["desktop"] = Path.Combine(_home, "Desktop") } });
     }
-    public void Dispose() => Directory.Delete(_root, true);
+    public void Dispose() => Rig.Sweep(_root);
     private FileEyes Eyes(Func<string, CancellationToken, Task<string>>? pdf = null) => new(_rules, pdf, TimeProvider.System);
     private string Put(string name, string text = "x", DateTime? at = null) { var f = Path.Combine(_home, name.Replace('/', Path.DirectorySeparatorChar)); Directory.CreateDirectory(Path.GetDirectoryName(f)!); File.WriteAllText(f, text); if (at is { } t) File.SetLastWriteTimeUtc(f, t); return f; }
     private static string Refused(Action a) => Assert.Throws<RefusedException>(a).Message;

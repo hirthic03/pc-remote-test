@@ -8,13 +8,16 @@ namespace PcRemote.Gateway;
 /// <param name="Deeds">What was really done.</param>
 internal sealed record Reckoned(Ranking? Order, string? Sum, decimal? Result, IReadOnlyList<string> Calendar, Deeds Deeds)
 {
+    /// <summary>"10% cheaper than in their offer": the same percent of every price that was read, worked out by code. The small model once made 160,050 of 184,500.</summary>
+    public IReadOnlyList<string> Shares { get; init; } = [];
+    public string SharesHint => Shares.Count == 0 ? "" : $" The PC has worked out the percent for every price that was read: {string.Join("; ", Shares)}. Take the one that he asks for, and work out no other.";
     public static readonly Reckoned Nothing = new(null, null, null, [], Deeds.None);
 
     /// <summary>Said to the model before it answers.</summary>
     public string Hint => (Order is null ? "" : $" The PC has compared the values, and this is right: {Order.Text}.") + (Sum is null ? "" : $" The PC has worked it out, and this is right: {Sum}. Give that result.")
-        + (Calendar.Count == 0 ? "" : " The calendar says: " + string.Join(' ', Calendar)) + Deeds.Hint;
+        + SharesHint + (Calendar.Count == 0 ? "" : " The calendar says: " + string.Join(' ', Calendar)) + Deeds.Hint;
     /// <summary>What proves an answer beside the files. A sum may be rounded in an answer.</summary>
-    public IEnumerable<Quote> Proofs => [.. Order is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Order.Text)], .. Sum is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Sum, Rounded: true, Result: true)], .. Calendar.Select(c => new Quote(Proof.WorkedOut, c, Result: true))];
+    public IEnumerable<Quote> Proofs => [.. Order is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Order.Text)], .. Sum is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Sum, Rounded: true, Result: true)], .. Shares.Select(s => new Quote(Proof.WorkedOut, s, Rounded: true, Result: true)), .. Calendar.Select(c => new Quote(Proof.WorkedOut, c, Result: true))];
 
     /// <summary>What an answer has wrong, said to the model. Null when it fits what code found.</summary>
     public string? Fault(string answer) => Deeds.Fault(answer) ?? Order?.Fault(answer) ?? (GivesResult(answer) ? null : $"The PC has worked it out: {Sum}. The answer has to give that result.");
@@ -29,6 +32,38 @@ internal static partial class Reckoner
 {
     public static bool AsksForSum(string question) => Sum().IsMatch(question);
     public static bool AsksForDays(string question) => Days().IsMatch(question);
+
+    /// <summary>More than one price goes into it: "the total of both with 6% tax".</summary>
+    public static bool Joins(string question) => Several().IsMatch(question);
+    [GeneratedRegex(@"\b(?:total|sum|together|altogether|combined|average|difference|both|jumlah|kesemua\w*|purata|beza|selisih|campur)\b|மொத்த", How)] private static partial Regex Several();
+
+    /// <summary>"10% less than RM 184,500.00 is RM 166,050.00", for every price that was read. Nothing when he speaks of no percent, does not say which way it goes, or when there are too many prices to choose from.</summary>
+    /// <param name="read">Each text with the name of the file it stands in.</param>
+    public static IReadOnlyList<string> Percents(string question, IEnumerable<(string From, string Text)> read)
+    {
+        var all = new List<string>();
+        var said = Percent().Matches(question);
+        if (said.Count is 0 or > 3) return all;
+        var prices = read.SelectMany(r => Money().Matches(r.Text).Select(m => (r.From, Sign: m.Groups["sign"].Value.ToUpperInvariant(), Amount: decimal.TryParse(m.Groups["n"].Value.Replace(",", "", StringComparison.Ordinal), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var d) ? d : 0)))
+            .Concat(Money().Matches(question).Select(m => (From: "", Sign: m.Groups["sign"].Value.ToUpperInvariant(), Amount: decimal.TryParse(m.Groups["n"].Value.Replace(",", "", StringComparison.Ordinal), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var d) ? d : 0)))
+            .Where(p => p.Amount is > 0 and < 1e12m).DistinctBy(p => (p.Sign, p.Amount)).ToList();
+        if (prices.Count is 0 or > 8) return all;
+        foreach (Match m in said)
+        {
+            if (!decimal.TryParse(m.Groups["p"].Value.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var p) || p is <= 0 or > 1000) continue;
+            var near = question[Math.Max(0, m.Index - 45)..Math.Min(question.Length, m.Index + m.Length + 30)];
+            var way = Off().IsMatch(near) ? -1 : On().IsMatch(near) ? 1 : m.Groups["of"].Success ? 0 : (int?)null;
+            if (way is not { } w) continue;
+            foreach (var (from, sign, amount) in prices)
+                all.Add($"{p.ToString("0.##", CultureInfo.InvariantCulture)}% {(w < 0 ? "less than" : w > 0 ? "more than" : "of")} {sign} {amount.ToString("#,0.00", CultureInfo.InvariantCulture)}{(from.Length > 0 ? $" in {from}" : "")} is {sign} {Math.Round(w == 0 ? amount * p / 100 : amount * (100 + w * p) / 100, 2, MidpointRounding.AwayFromZero).ToString("#,0.00", CultureInfo.InvariantCulture)}");
+        }
+        return all;
+    }
+
+    [GeneratedRegex(@"(?<!\d)(?<p>\d{1,3}(?:[.,]\d{1,2})?)\s*(?:%|percent\b|per cent\b|peratus\b|சதவீத\w*)(?<of>\s*(?:of|daripada|dari)\b)?", How)] private static partial Regex Percent();
+    [GeneratedRegex(@"(?<sign>RM|MYR|USD|SGD|EUR|\$)\s?(?<n>\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)(?![\d,]*\d)", How)] private static partial Regex Money();
+    [GeneratedRegex(@"\b(?:cheaper|less|lower|off|discount\w*|reduc\w+|cuts?|decreas\w+|drop\w*|down|minus|rebate|diskaun|potong\w*|murah|kurang|turun)\b|தள்ளுபடி|குறைவ", How)] private static partial Regex Off();
+    [GeneratedRegex(@"\b(?:more|higher|dearer|increas\w+|raise\w*|rises?|extra|on top|mark-?up|plus|add\w*|surcharge|sst|gst|vat|tax(?:es)?|up|naik|tambah\w*|lebih|cukai|mahal)\b|அதிக|கூடுதல", How)] private static partial Regex On();
 
     public const string Way = """
         He asks for something that may have to be worked out. Write only the calculation that answers his question, with the numbers as they stand in the results and + - * / and brackets, and without the result. Take every number that belongs to it and no other. A percent is written as /100. If the answer stands in the results as it is, write none.

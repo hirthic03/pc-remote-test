@@ -25,6 +25,9 @@ internal sealed class FakeMachine : IMachine
 /// <summary>A real gateway on a real local port, in a throwaway folder, with a clock the test controls.</summary>
 internal sealed class Rig : IAsyncDisposable
 {
+    /// <summary>Clears a folder of a test. Something that is just ending may still write into it for a moment.</summary>
+    public static void Sweep(string folder) { for (var i = 0; ; i++) try { Directory.Delete(folder, true); return; } catch (Exception e) when (e is IOException or UnauthorizedAccessException && i < 40) { Thread.Sleep(100); } }
+
     public const string Host = "pc.tail1234.ts.net";
     public const string Origin = "https://" + Host;
     public const string PhoneV4 = "100.101.102.103";

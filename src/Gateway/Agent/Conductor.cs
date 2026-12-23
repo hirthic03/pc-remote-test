@@ -110,6 +110,8 @@ public sealed partial class Agent
         if (left.Count > 0) return (Bad, left[^1].Text);
         // He wanted something done, and nothing was. A question that sounds like a deed ("make a sum") was answered all the same.
         if (box is "change" or "click" or "admin" && asked != Wish.None) return (Bad, one.Stopped.Count > 0 ? one.Stopped[^1] : language switch { "Malay" => "Tiada apa yang diubah di PC untuk ini.", "Tamil" => "இதற்காகக் கணினியில் எதுவும் மாற்றப்படவில்லை.", _ => "Nothing was changed on the PC for this." });
+        // "I cannot give you that" is no thing done.
+        if (box == Shut || Cannot().IsMatch(said)) return (Bad, "");
         return NotFound().IsMatch(said) ? (Empty_, "") : (Good, "");
     }
 
@@ -147,4 +149,5 @@ public sealed partial class Agent
 
     [GeneratedRegex(@"^\W*(?:please\s+|then\s+|and\s+)*(?:undo|un-do|take back|batalkan)\s+(?:step|number|no\.?|nr\.?|task|item|point|#|langkah|nombor|perkara)\s*(?<n>\d{1,2})\W*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex UndoStep();
     [GeneratedRegex(@"\b(?:(?:did|do|could|can) ?n[o']t (?:find|see)|(?:was|were|is|are) not (?:found|there)|not found|no (?:file|files|such|results?)|nothing (?:was )?found|found nothing|tidak (?:dijumpai|ditemui|ada|jumpa)|tak jumpa|tiada)\b|கிடைக்கவில்லை|இல்லை", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex NotFound();
+    [GeneratedRegex(@"^\W*(?:(?:i['’]?m\s+|i am\s+)?sorry\b[\s,.]*(?:but\s+)?)?(?:i (?:cannot|can['’]?t|can not|could not|couldn['’]?t|am (?:not able|unable)|won['’]?t|will not)\b|saya tidak (?:boleh|dapat)\b)|^என்னால்[^.\n]{0,80}முடியா", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Cannot();
 }

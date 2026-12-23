@@ -210,6 +210,27 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
         return all;
     }
 
+    /// <summary>What he said, with the other numbers, the other name or the other place in it that he meant. Null when it is not clear what takes the place of what.</summary>
+    internal static string? Instead(string old, string meant)
+    {
+        var said = Not().Replace(meant, "").Trim(' ', ',', ':', '.', '!', '-');
+        var (free, names) = (Orders.Mask(old), Names(old));
+        if (JustNumbers().Match(said) is { Success: true } n)
+        {
+            var lists = NumberList().Matches(free).Where(m => !NoNoun().IsMatch(m.Groups["noun"].Value) && !Goal(free[..m.Index])).ToList();
+            if (lists.Count != 1) return null;
+            var (list, noun) = (lists[0].Groups["list"], lists[0].Groups["noun"]);
+            var now = old[..list.Index] + n.Groups["list"].Value + old[(list.Index + list.Length)..];
+            return n.Groups["noun"].Success ? now[..noun.Index] + n.Groups["noun"].Value + now[(noun.Index + noun.Length)..] : now;
+        }
+        if (Names(said) is [var other] && names.Count == 1 && said.Trim('"', '“', '”', '\'').Equals(other, StringComparison.OrdinalIgnoreCase)) return old.Replace(names[0], other, StringComparison.OrdinalIgnoreCase);
+        if (Place().Match(said) is { Success: true } p && p.Length == said.Length && Place().Matches(free) is [var place]) return old[..place.Index] + said + old[(place.Index + place.Length)..];
+        return null;
+    }
+    [GeneratedRegex(@"[\s,]+(?:and\s+)?(?:not|bukan)\b.*$", How | RegexOptions.Singleline)] private static partial Regex Not();
+    [GeneratedRegex(@"^(?:the\s+)?(?:(?<noun>\p{L}{3,})\s+)?(?<list>\d{1,6}(?:\s*(?:,\s*(?:and\s+|dan\s+|&\s*)?|\band\b|\bdan\b|&|\bto\b|\bhingga\b|\bsampai\b|-|–)\s*\d{1,6})*)$", How)] private static partial Regex JustNumbers();
+    [GeneratedRegex(@"\b(?:(?:my|the)\s+)?(?:desktop|documents|downloads|pictures|music|videos)(?:\s+folder)?\b", How)] private static partial Regex Place();
+
     /// <summary>Does a place or a new name begin here? "Move offer 1 to the Offers 2027 folder", "rename report 5 to report 6".</summary>
     private static bool Goal(string before)
     {
@@ -341,6 +362,15 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
             var single = known.Where(k => k.Replace('\\', '/').StartsWith(holds + "/", StringComparison.OrdinalIgnoreCase)).Select(Leaf).Distinct(StringComparer.OrdinalIgnoreCase).Take(20);
             return new Verdict(May.No, $"“{Leaf(holds)}” is the folder in which the other one lies.", $"\"{Leaf(holds)}\" is a folder, and something else that you took lies in it. Take the files one by one: {string.Join(", ", single)}. Only if he wants the folder itself, take the folder alone.");
         }
+        // "The bond" is a file. The folder Bonds in which it lies is called nearly the same, and he spoke of no folder.
+        if (!FolderToo().IsMatch(order) && !Total().IsMatch(order))
+            foreach (var folder in whole.Where(f => !Path.HasExtension(f)))
+            {
+                if (Regex.IsMatch(order, $@"(?<!\p{{L}}){Regex.Escape(Leaf(folder))}(?!\p{{L}})", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))) continue;
+                var words = Agent.Telling(order).Where(w => w.Length >= 4 && (Wishes.Of(w) & Wish.Change) == 0).ToList();
+                var files = known.Where(k => Path.HasExtension(k) && k.Replace('\\', '/').StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase) && words.Any(w => Fits(Leaf(k), [w]))).Select(Leaf).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (files.Count > 0) return _warned.Add("folder " + folder) ? new Verdict(May.No, $"“{Leaf(folder)}” is a folder, and you spoke of no folder.", $"\"{Leaf(folder)}\" is a folder, and he spoke of no folder. He means: {string.Join(", ", files.Take(20))}. Take that.") : new Verdict(May.Ask, $"“{Leaf(folder)}” is a folder, and you spoke of no folder.");
+            }
         // "Delete the folder Old, but keep the lease in it": the folder cannot go as a whole.
         if (call.Tool.Name is "delete_items" or "move_items" && (_kept.Names.Count > 0 || _kept.Numbers.Count > 0 || _kept.Words.Count > 0))
             foreach (var folder in Targets(call).Select(t => t.Replace('\\', '/').TrimEnd('/')).Where(t => !Path.HasExtension(t)))
@@ -446,6 +476,7 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
     /// <summary>"All weekly reports", "every offer", "semua laporan": the words behind it say what.</summary>
     [GeneratedRegex(@"\b(?:all|every|each|semua|kesemua|setiap|segala)\s+(?:(?:of|the|my|our|these|those|fail)\s+)*(?<w>\p{L}+(?:\s+(?!(?:in|from|to|into|on|at|and|then|of|dalam|dari|daripada|ke|dan)\b)\p{L}+){0,2})", How)] private static partial Regex AllOf();
     [GeneratedRegex(@"\b(?:everything|semuanya|kesemuanya)\b", How)] private static partial Regex Total();
+    [GeneratedRegex(@"\b(?:folders?|director(?:y|ies)|whole|entire|folder-folder|direktori)\b|கோப்புறை", How)] private static partial Regex FolderToo();
     [GeneratedRegex(@"^(?:files?|documents?|things?|items?|stuff|papers?|fail|dokumen|benda|contents?)$", How)] private static partial Regex AnyFile();
     /// <summary>Words behind which a condition stands. Then not every one of them is meant.</summary>
     [GeneratedRegex(@"\b(?:that|which|who|whose|where|old|older|newer|before|after|since|until|with|without|containing|contain|about|mention\w*|larger|bigger|smaller|over|under|if|whenever|last|this|empty|duplicate\w*|same|similar|yang|lama|lebih|sebelum|selepas|jika|kalau)\b", How)] private static partial Regex Only();

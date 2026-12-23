@@ -28,7 +28,7 @@ public sealed partial class Agent
         {
             (turn.Brain, turn.OnMain) = (Itself, false);
             turn.Write(Secret(shut)[AgentPrompts.Language(order) switch { "Malay" => 1, "Tamil" => 2, _ => 0 }]);
-            return "files";
+            return Shut;
         }
         if (PlainOrder.Of(order) is not { Count: > 0 } readings) return null;
         turn.State("Looking for the names on the disk");
@@ -54,6 +54,8 @@ public sealed partial class Agent
         return box;
     }
 
+    /// <summary>He named a closed file. That was answered, and nothing of it was done.</summary>
+    private const string Shut = "closed";
     private static string[] Secret(string name) => [$"“{name}” looks like something secret. Such files are closed to the AI and to orders in the chat, so it was neither read nor changed. You can reach it yourself on the page Files.", $"“{name}” nampak seperti sesuatu yang rahsia. Fail begitu tertutup kepada AI dan arahan dalam sembang, jadi ia tidak dibaca dan tidak diubah. Anda boleh membukanya sendiri di halaman Files.", $"“{name}” ரகசியமானது போல் உள்ளது. அத்தகைய கோப்புகள் AI க்கும் உரையாடல் கட்டளைகளுக்கும் மூடப்பட்டுள்ளன, எனவே அது படிக்கப்படவும் மாற்றப்படவும் இல்லை. Files பக்கத்தில் நீங்களே அதைத் திறக்கலாம்."];
 
     /// <summary>The closed file that he names, when his order is about that file: ".env", "passwords.txt", "id_rsa". Null for a question such as "what is the password of the bank", which names no file.</summary>

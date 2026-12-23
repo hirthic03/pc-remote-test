@@ -112,9 +112,15 @@ public sealed class OrdersTests
     }
 
     [Theory]
-    [InlineData("Copy a.txt to my desktop. Delete report 3. I mean report 4.", "Copy a.txt to my desktop.|Delete: I mean report 4. (Taken back: Delete report 3.)")]
+    [InlineData("Copy a.txt to my desktop. Delete report 3. I mean report 4.", "Copy a.txt to my desktop.|Delete report 4.")]
+    [InlineData("Move the reports 11 to 15 to a folder \"Q2\" in Documents. Sorry, I meant 12 to 15. And tell me what report 11 says.", "Move the reports 12 to 15 to a folder \"Q2\" in Documents.|And tell me what report 11 says.")]
+    [InlineData("Delete a.txt. No, I meant b.txt, not a.txt.", "Delete b.txt.")] [InlineData("Copy a.txt to my desktop. Oh sorry, I meant Documents.", "Copy a.txt to Documents.")] [InlineData("Padam laporan 3. Maaf, maksud saya laporan 4.", "Padam laporan 4.")]
+    [InlineData("Delete report 3. Sorry, I meant the one from May.", "Delete: Sorry, I meant the one from May. (Taken back: Delete report 3.)")] [InlineData("Delete the offers 1 and 2. I meant offers 2 and 3.", "Delete the offers 2 and 3.")]
     [InlineData("I need the bill and both offers in one new folder \"For him\". Copies, not the originals. Then tell me the total.", "I need the bill and both offers in one new folder \"For him\". Copies, not the originals.|Then tell me the total.")]
     [InlineData("Move a.txt and b.txt to Documents. One after the other please. Delete c.txt.", "Move a.txt and b.txt to Documents. One after the other please.|Delete c.txt.")]
+    [InlineData("Berapa jumlah perbelanjaan bulan November? Tulis jumlah itu dalam fail baru \"Nov.txt\" di desktop.", "Berapa jumlah perbelanjaan bulan November?|Tulis jumlah itu dalam fail baru \"Nov.txt\" di desktop.")]
+    [InlineData("Change the date in notes.txt to 29 December. Then show me the whole file. Then undo that change and show me the file again.", "Change the date in notes.txt to 29 December.|Then show me the whole file.|Then undo that change|show me the file again.")]
+    [InlineData("After that add a fourth line \"transport,120\" and read the whole file back to me.", "After that add a fourth line \"transport,120\"|read the whole file back to me.")]
     [InlineData("Copy a.txt to my desktop. Delete report-03.txt. No wait, don't.", "Copy a.txt to my desktop.")]
     [InlineData("Copy a.txt to my desktop. Delete b.txt. Never mind.", "Copy a.txt to my desktop.")]
     [InlineData("Delete b.txt. Forget that.", "(Taken back: Delete b.txt.) Forget that.")]

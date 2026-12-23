@@ -24,6 +24,9 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
     /// <summary>For an answer out of what was read.</summary>
     public Task ReadAsync(CancellationToken stop) => GuardAsync(CheckReadAsync, stop);
     /// <summary>For a plain conversation. What the model knows by itself cannot be checked, and that is said. A calculation can.</summary>
+    /// <summary>The words of a file were put into the answer by code. Nothing is to be mended, only the place is named.</summary>
+    public void Shown() => turn.Proof = Look().ToJson();
+
     public Task TalkAsync(CancellationToken stop) => GuardAsync(CheckTalkAsync, stop);
 
     /// <summary>A fault in the check must never cost the owner his answer. But then he is told that it was not checked.</summary>
@@ -61,7 +64,7 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
         if (found.Deeds.Told is { } deeds) said["deeds"] = deeds;
         // It insists on a deed that nobody did.
         else if (untrue && found.Deeds.Done.Count == 0) said["deeds"] = "Nothing was changed on the PC.";
-        else if (untrue) said["deeds"] = $"This is all that was done: {string.Join("; ", found.Deeds.Done.Take(8))}.";
+        else if (untrue && !turn.Answer.ToString().StartsWith("This is all", StringComparison.Ordinal)) said["deeds"] = $"This is all that was done: {string.Join("; ", found.Deeds.Done.Take(8))}.";
         if ((Unread() ?? Unseen()) is { } part) said["part"] = part;
         if (Invented() is { Count: > 0 } wrote) said["wrote"] = new JsonArray([.. wrote.Select(w => (JsonNode)w)]);
         turn.Proof = said;
@@ -104,7 +107,7 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
         var calendar = Proof.Calendar(string.Join('\n', known) + (onlySums ? "" : "\n" + string.Join('\n', proof.Lines.Select(l => l.Text))), today);
         if (calendar.Count > 0) { _read.AddRange(calendar.Select(c => new Quote(Proof.WorkedOut, c, Result: true))); proof = Look(); }
 
-        var hints = new StringBuilder();
+        var hints = new StringBuilder(found.SharesHint);
         foreach (var f in FactReader.Of(first).Where(f => f.Amount is not null && proof.Missing.Contains(f.Said)).DistinctBy(f => f.Value).Take(3))
         {
             var (right, sum) = await WorkOutAsync(f, stop);
@@ -246,9 +249,14 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
                 }
                 Close();
             }
-            else if (tool.Level == 0 || tool.Name == "run_script") all.Add(new Quote(l.Text, text, Rounded: tool.In("pc") || tool.In("screen"),
+            else if (tool.Level == 0 || tool.Name == "run_script")
+            {
+                // "The newest are 30, 29 and 28": the numbers stand in the names, such as report-29.txt.
+                if (tool.Name is "find_files" or "list_folder" && d["items"] is JsonArray { Count: > 0 } names) all.Add(new Quote(l.Text, string.Join(" ; ", names.Take(500).SelectMany(n => Digits().Matches(Name(n!.ToString())).Select(m => m.Value.TrimStart('0'))).Where(n => n.Length is > 0 and < 7).Distinct()), Shown: false));
+                all.Add(new Quote(l.Text, text, Rounded: tool.In("pc") || tool.In("screen"),
                 // "Nothing found, try other words" is meant for the model.
                 Shown: tool.Name is not ("find_files" or "list_folder") || d["items"] is JsonArray { Count: > 0 }));
+            }
             else if (deeds) all.Add(new Quote(l.Text, $"{l.Text}\n{text}", Shown: false));
         }
         return all;

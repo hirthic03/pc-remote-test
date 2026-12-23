@@ -470,19 +470,22 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         /// <summary>Everything about the question that code can work out better than the model.</summary>
         private async Task<Reckoned> ReckonAsync(CancellationToken stop)
         {
-            var deeds = Deeds.Of(_lines, wanted: _box is "change" or "click" or "admin") with { Asked = (Wishes.Of(Question) & Wish.Change & ~Wish.Script) != 0 && Watch.IsOrder(Question) };
+            // "Show me the file again" may have come to the tools for changing. That nothing was changed is then no news.
+            var looks = (Wishes.Of(Question) & Wish.Change) == 0 && ((Wishes.Of(Question) & Wish.Look) != 0 || !Watch.IsOrder(Question));
+            var deeds = Deeds.Of(_lines, wanted: _box is "change" or "click" or "admin" && !looks) with { Asked = (Wishes.Of(Question) & Wish.Change & ~Wish.Script) != 0 && Watch.IsOrder(Question), Stopped = [.. turn.Stopped] };
             // Only when something was done at all. Otherwise it says already that nothing was.
             if (deeds.Done.Count > 0) deeds = deeds with { Left = _watch.Left(_lines.Skip(lines.Count).ToList(), _items.Values) };
             if (!_onlyLooks && _box != "pc" || !_lines.Any(l => l.Data is not null)) return Reckoned.Nothing with { Deeds = deeds };
             var order = await RankAsync(stop);
             (string Text, decimal Result)? sum = null;
-            if (Reckoner.AsksForSum(Question))
+            var shares = Reckoner.Percents(Question, Checker.Reads(_lines, deeds: false).Where(r => r.Shown).Select(r => (r.From, r.Text)));
+            if (Reckoner.AsksForSum(Question) && (shares.Count == 0 || Reckoner.Joins(Question)))
             {
                 turn.State("Working it out");
                 var grounds = Checker.Grounds(_lines);
                 sum = await Reckoner.WorkOutAsync(w => agent.WordsAsync(turn, Words, b => Rest(b, Reckoner.Way), w, stop), grounds);
             }
-            return new Reckoned(order, sum?.Text, sum?.Result, Reckoner.AsksForDays(Question) ? Checker.Calendar(_lines, agent.Time) : [], deeds);
+            return new Reckoned(order, sum?.Text, sum?.Result, Reckoner.AsksForDays(Question) ? Checker.Calendar(_lines, agent.Time) : [], deeds) { Shares = shares };
         }
 
         /// <summary>The model lists what is to be compared, and code compares.</summary>
@@ -504,8 +507,42 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             return null;
         }
 
+        /// <summary>"Show me the whole file": then he gets the words of the file, and not what a small model says about them. It once told him that a list of prices holds "item, price and pipe".</summary>
+        private async Task<bool> ShowAsync(CancellationToken stop)
+        {
+            if (_box is not ("files" or "change") || !Shows().IsMatch(Question)) return false;
+            var said = Watch.Names(Question).Where(Path.HasExtension).ToList();
+            if (said.Count > 1) return false;
+            static string Leaf(string p) => p.TrimEnd('/', '\\').Split('/', '\\')[^1];
+            var did = _lines.Where(l => l.Data is not null).Select(l => JsonNode.Parse(l.Data!) as JsonObject).OfType<JsonObject>().Where(d => d["call"]?["file"] is not null && d["result"]?.GetValue<string>().StartsWith("Not done", StringComparison.Ordinal) == false).ToList();
+            // The file that he names, or else the one that was spoken of last.
+            if ((said.Count == 1 ? did.LastOrDefault(d => Leaf(d["call"]!["file"]!.ToString()).Equals(said[0], StringComparison.OrdinalIgnoreCase)) : did.LastOrDefault())?["call"]!["file"]!.ToString() is not { } file) return false;
+            // Read anew, because something may have changed it since.
+            var args = new JsonObject { ["file"] = file };
+            var seen = await agent.Doing.DoAsync(turn, ToolBook.Check("read_file", (JsonObject)args.DeepClone()), _outside, 1, 7000, stop, [], null, false, Over.Yes, false);
+            if (seen.Result.StartsWith("Not done", StringComparison.Ordinal) || seen.Result.IndexOf('\n', StringComparison.Ordinal) is not (> 0 and var at)) return false;
+            var data = Data(args, (JsonObject)args.DeepClone(), "read_file", seen);
+            _lines.Add(new ChatLine(0, "did", seen.Line, default, null, data.ToJsonString()));
+            turn.Did(seen.Line, data);
+            var (head, text) = (seen.Result[..at], seen.Result[(at + 1)..]);
+            var part = head.Contains(", part 1 of ", StringComparison.Ordinal);
+            if (part && text.LastIndexOf("\n(Part 2 goes on from here.)", StringComparison.Ordinal) is > 0 and var end) text = text[..end];
+            var changed = Deeds.Of(_lines, wanted: true).Done.Count > 0;
+            var (first, more) = AgentPrompts.Language(Question) switch
+            {
+                "Malay" => ($"{(changed ? "Siap. " : "")}Ini isi “{Leaf(file)}”:", "Ini permulaannya sahaja. Buka fail itu di halaman Files untuk melihat semuanya."),
+                "Tamil" => ($"{(changed ? "முடிந்தது. " : "")}“{Leaf(file)}” கோப்பில் உள்ளது:", "இது தொடக்கம் மட்டுமே. முழுவதையும் பார்க்க, Files பக்கத்தில் திறக்கவும்."),
+                _ => ($"{(changed ? "Done. " : "")}This is “{Leaf(file)}”{(changed ? " now" : "")}:", "This is only the beginning. To see all of it, open it on the page Files."),
+            };
+            (turn.Brain, turn.OnMain) = (Itself, false);
+            turn.Write($"{first}\n```\n{text.Trim('\n', '\r').Replace("```", "'''", StringComparison.Ordinal)}\n```{(part ? $"\n{more}" : "")}");
+            new Checker(turn, _lines, agent.Time, Reckoned.Nothing, (_, _, _) => Task.FromResult<string?>(null), (_, _) => Task.CompletedTask).Shown();
+            return true;
+        }
+
         private async Task AnswerAsync(CancellationToken stop)
         {
+            if (await ShowAsync(stop)) return;
             var ask = AgentPrompts.AnswerIn(Question) + (_onlyLooks ? AgentPrompts.OnlyLooked : "") + (_ordered ? AgentPrompts.Ordered : _compared ?? await CompareAsync(stop));
             var found = await ReckonAsync(stop);
             ask += found.Hint;
@@ -545,6 +582,16 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             }
         }
     }
+
+    /// <summary>"Show me the whole file", "read it back to me", "what does notes.txt say?". Not "show me the file with the lease" and not "read the lease and tell me ...".</summary>
+    [GeneratedRegex("""
+        (?:^|[.,;:]\s*|\b(?:and|then|also|please|dan|kemudian)\s+)(?:(?:please|then|also|can\ you|could\ you|now)\s+)*
+        (?:show|give|read|print|display|write\ out|paste)\s+(?:me\s+|back\s+)*(?:(?:the|that|this|my)\s+)?(?:(?:whole|entire|full|complete)\s+)?(?:(?:file|text|contents?|thing)\b(?:\s+(?:of|in)\s+(?:(?:the|that|this|my)\s+)?(?:file|it|[\p{L}\p{M}\d_ -]{1,60}\.[a-z]{2,5}))?|["“]?(?!(?:[\p{L}\p{M}\d_-]+\s+)*(?:lines?|pages?|rows?|parts?|paragraphs?|first|last|second|third|of|in|from|with|about|or|and|baris|dalam)\s)[\p{L}\p{M}\d_ -]{1,60}\.[a-z]{2,5}["”]?|it(?=\s+(?:back|again|as|now|out|aloud|word)))
+        (?:\s+(?:back|again|now|out|aloud|loud|to\ me|me|please|word\ for\ word|as\ it\ is|completely|in\ full|after\ that|once\ more|first))*\s*[.!?]*\s*$
+        | ^\s*(?:and\s+|then\s+)*what\s+(?:does|is\ in|stands\ in|is\ written\ in)\s+(?:(?:the|my)\s+)?["“]?(?!(?:[\p{L}\p{M}\d_-]+\s+)*(?:lines?|pages?|rows?|parts?|paragraphs?|first|last|second|third|of|in|from|with|about|or|and|baris|dalam)\s)[\p{L}\p{M}\d_ -]{1,60}\.[a-z]{2,5}["”]?(?:\s+say)?(?:\s+now)?\s*\??\s*$
+        | \b(?:tunjuk(?:kan|lah)?|baca(?:kan)?|papar(?:kan)?)\s+(?:(?:saya|semula|semua|seluruh|keseluruhan|isi|kandungan|penuh)\s+)*(?:fail(?:\s+(?:itu|ini))?|["“]?(?!(?:[\p{L}\p{M}\d_-]+\s+)*(?:lines?|pages?|rows?|parts?|paragraphs?|first|last|second|third|of|in|from|with|about|or|and|baris|dalam)\s)[\p{L}\p{M}\d_ -]{1,60}\.[a-z]{2,5}["”]?|isinya)(?:\s+(?:itu|semula|lagi|sekarang|penuh|kepada\ saya))*\s*[.!]*\s*$
+        | கோப்பை(?:க்)?\s+(?:முழுவதும்\s+|மீண்டும்\s+)*காட்டு
+        """, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.IgnorePatternWhitespace)] internal static partial Regex Shows();
 
     /// <summary>
     /// The small model likes to search for the month and to forget the name. After a search it is told which names of the question it has not looked for yet.

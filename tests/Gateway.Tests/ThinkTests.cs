@@ -201,7 +201,7 @@ public sealed class ThinkTests : IDisposable
     private sealed class Idle : IWorker { public Task WorkAsync(TurnContext turn, IReadOnlyList<ChatLine> lines, CancellationToken stop) => Task.CompletedTask; public Task WakeAsync(CancellationToken stop) => Task.CompletedTask; }
 
     private readonly string _root = Directory.CreateTempSubdirectory("pcr-think-").FullName;
-    public void Dispose() => Directory.Delete(_root, true);
+    public void Dispose() => Rig.Sweep(_root);
 
     private sealed class Bench : IDisposable
     {

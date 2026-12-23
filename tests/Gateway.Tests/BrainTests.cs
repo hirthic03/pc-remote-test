@@ -47,7 +47,7 @@ public sealed class BrainTests : IAsyncDisposable
         if (_service is not null) await _service.StopAsync(default);
         _service?.Dispose();
         _lanes.Dispose();
-        Directory.Delete(_root, true);
+        Rig.Sweep(_root);
     }
 
     private void Worker(string note) => AtomicFile.Write(_paths.NightInbox, JsonSerializer.SerializeToUtf8Bytes(new NightStatus { ReadAt = _time.GetUtcNow(), BeatAt = _time.GetUtcNow(), Note = note }, CoreJson.Default.NightStatus));

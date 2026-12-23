@@ -24,7 +24,7 @@ public sealed class ChangeTests : IDisposable
         _rules = new PathRules(new FolderRules { Look = [Path.Combine(_root, "home")], Change = [_docs, _desk], Keep = [_night], Names = new() { ["documents"] = _docs, ["desktop"] = _desk } });
         _hands = new FileHands(_rules, _store, _time);
     }
-    public void Dispose() => Directory.Delete(_root, true);
+    public void Dispose() => Rig.Sweep(_root);
 
     private static ToolCall Call(string tool, object args) => ToolBook.Check(tool, (JsonObject)JsonSerializer.SerializeToNode(args)!);
     private Plan Plan(string tool, object args) => _hands.Prepare(Call(tool, args));

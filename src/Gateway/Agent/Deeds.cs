@@ -12,12 +12,19 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
 {
     /// <summary>Files that he named and that nobody touched, counted by the watcher.</summary>
     public IReadOnlyList<string> Left { get; init; } = [];
+    /// <summary>Why the watcher let nothing through, in words for the owner.</summary>
+    public IReadOnlyList<string> Stopped { get; init; } = [];
+    private string Because => Stopped.Count == 0 ? "" : $" The reason: {Stopped[^1]}";
+
     /// <summary>His words speak of a deed, whatever tools the question was handed to. The small model once wrote "report-30.txt has been deleted" where it could only look.</summary>
     public bool Asked { get; init; }
     public static readonly Deeds None = new([], [], false, false);
 
     /// <summary>The answer says that something was done, and nothing was.</summary>
-    public bool Boasts(string answer) => Done.Count == 0 && Claims(answer) is not null;
+    public bool Boasts(string answer) => Done.Count == 0 && Sentence().Split(answer).Any(Boast);
+
+    /// <summary>"I have deleted all of them except the newest", where nothing was deleted at all. "Not" counts only when it stands before the deed: "I have deleted all that are not reports" is a claim as well.</summary>
+    private static bool Boast(string sentence) => Claim().Match(sentence) is { Success: true } m && !Denied().IsMatch(sentence[..(m.Index + m.Length)]);
 
     /// <summary>Said to the AI when it has used up its steps. Every other word to it is no sign that the work is unfinished.</summary>
     public const string Enough = "That is enough. No more actions for this question.";
@@ -41,12 +48,12 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
     private bool Partly => Refused.Count > 0 || Cut || Left.Count > 0;
 
     /// <summary>Said to the model before it answers.</summary>
-    public string Hint => !Wanted && Done.Count + Refused.Count == 0 ? "" : Done.Count == 0 ? $" Nothing was changed on the PC for this message{(Refused.Count > 0 ? ": " + string.Join("; ", Refused.Take(4)) : "")}. Say so."
+    public string Hint => !Wanted && Done.Count + Refused.Count == 0 ? "" : Done.Count == 0 ? $" Nothing was changed on the PC for this message{(Refused.Count > 0 ? ": " + string.Join("; ", Refused.Take(4)) : "")}. Say so.{Because}"
         : $" This is all that was done: {string.Join("; ", Done.Take(12))}.{(Refused.Count > 0 ? $" This was not done: {string.Join("; ", Refused.Take(4))}." : "")}{(Cut ? " There were too many steps, so the work is not finished. Say that it is not finished." : "")}{(Left.Count > 0 ? $" Still not done: {string.Join(", ", Left.Take(12))}. Say so." : "")}";
 
     /// <summary>What an answer claims too much, said to the model. Null when it fits.</summary>
-    public string? Fault(string answer) => Claims(answer) is not { } much ? null
-        : Done.Count == 0 && (Wanted || Asked) ? "Nothing was changed on the PC, and your answer says that something was. Say that it was not done, and why."
+    public string? Fault(string answer) => Boasts(answer) && (Wanted || Asked) ? $"Nothing was changed on the PC, and your answer says that something was. Say that it was not done, and why.{Because}"
+        : Claims(answer) is not { } much ? null
         : Wanted && False(answer) is { } lie ? $"Your answer says that something was {lie}. That is not true.{Hint}"
         : much && Done.Count > 0 && Partly ? $"Your answer says that everything was done. That is not true.{Hint}" : null;
 
@@ -54,9 +61,9 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
     public string Honest(string answer)
     {
         if (Done.Count == 0 ? !(Wanted || Asked) || !Boasts(answer) : !Wanted || False(answer) is null) return answer;
-        bool Lie(string s) => Done.Count == 0 ? Claim().IsMatch(s) && !Negated().IsMatch(s) : False(s) is not null;
+        bool Lie(string s) => Done.Count == 0 ? Boast(s) : False(s) is not null;
         var kept = string.Join('\n', answer.Split('\n').Select(l => string.Join(' ', Sentence().Split(l).Where(s => !Lie(s))))).Trim();
-        return kept.Any(char.IsLetter) ? kept : Done.Count == 0 ? "That was not done." : $"This is what was done: {string.Join("; ", Done.Take(8))}.";
+        return kept.Any(char.IsLetter) ? kept : Done.Count == 0 ? "That was not done." : $"This is all that was done: {string.Join("; ", Done.Take(8))}.";
     }
 
     /// <summary>A kind of deed that the answer claims and that nobody did, such as "deleted" when only something was copied.</summary>
@@ -103,5 +110,6 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
     [GeneratedRegex(@"(?<=[.!?])\s+|\n+|;\s")] private static partial Regex Sentence();
     [GeneratedRegex(@"\b(has|have|is|are|was|were|been|successfully|now|i|i've|telah|berjaya|sudah|dah|saya)\b[^.]{0,60}\b(deleted|removed|moved|renamed|created|copied|written|saved|changed|updated|closed|opened|restarted|started|stopped|installed|clicked|typed|undone|restored|dipadam|dibuang|dipindahkan|dipindah|ditukar|dibuat|disalin|disimpan|ditulis|ditutup|dibuka|padam|pindahkan|tukar|simpan)\b|நீக்கப்பட்டது|உருவாக்கப்பட்டது|மாற்றப்பட்டது", How)] private static partial Regex Claim();
     [GeneratedRegex(@"\b(not|no|nothing|cannot|could|unable|never|only|except|failed|refused|closed to|blocked|n't|tidak|tak|bukan|belum|gagal|hanya|kecuali)\b|n't\b|இல்லை|முடியவில்லை", How)] private static partial Regex Negated();
+    [GeneratedRegex(@"\b(not|no|nothing|none|neither|cannot|unable|never|failed|refused|closed to|blocked|tidak|tak|bukan|belum|gagal|tiada)\b|n['’]?t\b|இல்லை|முடியவில்லை", How)] private static partial Regex Denied();
     [GeneratedRegex(@"\b(all|whole|entire|everything|every|completely|semua|kesemua|semuanya|keseluruhan)\b|அனைத்து|எல்லா", How)] private static partial Regex Whole();
 }

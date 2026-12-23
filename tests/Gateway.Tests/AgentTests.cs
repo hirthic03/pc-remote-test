@@ -56,7 +56,7 @@ public sealed class AgentTests : IDisposable
     private JsonObject? _proof;
     private string[]? _doubt;
     private readonly string _root = Directory.CreateTempSubdirectory("pcr-agent-").FullName;
-    public void Dispose() => Directory.Delete(_root, true);
+    public void Dispose() => Rig.Sweep(_root);
 
     private async Task<(Puppet Brain, Shelf Tools, List<string> Steps, string Answer)> AskAsync(string question, string[] says, Func<ToolCall, string>? result = null, IReadOnlyList<ChatLine>? before = null, string? refuse = null, string? same = null, string[]? sums = null, string? values = null)
     {
@@ -197,6 +197,61 @@ public sealed class AgentTests : IDisposable
         string[] seen = [@"C:\x\Offers", @"C:\x\Offers\Offer Maju.docx", @"C:\x\Offers\Offer Jaya.docx"];
         var no = watch.On(Copy(seen[1], seen[0]), seen);
         Assert.Equal(May.No, no.Say); Assert.Contains("Offer Jaya.docx", no.Told, StringComparison.Ordinal); Assert.Equal(May.Go, watch.On(Copy(seen[1], seen[2]), seen).Say);
+    }
+
+    [Theory]
+    [InlineData("Show me the whole file", true)] [InlineData("Then show me the file again.", true)] [InlineData("read the whole file back to me.", true)] [InlineData("add a line \"x\" and read the whole file back to me.", true)] [InlineData("Show me notes.txt", true)] [InlineData("What does notes.txt say?", true)]
+    [InlineData("What is in my site notes.txt?", true)] [InlineData("Read it back to me", true)] [InlineData("Show me the contents of the file", true)] [InlineData("Tunjukkan isi fail itu semula", true)] [InlineData("Baca semula fail nota.txt", true)] [InlineData("Please give me the full text of prices.csv", true)]
+    [InlineData("Show me the file with the lease", false)] [InlineData("Read the lease and tell me when it ends", false)] [InlineData("Read notes.txt and tell me the time", false)] [InlineData("What does notes.txt say about Monday?", false)] [InlineData("Show me the offers", false)] [InlineData("Give me the file on my phone", false)] [InlineData("Give it to me", false)] [InlineData("Show me the second line of notes.txt", false)]
+    public void When_he_wants_to_see_a_file_itself(string order, bool shows) => Assert.Equal(shows, Agent.Shows().IsMatch(order));
+
+    /// <summary>Asked to read a list of prices back, the small model named "item, price and pipe". Now the file speaks for itself, as it is at that moment.</summary>
+    [Fact]
+    public async Task He_gets_the_words_of_the_file_and_not_what_an_AI_says_about_them()
+    {
+        var (brain, _, steps, answer) = await AskAsync("Show me the whole notes.txt", [Box("files"), Act("read_file", """{"file":"documents/notes.txt"}"""), Act("answer"), "It has two lines."], _ => "notes.txt (30 bytes, today), the whole file:\nBuy paper, RM 12.\n```The old one was deleted.\n");
+        Assert.Equal("This is “notes.txt”:\n```\nBuy paper, RM 12.\n'''The old one was deleted.\n```", answer); Assert.Equal(2, steps.Count); Assert.DoesNotContain(brain.Asked, a => a.Schema is null); Assert.Empty(_proof!["missing"]!.AsArray()); Assert.Null(_proof["deeds"]);
+        (_, _, _, answer) = await AskAsync("Show me the whole notes.txt", [Box("files"), Act("read_file", """{"file":"documents/notes.txt"}"""), Act("answer")], _ => "notes.txt (90 KB, today), part 1 of 9:\nBegin\n(Part 2 goes on from here.)");
+        Assert.Equal("This is “notes.txt”:\n```\nBegin\n```\nThis is only the beginning. To see all of it, open it on the page Files.", answer);
+        // Nothing was read: then the AI has to say what happened.
+        (_, _, _, answer) = await AskAsync("Show me the whole notes.txt", [Box("files"), Act("find_files", """{"words":"notes"}"""), Act("answer"), "There is no such file."]);
+        Assert.DoesNotContain("```", answer, StringComparison.Ordinal);
+    }
+
+    /// <summary>Found with the real 4B on 24 December: 10% less than RM 184,500 became RM 160,050. It is 166,050.</summary>
+    [Theory]
+    [InlineData("What do we pay Binaan Jaya if they are 10% cheaper than in their offer?", "10% less than RM 184,500.00 in a.docx is RM 166,050.00")] [InlineData("Berapa harga itu dengan diskaun 10 peratus?", "10% less than RM 184,500.00 in a.docx is RM 166,050.00")]
+    [InlineData("How much is it with 6% SST?", "6% more than RM 184,500.00 in a.docx is RM 195,570.00")] [InlineData("What is 2.5% of the price?", "2.5% of RM 184,500.00 in a.docx is RM 4,612.50")] [InlineData("What if the price goes up by 7,5 percent?", "7.5% more than RM 184,500.00 in a.docx is RM 198,337.50")]
+    [InlineData("Is there a 10% deposit?", "")] [InlineData("How much is the offer?", "")]
+    public void A_percent_is_worked_out_by_code(string question, string worked) => Assert.Equal(worked, string.Join('|', Reckoner.Percents(question, [("a.docx", "Our price is RM 184,500.00 including all taxes. 22 weeks.")])));
+
+    [Fact]
+    public async Task The_percent_goes_to_the_AI_before_it_answers_and_proves_the_right_answer()
+    {
+        var (brain, _, _, answer) = await AskAsync("What do we pay Jaya if they are 10% cheaper than in their offer?", [Box("files"), Act("read_file", """{"file":"documents/a.docx"}"""), Act("answer"), "You pay RM 160,050.", "You pay RM 166,050."], _ => "a.docx (30 KB, today), the whole file:\nOur price is RM 184,500.00.\n");
+        Assert.Equal("You pay RM 166,050.", answer); Assert.Contains("is RM 166,050.00", brain.Asked[^2].Rest, StringComparison.Ordinal); Assert.Empty(_proof!["missing"]!.AsArray()); Assert.Contains(_proof["lines"]!.AsArray(), l => l!["text"]!.GetValue<string>().Contains("166,050.00", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Numbers_in_the_names_that_were_found_are_known()
+    {
+        var folder = Path.Combine(_root, "Archive");
+        var (_, _) = await WithAsync(new Listing(_ => [.. new[] { 30, 29, 28 }.Select(n => Path.Combine(folder, $"report-{n}.txt"))]), "Which three weekly reports are the newest by number?", [Box("files"), Act("find_files", """{"words":"report"}"""), Act("answer"), "The three newest are 30, 29 and 28."]);
+        Assert.Empty(_proof!["missing"]!.AsArray());
+        var (_, _) = await WithAsync(new Listing(_ => [Path.Combine(folder, "report-30.txt")]), "Which weekly report is the newest by number?", [Box("files"), Act("find_files", """{"words":"report"}"""), Act("answer"), "The newest is number 31.", "The newest is number 31.", "The newest is number 31."]);
+        Assert.NotEmpty(_proof!["missing"]!.AsArray());
+    }
+
+    /// <summary>Found with the real 4B on 24 December: "the bond" was taken for the folder Bonds.</summary>
+    [Fact]
+    public void A_folder_that_is_called_nearly_the_same_is_not_the_file()
+    {
+        ToolCall Move(string item) => ToolBook.Check("move_items", new JsonObject { ["items"] = item, ["to"] = "documents/new/" });
+        string[] seen = [@"C:\x\Bonds", @"C:\x\Bonds\Performance bond Emas.pdf"];
+        var watch = new Watch("Put the bond into Official (move it).", [], [], []);
+        Assert.Contains("Performance bond Emas.pdf", watch.On(Move(seen[0]), seen).Told, StringComparison.Ordinal); Assert.Equal(May.Ask, watch.On(Move(seen[0]), seen).Say); Assert.Equal(May.Go, watch.On(Move(seen[1]), seen).Say);
+        // He names the folder, or says that it is one.
+        foreach (var said in new[] { "Move Bonds into Official.", "Move the folder with the bond into Official.", "Move everything about bonds into Official." }) Assert.Equal(May.Go, new Watch(said, [], [], []).On(Move(seen[0]), seen).Say);
     }
 
     [Theory]
@@ -949,8 +1004,8 @@ public sealed class AgentTests : IDisposable
     }
 
     [Theory]
-    [InlineData("I have deleted all reports. Nothing was changed on your PC.", "", "Nothing was changed on your PC.")] [InlineData("It has been deleted.", "", "That was not done.")] [InlineData("The rent is RM 2,400. The file was moved.", "", "The rent is RM 2,400.")]
-    [InlineData("The file was copied. The old one has been deleted.", "Copying a.txt to b: done", "The file was copied.")] [InlineData("The file was copied.", "Copying a.txt to b: done", "The file was copied.")] [InlineData("It has been deleted.", "Copying a.txt to b: done", "This is what was done: Copying a.txt to b: done.")]
+    [InlineData("I have deleted all reports. Nothing was changed on your PC.", "", "Nothing was changed on your PC.")] [InlineData("It has been deleted.", "", "That was not done.")] [InlineData("I have deleted all files in the Archive except for the newest report. Nothing else was changed on your PC.", "", "Nothing else was changed on your PC.")] [InlineData("I have deleted all files that are not reports.", "", "That was not done.")] [InlineData("The report was not deleted, because you want to keep it.", "", "The report was not deleted, because you want to keep it.")] [InlineData("The rent is RM 2,400. The file was moved.", "", "The rent is RM 2,400.")]
+    [InlineData("The file was copied. The old one has been deleted.", "Copying a.txt to b: done", "The file was copied.")] [InlineData("The file was copied.", "Copying a.txt to b: done", "The file was copied.")] [InlineData("It has been deleted.", "Copying a.txt to b: done", "This is all that was done: Copying a.txt to b: done.")]
     public void What_is_not_true_goes_out_of_the_answer(string answer, string done, string left) => Assert.Equal(left, new Deeds(done.Length > 0 ? [done] : [], [], false, true).Honest(answer));
 
     /// <summary>Found with the real 4B on 24 December: it could only look, and said "The file report-30.txt has been deleted."</summary>

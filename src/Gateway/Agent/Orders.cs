@@ -40,8 +40,10 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
                     var old = before.Text.Replace("(", "", StringComparison.Ordinal).Replace(")", "", StringComparison.Ordinal).ReplaceLineEndings(" ").Trim();
                     // In brackets it is seen by the AI and by no rule: nothing in there counts as a wish.
                     var back = $"(Taken back: {(old.Length > 250 ? old[..250] : old)})";
-                    // "Delete report 3. I mean report 4."
-                    if (Means().IsMatch(sentence) && (Wishes.Of(sentence) & Wish.Change) == 0 && Wishes.Verb(before.Text) is { Length: > 0 } verb) parts.Add(($"{verb}: {sentence} {back}", before.Listed));
+                    // "Move the reports 11 to 15 to Q2. Sorry, I meant 12 to 15.": the same order with the right numbers in it.
+                    if (Means().Matches(sentence) is { Count: > 0 } said && Watch.Instead(before.Text, sentence[(said[^1].Index + said[^1].Length)..]) is { } right) parts.Add((right, before.Listed));
+                    // "Delete report 3. I mean the one from May."
+                    else if (Means().IsMatch(sentence) && (Wishes.Of(sentence) & Wish.Change) == 0 && Wishes.Verb(before.Text) is { Length: > 0 } verb) parts.Add(($"{verb}: {sentence} {back}", before.Listed));
                     else if ((Wishes.Of(sentence) & ~Wish.Talk) != 0) parts.Add(($"{back} {sentence}", before.Listed));
                     else gone = $"{back} {sentence}";
                     (first, head) = (false, null);
@@ -109,7 +111,9 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
             if ((first & Wish.Look) != 0 && (first & Wish.Change & ~Wish.Open) == 0 && (second & Wish.Click) != 0 && AgentPrompts.SpeaksOfScreen(a.Text) && Watch.Spoken(b.Text).Count == 0) { parts[i] = (a.Text + " and " + b.Text, false); parts.RemoveAt(i + 1); i--; continue; }
             // He looks something up, and then says what for.
             // "How much did we spend? After that make a file with it": a question and an order are two things, and the answer of the first one is there for the second.
-            if (a.Text.TrimEnd().EndsWith('?') && (second & Wish.Change) != 0 && Then().IsMatch(b.Text)) continue;
+            if (a.Text.TrimEnd().EndsWith('?') && ((second & Wish.Change) != 0 && Then().IsMatch(b.Text) || (second & (Wish.Write | Wish.Edit)) != 0)) continue;
+            // "Show me the whole file. Then undo that change": he wants to see it before.
+            if (second.HasFlag(Wish.Undo)) continue;
             if ((looks || opens) && (Back().IsMatch(Then().Replace(b.Text, "")) || looks && (second & Wish.Change) == 0 && Tells().IsMatch(b.Text) && !Tells().IsMatch(a.Text)) && !(opens && (second & Wish.Change) != 0)) { parts[i] = (a.Text + " and " + b.Text, false); parts.RemoveAt(i + 1); i--; }
         }
         return context;
@@ -271,13 +275,13 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
         \s*,?\s+(?:and\s+then|then\s+also|and\s+also|and\s+after\s+that|and\s+finally|and\s+lastly|after\s+that|afterwards|then|also|finally|lastly|next|plus|and|&|dan\s+kemudian|dan\s+juga|kemudian|lepas\s+(?:itu|tu)|selepas\s+itu|pastu|lalu|akhir\s+sekali|juga|dan|மற்றும்|பிறகு|பின்னர்|அப்புறம்)\s*,?\s+ | \s*,\s+
         """, How | RegexOptions.IgnorePatternWhitespace)] private static partial Regex Joint();
     [GeneratedRegex(@"^\s*(?:(?:please|kindly|also|then|and|can you|could you|i want you to|i need you to|you|just|quickly|immediately|tolong|sila|juga|terus|தயவுசெய்து)\s+)*(?<v>[\p{L}\p{M}'-]+(?:\s+(?:up|out|away|off|down|rid|me|back|over))?)", How)] private static partial Regex Begin();
-    [GeneratedRegex(@"^\s*(?:and\s+|but\s+|tapi\s+|please\s+|also,?\s+)*(?:if|when|whenever|once|unless|before|after|as soon as|while|until|in case|kalau|jika|bila|apabila|sebelum|selepas|sekiranya)\b", How)] private static partial Regex Condition();
+    [GeneratedRegex(@"^\s*(?:and\s+|but\s+|tapi\s+|please\s+|also,?\s+)*(?:if|when|whenever|once|unless|before|after(?!\s+(?:that|this)\b(?!\s+(?:is|was|has|happens)\b))|as soon as|while|until|in case|kalau|jika|bila|apabila|sebelum|selepas(?!\s+(?:itu|ini)\b)|sekiranya)\b", How)] private static partial Regex Condition();
     /// <summary>From here to the end of the sentence somebody else is spoken to.</summary>
     [GeneratedRegex(@"\b(?:saying|that says?|which says?|telling (?:him|her|them|\p{L}+)|asking (?:him|her|them|\p{L}+)|tell (?:him|her|them)|ask (?:him|her|them)|to say|stating|informing|reminding (?:him|her|them|\p{L}+)|with the (?:text|words|message)|so that|bertulis|mengatakan|memberitahu|supaya|minta (?:dia|mereka))\b|என்று", How)] private static partial Regex Said();
     [GeneratedRegex(@"^\s*(?:then\s+|please\s+)*(?:call|name|rename|label|title|save|namakan|tukar nama)\s+(?:it|them|that|this|the\s+(?:copy|copies|new\s+(?:one|file|folder)|file|folder)|ia|nya|fail itu|salinan itu)\b|^\s*namakan\b", How)] private static partial Regex NamesIt();
     [GeneratedRegex(@"^\s*(?:(?:but|and|please|only|just|as|hanya)\s+)*(?:(?:the |a )?cop(?:y|ies)\b[^.!?]{0,30}\b(?:not|instead|rather)\b|cop(?:y|ies) only\b|salinan (?:sahaja|saja)|bukan (?:yang )?asal|not the originals?\b|in (?:that|this) order\b|one (?:by one|after the other|at a time)\b|the originals? (?:stay|stays|must stay|should stay|remain)\b)[^.!?]{0,60}[.! ]*$", How)] private static partial Regex Manner();
     /// <summary>He changes his mind in the middle of the message.</summary>
-    [GeneratedRegex(@"^\s*(?:(?:oh|ah|eh|oops|sorry|hmm+|um+|but|and|well|maaf|alamak|jap)\b[\s,.!-]*)*(?:no\b[\s,.!-]*(?:no\b[\s,.!-]*)?(?:wait|sorry|actually|stop|not that|scratch|hold on|leave it)|wait\b[\s,.!-]*(?:no|not|actually|don['’]?t|do not|sorry|better|rather)|hold on|actually\b[\s,.!-]*(?:no|not|don['’]?t|do not|rather|better|forget|leave|make (?:it|that)|just|instead|move|copy|keep|delete|put)|scratch (?:that|it|the last)|strike that|forget (?:that|it|the last|about (?:that|it|the last))|never ?mind|on second thoughts?|changed my mind|i['’]?(?:ve)? ?changed my mind|correction|i mean(?:t)?\b|cancel (?:that|it|the last (?:one|thing|part))|take that back|ignore that|tak jadi|tunggu|silap|bukan yang itu|batalkan (?:itu|yang tadi)|maksud saya)\b", How)] private static partial Regex Correction();
+    [GeneratedRegex(@"^\s*(?:(?:oh|ah|eh|oops|sorry|hmm+|um+|but|and|well|maaf|alamak|jap)\b[\s,.!-]*)*(?:no\b[\s,.!-]*(?:no\b[\s,.!-]*)?(?:wait|sorry|actually|stop|i mean(?:t)?|not that|scratch|hold on|leave it)|wait\b[\s,.!-]*(?:no|not|actually|don['’]?t|do not|sorry|better|rather)|hold on|actually\b[\s,.!-]*(?:no|not|don['’]?t|do not|rather|better|forget|leave|make (?:it|that)|just|instead|move|copy|keep|delete|put)|scratch (?:that|it|the last)|strike that|forget (?:that|it|the last|about (?:that|it|the last))|never ?mind|on second thoughts?|changed my mind|i['’]?(?:ve)? ?changed my mind|correction|i mean(?:t)?\b|cancel (?:that|it|the last (?:one|thing|part))|take that back|ignore that|tak jadi|tunggu|silap|bukan yang itu|batalkan (?:itu|yang tadi)|maksud saya)\b", How)] private static partial Regex Correction();
     [GeneratedRegex(@"\b(?:i mean(?:t)?|correction|sorry|not that|maksud saya|silap|bukan)\b", How)] private static partial Regex Means();
     [GeneratedRegex(@":(?=\s|$)")] private static partial Regex Colon();
     [GeneratedRegex(@"\b(?:following|these|below|tasks?|things|to-?dos?|list of (?:things|tasks|jobs)|steps?|do|jobs?|berikut|perkara|tugasan|buat ini|need|want)\s*(?:(?:things|tasks|jobs|for me|please|pls|now|today|all|ones|one by one|in order|first|then|ya)\b[\s,]*)*$|^\s*(?:tasks?|to-?dos?|today|now|please|first|ok(?:ay)?|hi|hello|hey|note|tugasan)\s*(?:\p{L}+\s*){0,3}$", How)] private static partial Regex Heading();
