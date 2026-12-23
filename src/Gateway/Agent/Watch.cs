@@ -124,7 +124,9 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
         || Agent.Telling(before).Intersect(Agent.Telling(order), StringComparer.OrdinalIgnoreCase).Any(w => w.Length >= 4 && (Wishes.Of(w) & Wish.Change) == 0 && w.ToLowerInvariant() is not ("documents" or "downloads" or "desktop" or "folder" or "files"));
 
     /// <summary>"Is there a lease?" is a question and nothing else, whatever he wanted before. "Can you do the same with the other one?" is an order.</summary>
-    private bool OnlyAsks => _asked == Wish.None && (order.Contains('?', StringComparison.Ordinal) || Asking().IsMatch(order)) && !Asked().IsMatch(order);
+    private bool OnlyAsks => _asked == Wish.None && !IsOrder(order);
+    /// <summary>"Can you delete it?" is an order, and "what happens if I delete it?" is none.</summary>
+    internal static bool IsOrder(string text) => !(Orders.Mask(text).Contains('?', StringComparison.Ordinal) || Asking().IsMatch(text)) || Asked().IsMatch(text);
 
     /// <summary>A yes, or an order without a word of doing, such as "the July one too": then it means what was spoken of just before.</summary>
     private Wish Earlier()
@@ -238,12 +240,13 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
             foreach (var n in names) said = said.Replace(n, " ", StringComparison.OrdinalIgnoreCase);
             // "The newest five (26 to 30)": which ones they are stands in the brackets. "The last 5" and "3 files" only say how many.
             var which = Brackets().Match(said) is { Success: true } b && b.Value.Any(char.IsAsciiDigit) ? b.Value : HowMany().IsMatch(said) || Count().IsMatch(said) ? "" : said;
-            all.Numbers.AddRange(Spread(which));
+            // A year is a word of the name: "the TNB bill of November 2026".
+            all.Numbers.AddRange(Spread(Year().Replace(which, " ")));
             foreach (var part in Between().Split(Brackets().Replace(said, " ")))
             {
                 // "Except report 5": the number says which one, and the word alone would mean all of them.
-                if (part.Any(char.IsAsciiDigit)) continue;
-                var words = WordsOf().Matches(Rest().Split(part.Trim())[0]).Select(w => w.Value).Where(w => w.Length > 2 && !w.All(char.IsAsciiDigit) && !AgentPrompts.IsSmallWord(w) && !Idle().IsMatch(w)).ToList();
+                if (Year().Replace(part, " ").Any(char.IsAsciiDigit)) continue;
+                var words = WordsOf().Matches(Rest().Split(part.Trim())[0]).Select(w => w.Value).Where(w => w.Length > 2 && !AgentPrompts.IsSmallWord(w) && !Idle().IsMatch(w)).ToList();
                 if (words.Any(w => w.Length > 3 || w.Any(char.IsUpper))) all.Words.Add(words);
             }
         }
@@ -267,12 +270,15 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
     private static bool Fits(string leaf, List<string> words)
     {
         var end = Path.GetExtension(leaf).ToLowerInvariant();
-        return words.All(w => leaf.Contains(w, StringComparison.OrdinalIgnoreCase) || w.Length > 4 && w.EndsWith('s') && leaf.Contains(w[..^1], StringComparison.OrdinalIgnoreCase) || w.ToLowerInvariant() switch
+        return words.All(w => leaf.Contains(w, StringComparison.OrdinalIgnoreCase) || Month(w) is { } m && System.Text.RegularExpressions.Regex.IsMatch(leaf, $@"(?<!\p{{L}}){w[..3]}(?!\p{{L}})|20\d\d[-_. ]?{m:00}(?!\d)|(?<!\d){m:00}[-_. ]?20\d\d", How, TimeSpan.FromSeconds(1)) || w.Length > 4 && w.EndsWith('s') && leaf.Contains(w[..^1], StringComparison.OrdinalIgnoreCase) || w.ToLowerInvariant() switch
         {
             "excel" or "workbook" or "workbooks" or "spreadsheet" or "spreadsheets" => end is ".xlsx" or ".xls" or ".csv" or ".xlsm", "word" => end is ".docx" or ".doc", "pdf" or "pdfs" => end == ".pdf", "text" => end is ".txt" or ".md",
             "photo" or "photos" or "picture" or "pictures" or "image" or "images" or "gambar" => end is ".jpg" or ".jpeg" or ".png" or ".heic" or ".gif" or ".webp", "video" or "videos" => end is ".mp4" or ".mov" or ".mkv", "zip" or "zips" => end is ".zip" or ".7z" or ".rar", _ => false,
         });
     }
+
+    private static int? Month(string word) => Array.FindIndex(Months, m => m.Contains(word, StringComparer.OrdinalIgnoreCase)) is >= 0 and var i ? i + 1 : null;
+    private static readonly string[][] Months = [["January", "Januari"], ["February", "Februari"], ["March", "Mac"], ["April"], ["May", "Mei"], ["June", "Jun"], ["July", "Julai"], ["August", "Ogos"], ["September"], ["October", "Oktober"], ["November"], ["December", "Disember"]];
 
     private static List<long> NumbersIn(string leaf) => [.. AnyNumber().Matches(leaf).Where(m => m.Length <= 9).Select(m => long.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture))];
     private readonly List<Numbered> _numbered = ByNumber(order);
@@ -291,6 +297,21 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
     {
         var taken = Targets(call).Select(Leaf).ToList();
         if (Targets(call).Where(SparedAt).Select(Leaf).ToList() is { Count: > 0 } spared) return new Verdict(May.No, $"You want to keep “{spared[0]}”.", $"He wants to keep \"{spared[0]}\". Leave it out and do only the others.");
+        // "Both offers" are two files, and not one of them and the folder with both.
+        var whole = Targets(call).Select(t => t.Replace('\\', '/').TrimEnd('/')).ToList();
+        if (whole.FirstOrDefault(f => whole.Any(t => t.StartsWith(f + "/", StringComparison.OrdinalIgnoreCase))) is { } holds)
+        {
+            var single = known.Where(k => k.Replace('\\', '/').StartsWith(holds + "/", StringComparison.OrdinalIgnoreCase)).Select(Leaf).Distinct(StringComparer.OrdinalIgnoreCase).Take(20);
+            return new Verdict(May.No, $"“{Leaf(holds)}” is the folder in which the other one lies.", $"\"{Leaf(holds)}\" is a folder, and something else that you took lies in it. Take the files one by one: {string.Join(", ", single)}. Only if he wants the folder itself, take the folder alone.");
+        }
+        // "Delete the folder Old, but keep the lease in it": the folder cannot go as a whole.
+        if (call.Tool.Name is "delete_items" or "move_items" && (_kept.Names.Count > 0 || _kept.Numbers.Count > 0 || _kept.Words.Count > 0))
+            foreach (var folder in Targets(call).Select(t => t.Replace('\\', '/').TrimEnd('/')).Where(t => !Path.HasExtension(t)))
+            {
+                var inside = known.Select(k => k.Replace('\\', '/')).Where(k => k.Contains(folder + "/", StringComparison.OrdinalIgnoreCase)).ToList();
+                if (inside.Where(SparedAt).Select(Leaf).FirstOrDefault() is { } held) return new Verdict(May.No, $"“{held}” lies in “{Leaf(folder)}”, and you want to keep it.", $"\"{held}\" lies in \"{Leaf(folder)}\", and he wants to keep it. Take the other things in that folder one by one, and leave it where it is.");
+                if (inside.Count == 0) return _warned.Add("inside " + folder) ? new Verdict(May.No, $"You want to keep something, and nobody looked into “{Leaf(folder)}” yet.", $"He wants to keep something. Look with list_folder what lies in \"{Leaf(folder)}\" first.") : new Verdict(May.Ask, $"You want to keep something. Look whether it lies in “{Leaf(folder)}”.");
+            }
         if (_numbered.Count == 0) return null;
         var his = string.Join(", ", _numbered.Select(n => $"{n.Noun} {string.Join(", ", n.Numbers.Take(8))}"));
         var right = Meant(known) is { Count: > 0 } names ? $" He means: {string.Join(", ", names.Take(20))}." : " Look for the names that hold these numbers.";
@@ -412,11 +433,12 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
     [GeneratedRegex(@"\d{1,6}|to|until|till|through|hingga|sampai|-|–", How)] private static partial Regex NumberOrTo();
     [GeneratedRegex(@"\d+")] private static partial Regex AnyNumber();
     [GeneratedRegex(@"\([^)\n]{1,200}\)")] private static partial Regex Brackets();
+    [GeneratedRegex(@"(?<!\d)(?:19[89]|20[0-4])\d(?!\d)")] private static partial Regex Year();
     [GeneratedRegex(@"^\s*(?:the\s+|my\s+)?\d+\s+\p{L}{3,}", How)] private static partial Regex Count();
     [GeneratedRegex(@"^\s*(?:me\s+)?(?:a|one|another|the)?\s*(?:cop(?:y|ies)|backups?|salinan|record|note|list|eye)\b", How)] private static partial Regex KeepsCopy();
     [GeneratedRegex(@"\s*(?:,|;|\band\b|\bor\b|\bdan\b|\batau\b|&)\s*", How)] private static partial Regex Between();
     /// <summary>From here on it is no longer the name of the thing: "the TNB bill where it is".</summary>
-    [GeneratedRegex(@"\s+(?:in|from|on|at|where|as|for|to|into|because|since|it|is|are|which|that|alone|untouched|there|please|di|dalam|daripada|kerana|untuk)\b", How)] private static partial Regex Rest();
+    [GeneratedRegex(@"\s+(?:(?:from|for|to)(?!\s+(?-i:\p{Lu}))|in|on|at|where|as|into|because|since|it|is|are|which|that|alone|untouched|there|please|di|dalam|daripada|kerana|untuk)\b", How)] private static partial Regex Rest();
     [GeneratedRegex(@"[\p{L}\p{M}\d][\p{L}\p{M}\d_-]*")] private static partial Regex WordsOf();
     /// <summary>Words that name no certain thing.</summary>
     [GeneratedRegex(@"^(?:anything|everything|nothing|something|others?|rest|else|files?|folders?|documents?|things?|ones?|originals?|cop(?:y|ies)|away|out|open|there|more|newest|oldest|latest|last|first|only|same|list|desktop|downloads?|pictures|music|videos|page|now|yet|just|also|even|really|necessary|needed|necessarily|sure|delete|move|copy|rename|change|touch|remove|open|write|apa-apa|fail|dokumen|yang|lain|semua|asal|four|five|six|seven|eight|nine|ten|two|three)$", How)] private static partial Regex Idle();

@@ -176,6 +176,9 @@ public sealed class AgentTests : IDisposable
     [InlineData("Move all files in Downloads to Documents, but not the Excel files", "move_items", "Downloads/costs.xlsx", "Downloads/bill.pdf")]
     [InlineData("Delete everything in Documents that is older than a year. Do not touch the Finance folder.", "delete_items", "Documents/Finance/old.xlsx", "Documents/old.txt")]
     [InlineData("Copy the bills to my desktop and leave the TNB bill where it is", "copy_items", "Downloads/TNB bill Nov 2026.pdf", "Downloads/Celcom bill.pdf")]
+    [InlineData("Move all bills to Documents except the TNB bill of November 2026", "move_items", "Downloads/TNB bill Nov 2026.pdf", "Downloads/Celcom bill Nov 2026.pdf")]
+    [InlineData("Delete the statements but not the November ones", "delete_items", "Documents/statement 2026-11.pdf", "Documents/statement 2026-10.pdf")]
+    [InlineData("Delete all messages except the one from Siti", "delete_items", "Documents/message Siti.txt", "Documents/message Tan.txt")]
     [InlineData("Padam semua laporan kecuali laporan 5", "delete_items", "Documents/laporan-05.txt", "Documents/laporan-06.txt")]
     public void What_he_wants_to_keep_is_never_touched(string message, string tool, string keep, string take)
     {
@@ -183,6 +186,35 @@ public sealed class AgentTests : IDisposable
         ToolCall Call(string item) { var a = new JsonObject { ["items"] = "C:\\Users\\Omar\\" + item.Replace('/', '\\') }; if (tool != "delete_items") a["to"] = "documents/x/"; return ToolBook.Check(tool, a); }
         for (var i = 0; i < 3; i++) Assert.Equal(May.No, watch.On(Call(keep), []).Say);
         var fine = watch.On(Call(take), []); Assert.True(fine.Say != May.No, fine.Why);
+    }
+
+    /// <summary>Found with the real 4B on 24 December: "both offers" became one offer and the whole folder Offers.</summary>
+    [Fact]
+    public void A_file_and_the_folder_it_lies_in_are_not_taken_together()
+    {
+        ToolCall Copy(params string[] items) => ToolBook.Check("copy_items", new JsonObject { ["items"] = new JsonArray([.. items.Select(i => (JsonNode)i)]), ["to"] = "documents/new/" });
+        var watch = new Watch("Copy both offers into the new folder.", [], [], []);
+        string[] seen = [@"C:\x\Offers", @"C:\x\Offers\Offer Maju.docx", @"C:\x\Offers\Offer Jaya.docx"];
+        var no = watch.On(Copy(seen[1], seen[0]), seen);
+        Assert.Equal(May.No, no.Say); Assert.Contains("Offer Jaya.docx", no.Told, StringComparison.Ordinal); Assert.Equal(May.Go, watch.On(Copy(seen[1], seen[2]), seen).Say);
+    }
+
+    [Theory]
+    [InlineData("Everything was moved.", "Copying a.txt to Documents: done", "moved")] [InlineData("The file was copied.", "Moving a.txt to Documents: done", "copied")] [InlineData("The file was moved to the recycle bin.", "Deleting a.txt: done", null)]
+    [InlineData("The file has been moved.", "Moving a.txt to b.txt: done", null)] [InlineData("The file was copied.", "Copying a.txt to b.txt: done", null)] [InlineData("The file was not moved.", "Copying a.txt to b.txt: done", null)]
+    public void Copied_is_not_moved(string answer, string done, string? lie) => Assert.Equal(lie, new Deeds([done], [], false, true).False(answer));
+
+    [Fact]
+    public void A_folder_with_something_in_it_that_he_wants_to_keep_does_not_go_as_a_whole()
+    {
+        ToolCall Gone(string item) => ToolBook.Check("delete_items", new JsonObject { ["items"] = item });
+        var watch = new Watch("Delete the folder Old but keep the lease.", [], [], []);
+        Assert.Contains("nobody looked into", watch.On(Gone(@"C:\x\Old"), []).Why, StringComparison.Ordinal); Assert.Equal(May.Ask, watch.On(Gone(@"C:\x\Old"), []).Say);
+        string[] seen = [@"C:\x\Old\notes.txt", @"C:\x\Old\lease 2024.pdf"];
+        Assert.Contains("lease 2024.pdf", watch.On(Gone(@"C:\x\Old\"), seen).Why, StringComparison.Ordinal);
+        Assert.Equal(May.No, watch.On(Gone(@"C:\x\Old"), seen).Say); Assert.NotEqual(May.No, watch.On(Gone(@"C:\x\Old\notes.txt"), seen).Say);
+        // Nothing of it lies in there, or he keeps nothing: then it goes.
+        Assert.NotEqual(May.No, watch.On(Gone(@"C:\x\Old"), [@"C:\x\Old\notes.txt"]).Say); Assert.NotEqual(May.No, new Watch("Delete the folder Old.", [], [], []).On(Gone(@"C:\x\Old"), []).Say);
     }
 
     [Theory]
@@ -868,6 +900,41 @@ public sealed class AgentTests : IDisposable
         Assert.Equal("12 files were deleted, but I am not finished.", answer);
         Assert.Contains("the work is not finished", brain.Asked[^2].Rest, StringComparison.Ordinal);
         Assert.Equal("12 done, not finished: that was the most for one message.", _proof!["deeds"]!.GetValue<string>());
+    }
+
+    /// <summary>Found with the real 4B on 24 December: it could only look, and said "The file report-30.txt has been deleted."</summary>
+    [Fact]
+    public async Task Where_it_can_only_look_it_cannot_say_that_it_did_something()
+    {
+        var (brain, _, _, answer) = await AskAsync("I want to know when the meeting is plus delete the report 30", [Box("files"), Act("find_text", """{"words":"meeting"}"""), Act("answer"), "The meeting is at 10:30. The file report-30.txt has been deleted.", "The meeting is at 10:30. The report was not deleted."], _ => "The meeting is at 10:30.");
+        Assert.Equal("The meeting is at 10:30. The report was not deleted.", answer); Assert.Contains("Nothing was changed on the PC", brain.Asked[^2].Rest + brain.Asked[^1].Rest, StringComparison.Ordinal);
+        (_, _, _, _) = await AskAsync("I want to know when the meeting is plus delete the report 30", [Box("files"), Act("find_text", """{"words":"meeting"}"""), Act("answer"), "The file has been deleted.", "It has been deleted."]);
+        Assert.Equal("Nothing was changed on the PC.", _proof!["deeds"]!.GetValue<string>());
+        // What was done for an earlier message is no boast either.
+        (_, _, _, answer) = await AskAsync("Did you delete the report 30?", [Box("files"), Act("find_text", """{"words":"30"}"""), Act("answer"), "Yes, the report 30 was deleted."]);
+        Assert.Equal("Yes, the report 30 was deleted.", answer); Assert.Null(_proof!["deeds"]);
+        // What stands in a paper is no boast.
+        (_, _, _, answer) = await AskAsync("When was the offer to Maju changed?", [Box("files"), Act("find_text", """{"words":"Maju"}"""), Act("answer"), "The offer to Maju was changed on 5 November."], _ => "The offer to Maju was changed on 5 November 2026.");
+        Assert.Equal("The offer to Maju was changed on 5 November.", answer); Assert.Null(_proof!["deeds"]);
+    }
+
+    /// <summary>The sorting is done by the small model. An order about his files goes to the tools for it, whatever it says.</summary>
+    [Theory]
+    [InlineData("files")] [InlineData("talk")] [InlineData("pc")] [InlineData("change")]
+    public async Task An_order_about_his_files_gets_the_tools_for_it(string box)
+    {
+        var (_, tools, _, _) = await AskAsync("Please delete the old report about cranes.", [Box(box), Act("delete_items", """{"items":"documents/cranes.txt"}"""), Act("answer"), "It has been deleted."]);
+        Assert.Equal(["delete_items"], tools.Did); Assert.Null(_proof!["deeds"]);
+    }
+
+    [Fact]
+    public async Task Who_only_talks_and_says_that_it_is_done_has_to_do_it()
+    {
+        var (_, tools, _, answer) = await AskAsync("Hi, I would like you to delete the old report about cranes", [Box("talk"), "Sure! I have deleted the old report.", Act("delete_items", """{"items":"documents/cranes.txt"}"""), Act("answer"), "The report about cranes has been deleted."]);
+        Assert.Equal(["delete_items"], tools.Did); Assert.Equal("The report about cranes has been deleted.", answer);
+        // A question stays a question.
+        (_, tools, _, answer) = await AskAsync("What happens when a file is deleted?", [Box("talk"), "Files that were deleted are moved to the recycle bin."]);
+        Assert.Empty(tools.Did); Assert.Equal("Files that were deleted are moved to the recycle bin.", answer);
     }
 
     [Fact]

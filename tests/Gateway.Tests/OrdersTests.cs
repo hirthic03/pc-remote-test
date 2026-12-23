@@ -86,6 +86,19 @@ public sealed class OrdersTests
     [InlineData("How much did we spend in October? After that make a file spending.txt in Documents with the two totals.", 2)] [InlineData("Find the old drafts and delete them", 1)] [InlineData("Find the lease. Then tell me when it ends.", 1)] [InlineData("Which reports are older than a year? Delete them.", 1)]
     public void A_question_and_what_is_made_of_its_answer(string message, int orders) => Assert.Equal(orders, Cut(message).Length);
 
+    /// <summary>However he numbers his list. With "1 - " two things were once taken for one, and the second was not done.</summary>
+    [Theory]
+    [InlineData("1 - rename \"notes.txt\" to \"site notes.txt\"\n2 - what time is the meeting?\n3 - delete report-30.txt, it is a duplicate")] [InlineData("1- rename \"notes.txt\" to \"site notes.txt\"\n2- what time is the meeting?\n3- delete report-30.txt, it is a duplicate")]
+    [InlineData("1: rename \"notes.txt\" to \"site notes.txt\"\n2: what time is the meeting?\n3: delete report-30.txt, it is a duplicate")] [InlineData("1 rename \"notes.txt\" to \"site notes.txt\"\n2 what time is the meeting?\n3 delete report-30.txt, it is a duplicate")]
+    [InlineData("Step 1: rename \"notes.txt\" to \"site notes.txt\"\nStep 2: what time is the meeting?\nStep 3: delete report-30.txt, it is a duplicate")] [InlineData("1️⃣ rename \"notes.txt\" to \"site notes.txt\"\n2️⃣ what time is the meeting?\n3️⃣ delete report-30.txt, it is a duplicate")]
+    [InlineData("tasks for now\n1) rename \"notes.txt\" to \"site notes.txt\"\n2) what time is the meeting?\n3) delete report-30.txt, it is a duplicate\ndo not do anything that is not on this list")]
+    public void Every_way_of_numbering_is_a_list(string message) =>
+        Assert.Equal(["rename \"notes.txt\" to \"site notes.txt\"", "what time is the meeting?", "delete report-30.txt, it is a duplicate"], Orders.Of(message).All.Select(o => o.Text));
+
+    [Theory]
+    [InlineData("3 people came to the meeting, how much did each of them pay?")] [InlineData("Read this:\n5 people came\n2 went home")]
+    public void A_number_at_the_beginning_of_a_line_is_not_always_a_list(string message) => Assert.Single(Orders.Of(message).All);
+
     /// <summary>Found with the real 4B on 24 December: the offer was deleted first, and could then not be moved.</summary>
     [Fact]
     public void What_he_takes_back_is_never_done()
@@ -100,6 +113,8 @@ public sealed class OrdersTests
 
     [Theory]
     [InlineData("Copy a.txt to my desktop. Delete report 3. I mean report 4.", "Copy a.txt to my desktop.|Delete: I mean report 4. (Taken back: Delete report 3.)")]
+    [InlineData("I need the bill and both offers in one new folder \"For him\". Copies, not the originals. Then tell me the total.", "I need the bill and both offers in one new folder \"For him\". Copies, not the originals.|Then tell me the total.")]
+    [InlineData("Move a.txt and b.txt to Documents. One after the other please. Delete c.txt.", "Move a.txt and b.txt to Documents. One after the other please.|Delete c.txt.")]
     [InlineData("Copy a.txt to my desktop. Delete report-03.txt. No wait, don't.", "Copy a.txt to my desktop.")]
     [InlineData("Copy a.txt to my desktop. Delete b.txt. Never mind.", "Copy a.txt to my desktop.")]
     [InlineData("Delete b.txt. Forget that.", "(Taken back: Delete b.txt.) Forget that.")]

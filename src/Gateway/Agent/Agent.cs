@@ -105,7 +105,10 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         var box = Sorted(lines[^1].Text) ?? await RouteAsync(turn, lines, stop);
         if (box == "talk")
         {
-            if (await talker.WorkAsync(turn, lines, stop, mayLook: true))
+            var talked = await talker.WorkAsync(turn, lines, stop, mayLook: true);
+            // It says that it has done it, and it has no hands here. So it is done now.
+            if (talked && Moves(lines[^1].Text) && Deeds.None.Boasts(turn.Answer.ToString())) { turn.Clear(); await new Run(this, turn, lines, "change", limits, trouble).GoAsync(stop); return "change"; }
+            if (talked)
             {
                 await new Checker(turn, lines, time, Reckoned.Nothing, (words, warmth, s) => WordsAsync(turn, Talker.Fixed, b => Talker.Rest(lines, b, time, turn.Answer.ToString(), words), warmth, s),
                     async (words, s) => { var said = turn.Answer.ToString(); turn.Clear(); await talker.WorkAsync(turn, lines, s, said: said, more: words); }).TalkAsync(stop);
@@ -173,6 +176,9 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         return (wish & Wish.Look) == 0 || DoesIt().IsMatch(order) ? "change" : null;
     }
 
+    /// <summary>He orders something to be done to his files. "What happens if I delete it?" does not.</summary>
+    private static bool Moves(string order) => (Wishes.Of(order) & (Wish.Delete | Wish.Move | Wish.Copy | Wish.Folder)) != 0 && (Wishes.Of(order) & (Wish.Click | Wish.Windows | Wish.Script | Wish.Close)) == 0 && Watch.IsOrder(order);
+
     [GeneratedRegex(@"(?:^|[.;,:\n]|\b(?:and|then|also|please|dan|kemudian|lalu|tolong))\s*(?:(?:and|then|also|please|after that|dan|kemudian|lepas itu|tolong),?\s+)*(?:write|create|make|save|copy|move|rename|delete|add|append|put|replace|change|update|edit|tulis|buat|simpan|salin|pindah\w*|padam|tambah|tukar|ubah)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex DoesIt();
 
     [GeneratedRegex(@"\b(?:send|download|share|transfer|hantar\w*|muat turun|kongsi)\b(?![^.!?\n]*\b(?:screen|screenshot|picture of|window|skrin|e-?mail|message|whatsapp|mesej|emel)\b)[^.!?\n]{0,80}\b(?:me|my phone|phone|telefon|saya)\b|\bdownload (?:the|my|that|it|this)\b|\bmuat turun\b|பதிவிறக்க", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Sends();
@@ -188,6 +194,8 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         var rest = new StringBuilder().User($"{(said.Length > 0 ? $"The conversation so far:\n{said}" : "")}Newest message: {(newest.Length > 1500 ? newest[..1500] + "…" : newest)}").Answer();
         var o = await AskAsync(turn, AgentPrompts.Router, _ => rest, RouterShape, 40, stop, warmth: 0);   // Always the same box for the same question.
         var box = o["box"]?.GetValue<string>() is { } b && ToolBook.Boxes.ContainsKey(b) ? b : "talk";
+        // Whoever wants something deleted, moved or copied needs the tools for it, whatever else he wants to know.
+        if (box is "files" or "talk" or "pc" && Moves(newest) && DoesIt().IsMatch(newest)) return "change";
         // The small model once looked for the date of a crane in his open windows. Whoever speaks of nothing on the screen means his papers. If they hold nothing, the way to the windows is open again.
         return box == "screen" && !AgentPrompts.SpeaksOfScreen(newest) && !lines.TakeLast(8).Any(l => l.Data is not null && l.Data.Contains("_window", StringComparison.Ordinal)) ? "files" : box;
     }
@@ -460,7 +468,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         /// <summary>Everything about the question that code can work out better than the model.</summary>
         private async Task<Reckoned> ReckonAsync(CancellationToken stop)
         {
-            var deeds = Deeds.Of(_lines, wanted: _box is "change" or "click" or "admin");
+            var deeds = Deeds.Of(_lines, wanted: _box is "change" or "click" or "admin") with { Asked = (Wishes.Of(Question) & Wish.Change & ~Wish.Script) != 0 && Watch.IsOrder(Question) };
             // Only when something was done at all. Otherwise it says already that nothing was.
             if (deeds.Done.Count > 0) deeds = deeds with { Left = _watch.Left(_lines.Skip(lines.Count).ToList(), _items.Values) };
             if (!_onlyLooks && _box != "pc" || !_lines.Any(l => l.Data is not null)) return Reckoned.Nothing with { Deeds = deeds };

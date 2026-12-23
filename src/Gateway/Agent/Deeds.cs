@@ -12,7 +12,12 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
 {
     /// <summary>Files that he named and that nobody touched, counted by the watcher.</summary>
     public IReadOnlyList<string> Left { get; init; } = [];
+    /// <summary>His words speak of a deed, whatever tools the question was handed to. The small model once wrote "report-30.txt has been deleted" where it could only look.</summary>
+    public bool Asked { get; init; }
     public static readonly Deeds None = new([], [], false, false);
+
+    /// <summary>The answer says that something was done, and nothing was.</summary>
+    public bool Boasts(string answer) => Done.Count == 0 && Claims(answer) is not null;
 
     /// <param name="lines">The conversation. Only what came after the newest question counts.</param>
     public static Deeds Of(IReadOnlyList<ChatLine> lines, bool wanted)
@@ -38,7 +43,7 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
 
     /// <summary>What an answer claims too much, said to the model. Null when it fits.</summary>
     public string? Fault(string answer) => Claims(answer) is not { } much ? null
-        : Done.Count == 0 && Wanted ? "Nothing was changed on the PC, and your answer says that something was. Say that it was not done, and why."
+        : Done.Count == 0 && (Wanted || Asked) ? "Nothing was changed on the PC, and your answer says that something was. Say that it was not done, and why."
         : Wanted && False(answer) is { } lie ? $"Your answer says that something was {lie}. That is not true.{Hint}"
         : much && Done.Count > 0 && Partly ? $"Your answer says that everything was done. That is not true.{Hint}" : null;
 
@@ -51,7 +56,11 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
             foreach (var (word, deed) in Kinds) if (word.IsMatch(sentence) && !deed.IsMatch(done)) return word.Match(sentence).Value.ToLowerInvariant();
         return null;
     }
-    private static readonly (Regex Word, Regex Deed)[] Kinds = [(Gone(), Deleting()), (Restarted(), Restarting()), (Shut(), Closing()), (Installed(), Installing())];
+    private static readonly (Regex Word, Regex Deed)[] Kinds = [(Gone(), Deleting()), (Restarted(), Restarting()), (Shut(), Closing()), (Installed(), Installing()), (Moved(), Moving()), (Copied(), Copying())];
+    [GeneratedRegex(@"\b(moved|dipindah\w*)\b", How)] private static partial Regex Moved();
+    [GeneratedRegex(@"^(Moving|Deleting|Running|Changing)", RegexOptions.Multiline)] private static partial Regex Moving();
+    [GeneratedRegex(@"\b(copied|disalin)\b", How)] private static partial Regex Copied();
+    [GeneratedRegex(@"^(Copying|Running|Writing|Adding|Changing)", RegexOptions.Multiline)] private static partial Regex Copying();
     [GeneratedRegex(@"\b(deleted|erased|dipadam|dibuang)\b", How)] private static partial Regex Gone();
     [GeneratedRegex(@"^(Deleting|Changing|Running)", RegexOptions.Multiline)] private static partial Regex Deleting();
     [GeneratedRegex(@"\b(restarted|rebooted)\b", How)] private static partial Regex Restarted();
