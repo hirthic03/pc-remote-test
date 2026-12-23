@@ -10,13 +10,16 @@ concurrency:
 jobs:
   # On a branch of its own, so that the next try on Windows does not cut it off.
   browsers:
-    if: github.ref == 'refs/heads/browsers'
+    if: github.ref == 'refs/heads/browsers' || github.ref == 'refs/heads/lab'
     strategy:
       fail-fast: false
       matrix: { engine: [chromium, webkit] }
     name: browser ${{ matrix.engine }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
+    # Both engines and all they need are in there already. Fetched one by one, that once took 48 minutes.
+    container: { image: "mcr.microsoft.com/playwright:v1.66.1-noble", options: --user root --ipc=host }
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -25,16 +28,19 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24.19.0 }
       - run: scripts/test.sh
-      # A server for these packages is sometimes so slow that it eats the whole time. Then the download is begun once more, and what has arrived is kept.
-      - run: cd web && for i in 1 2 3 4; do timeout -k 20 ${{ matrix.engine == 'webkit' && '15m' || '8m' }} npx playwright-core install ${{ matrix.engine == 'webkit' && '--with-deps' || '' }} ${{ matrix.engine }} && exit 0; sudo pkill apt-get; sleep 5; done; exit 1
       - if: matrix.engine == 'chromium'
-        run: node --test --test-reporter=spec tests/think/*.test.mjs
-      - run: ENGINE=${{ matrix.engine }} SHOTS=out/shots node --test --test-concurrency=1 --test-reporter=spec tests/clicks/*.test.mjs
-      - if: ${{ !cancelled() && matrix.engine == 'webkit' }}
-        name: Pictures from Safari's engine, as text
-        run: for n in webkit-home webkit-chat-answered webkit-chat-dark-phone; do echo "PIC $n"; base64 -w 900 "out/shots/$n.png" || true; echo "END"; done
+        run: node --test --test-force-exit --test-reporter=spec tests/think/*.test.mjs
+      # "[only: move pcs]" in the message runs only these files.
+      - env: { MSG: "${{ github.event.head_commit.message }}", ENGINE: "${{ matrix.engine }}", SHOTS: out/shots }
+        run: |
+          only=$(sed -n 's/.*\[only: \([a-z ]*\)\].*/\1/p' <<< "$MSG"); files=(tests/clicks/*.test.mjs)
+          if [ -n "$only" ]; then files=(); for n in $only; do files+=("tests/clicks/$n.test.mjs"); done; fi
+          node --test --test-force-exit --test-concurrency=1 --test-reporter=spec "${files[@]}"
+      - if: ${{ !cancelled() }}
+        name: Pictures, as text
+        run: for n in out/shots/FAILED-*.png out/shots/webkit-home.png out/shots/webkit-chat-answered.png out/shots/webkit-live-open.png; do [ -f "$n" ] && { echo "PIC $(basename "$n" .png)"; base64 -w 900 "$n"; echo "END"; }; done; true
   windows:
-    if: github.ref != 'refs/heads/browsers'
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
