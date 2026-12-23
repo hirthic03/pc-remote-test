@@ -128,16 +128,19 @@ internal sealed class FakeLauncher(PcRemote.Core.AppPaths paths, string root, Mi
     private Task _run = Task.CompletedTask;
     private static FakeDesk? _desk;
     public bool Running => _stop is { IsCancellationRequested: false } && !_run.IsCompleted;
+    private string? _why;
+    public string? Why => Running ? null : _why;
     public async Task<string> StartAsync(DateTimeOffset until)
     {
         Stop();
+        _why = null;
         if (File.Exists(Path.Combine(root, "desk-broken"))) throw new RefusedException("Windows did not start the live screen: made up.");
         var name = $"{paths.PipePrefix}.live.{Guid.NewGuid():N}";
         var stop = _stop = new CancellationTokenSource();
         var desk = _desk ??= new FakeDesk(root);
         var host = new LiveHost(name, [], () => new FakeDisplay(desk), () => new FakeKeys(desk), new LiveFiles(new FakeFiles(root), Path.Combine(root, "files")), TimeProvider.System, logger) { Patience = File.Exists(Path.Combine(root, "desk-patience")) ? TimeSpan.FromSeconds(3) : TimeSpan.FromMinutes(15) };
         _run = Task.Run(async () => { try { await host.RunAsync(stop.Token); } catch (Exception e) { Console.Error.WriteLine(e); throw; } }, CancellationToken.None);
-        _ = Task.Run(async () => { while (!stop.IsCancellationRequested) { if (File.Exists(paths.Closed)) await stop.CancelAsync(); await Task.Delay(200); } });
+        _ = Task.Run(async () => { while (!stop.IsCancellationRequested) { if (File.Exists(paths.Closed)) await stop.CancelAsync(); if (File.Exists(Path.Combine(root, "desk-icon"))) { _why = ILiveLauncher.AtPc; await stop.CancelAsync(); } await Task.Delay(200); } });
         await Task.Delay(50);
         return name;
     }

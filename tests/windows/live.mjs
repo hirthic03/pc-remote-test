@@ -89,7 +89,8 @@ async function files(s, { ps }) {
   assert.equal((await ask('recycle', { path: `${docs}\\NOTE.txt` })).code, 200); assert.ok(!existsSync(`${docs}\\NOTE.txt`)); assert.match(ps("(New-Object -ComObject Shell.Application).NameSpace(10).Items() | ForEach-Object { $_.Name }"), /NOTE/);
   await s.page.getByRole('button', { name: 'Close the screen' }).tap(); await s.title('Screen'); await s.tap('Files'); await s.see('My folder'); await s.page.getByRole('listitem').filter({ hasText: 'Documents' }).first().getByRole('button').first().tap(); await s.title('Documents');
   const photo = randomBytes(7_000_000); await s.page.locator('input[type=file]').setInputFiles({ name: 'IMG:1?.jpg', mimeType: 'image/jpeg', buffer: photo }); await s.page.getByText('IMG_1_.jpg is on your PC.').waitFor({ timeout: 60_000 }); const landed = `${process.env.USERPROFILE}\\Documents\\IMG_1_.jpg`; assert.equal(sum(readFileSync(landed)), sum(photo));
-  assert.match(ps(`(Get-Acl '${landed}').Owner`), new RegExp(process.env.USERNAME, 'i')); console.log('a photo from the phone lies on the PC and belongs to its owner'); await s.page.screenshot({ path: 'out/live-files.png' });
+  // A file of his own shows whose name he gives to what he makes: for a built-in Administrator that is the group.
+  writeFileSync(`${docs}\\mine.txt`, 'm'); const owner = (f) => ps(`(Get-Acl '${f}').Owner`); assert.equal(owner(landed), owner(`${docs}\\mine.txt`)); assert.doesNotMatch(owner(landed), /SYSTEM/); console.log('a photo from the phone lies on the PC and belongs to its owner'); await s.page.screenshot({ path: 'out/live-files.png' });
 }
 
 /** At the very end, because the desktop is locked for it: the sign-in screen, and in again with a password that is typed on the phone. */
@@ -103,9 +104,9 @@ export async function lock(s, { ps, icon, window, save }) {
   await tool(s, 'More'); await tool(s, 'Ctrl+Alt+Del'); await sleep(3000); await save('password'); await tool(s, 'Keyboard'); await s.page.getByRole('textbox', { name: 'Type on the PC' }).pressSequentially(password, { delay: 40 }); await sleep(500); await save('typed'); await tool(s, 'Special keys'); await tool(s, 'Enter');
   await until('the desktop is open again', async () => near(await pixel(s, 300, 400), [244, 180, 0]), 40_000).catch(async (e) => { await save('not-open'); throw e; }); await save('open-again'); console.log('locked and opened again from the phone');
   // Somebody at the PC takes the screen away with the icon near the clock. The phone is told, and the program is gone.
-  const gone = () => until('the program has ended', () => ps("@(Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%PcRemote.Gateway.exe% live %'\").Count") === '0', 20_000);
-  assert.equal(icon(2), 'True'); await gone(); await s.title('Screen', 60_000); console.log('stopped with the icon near the clock');
+  const gone = () => until('the program has ended', () => ps("@(Get-CimInstance Win32_Process -Filter \"Name = 'PcRemote.Gateway.exe' AND CommandLine LIKE '% live %'\").Count") === '0', 20_000);
+  assert.equal(icon(2), 'True'); await gone(); await s.title('Screen', 60_000); await s.see(/Somebody at the PC ended the live screen/); console.log('stopped with the icon near the clock, and the phone says so');
   await s.tap('Open the screen'); await s.page.getByRole('application').waitFor(); await until('the window once more', async () => near(await pixel(s, 300, 400), [244, 180, 0]), 30_000);
-  await s.page.getByRole('button', { name: 'Close the screen' }).tap(); await s.tap('Close the PC again'); await until('the program has ended', () => ps("@(Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%PcRemote.Gateway.exe% live %'\").Count") === '0', 20_000);
+  await s.page.getByRole('button', { name: 'Close the screen' }).tap(); await s.tap('Close the PC again'); await until('the program has ended', () => ps("@(Get-CimInstance Win32_Process -Filter \"Name = 'PcRemote.Gateway.exe' AND CommandLine LIKE '% live %'\").Count") === '0', 20_000);
   writeFileSync(`${OUT}.end`, ''); await sleep(500); window.kill();
 }

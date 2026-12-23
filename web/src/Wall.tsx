@@ -39,7 +39,7 @@ function Tile({ pc: known, onEnter }: { pc: Known; onEnter: () => void }) {
   }, [pc, round]);
   useEffect(() => {
     if (!open || !canvas.current) return;
-    const l = new LiveLine(pc.base, canvas.current, (s) => { setState(s); if (s.line === 'ended') { setOpen(false); setWord(s.why ?? 'Closed.'); } }, true);
+    const l = new LiveLine(pc.base, pc.liveState, canvas.current, (s) => { setState(s); if (s.line === 'ended') { setOpen(false); setWord(s.why ?? 'Closed.'); } }, true);
     return () => l.close();
   }, [pc, open]);
   const says = open ? (state?.line !== 'on' ? 'Joining…' : state.slow ? 'The line is slow.' : 'Live') : word;

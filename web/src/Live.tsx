@@ -18,10 +18,11 @@ export function Screen({ fail, enter, onLeft, onFull }: { fail: (e: unknown) => 
   const [why, setWhy] = useState<string | null>(null);
   const [looked, setLooked] = useState(false);
   const { busy, why: failed, ask } = useOpenPc(fail);
-  const look = useCallback(async () => { try { const s = await pc.liveState(); setReady(s.open); setWhy(s.why); } catch (e) { if (!fail(e)) setWhy(sayWhy(e)); } setLooked(true); }, [fail]);
+  // After the end, the PC knows best why. If it does not say, the word that the line ended with stays.
+  const look = useCallback(async (ended: string | null = null) => { try { const s = await pc.liveState(); setReady(s.open); setWhy(s.why ?? ended); } catch (e) { if (!fail(e)) setWhy(sayWhy(e)); } setLooked(true); }, [fail]);
   useEffect(() => { void look(); }, [look]);
   useEffect(() => { onFull(open); return () => onFull(false); }, [open, onFull]);
-  if (open) return <Glass onEnd={(w) => { setOpen(false); setWhy(w); void look(); onLeft(); }} />;
+  if (open) return <Glass onEnd={(w) => { setOpen(false); setWhy(w); void look(w); if (w) window.setTimeout(() => void look(w), 1500); onLeft(); }} />;
   return (
     <main className="before">
       <h1>Screen</h1>
@@ -103,7 +104,7 @@ function Glass({ onEnd }: { onEnd: (why: string | null) => void }) {
   useEffect(() => {
     const c = canvas.current;
     if (!c) return;
-    const l = new LiveLine(pc.base, c, (s) => {
+    const l = new LiveLine(pc.base, pc.liveState, c, (s) => {
       if (s.w !== size.current.w || s.h !== size.current.h) { size.current = { w: s.w, h: s.h }; mouse.current = { x: s.w / 2, y: s.h / 2, kind: 1 }; measure(true); }
       setState(s);
     });

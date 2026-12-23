@@ -173,7 +173,7 @@ public sealed partial class AdminService(AppPaths paths, TimeProvider time, ILog
     {
         string? why = Live is null ? "The live screen only works on Windows." : null;
         try { if (why is null) Pin(); } catch (RefusedException) { why = "Run \"Allow admin\" once at the PC. Then this phone may show the screen and use mouse and keyboard."; }
-        return new JsonObject { ["open"] = Live?.Running == true, ["why"] = why };
+        return new JsonObject { ["open"] = Live?.Running == true, ["why"] = why ?? Live?.Why };
     }
 
     /// <summary>What the signature is for, once it is proved to be right. There is one try.</summary>

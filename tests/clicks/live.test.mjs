@@ -152,6 +152,12 @@ on('Lock on the phone, and the closed door, end the screen at once', async (s) =
   await until('no line is left', () => s.lines.size === 0); await until('he is told', async () => await s.page.getByRole('application').count() === 0 || await s.page.getByText('The line broke').count() === 1);
 }, { faults: /./ });
 
+on('ended at the PC with the icon near the clock: the phone says who did it, and the screen opens again', async (s) => {
+  await s.addPhone('chat'); await open(s); s.desk('icon'); await s.title('Screen'); await s.see('Somebody at the PC ended the live screen with the icon near the clock.'); await sleep(2000);
+  await s.see('Somebody at the PC ended the live screen'); await s.see('Opens with your face or finger.'); await shot(s, 'live-icon'); s.desk('icon', false);
+  await s.tap('Open the screen'); await s.page.getByRole('application').waitFor(); await s.page.getByRole('button', { name: 'Close the screen' }).tap(); await s.title('Screen'); await s.see('The PC is open for this phone.'); assert.equal(await s.page.getByText('Somebody at the PC').count(), 0);
+});
+
 on('no picture for a while, and a helper that ends', async (s) => {
   await s.addPhone('chat'); await open(s); s.desk('none'); await s.see('The PC shows no picture just now'); await shot(s, 'live-none'); s.desk('none', false); await until('it is back', async () => await s.page.getByText('shows no picture').count() === 0);
   s.desk('patience'); await s.page.getByRole('button', { name: 'Close the screen' }).tap(); await tapOpen(s); await s.page.getByRole('button', { name: 'Close the screen' }).tap();

@@ -124,10 +124,13 @@ internal sealed class LiveHost(string pipe, IReadOnlyList<string> mayConnect, Fu
 /// <summary>Starts and ends the program behind the live screen. Only the administrator helper has one.</summary>
 public interface ILiveLauncher
 {
+    public const string AtPc = "Somebody at the PC ended the live screen with the icon near the clock. If that was not you, close the door on the page PC.", TimeOver = "The twelve hours of your signature are over. Open the screen again.";
     /// <summary>Returns the name of the pipe at which it waits.</summary>
     Task<string> StartAsync(DateTimeOffset until);
     void Stop();
     bool Running { get; }
+    /// <summary>Why it ended the last time, for the phone. Null while it runs, and when the phone ended it itself.</summary>
+    string? Why { get; }
     /// <summary>Ctrl+Alt+Del, which Windows takes from no keyboard program.</summary>
     void Attention();
 }

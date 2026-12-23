@@ -22,7 +22,8 @@ export class LiveLine {
   onPointer: (p: PointerAt) => void = () => {};
   private onCopy: ((text: string) => void) | null = null;
 
-  constructor(private readonly base: string, private readonly canvas: HTMLCanvasElement, private readonly tell: (s: LiveState) => void, private readonly calm = false) {
+  /** @param ask Whether the PC is still open for this phone. A line that broke because somebody at the PC ended the screen is not joined again. */
+  constructor(private readonly base: string, private readonly ask: () => Promise<{ open: boolean; why: string | null }>, private readonly canvas: HTMLCanvasElement, private readonly tell: (s: LiveState) => void, private readonly calm = false) {
     const pen = canvas.getContext('2d', { alpha: false, desynchronized: true });
     if (!pen) throw new Error('This browser cannot draw.');
     this.pen = pen;
@@ -62,6 +63,7 @@ export class LiveLine {
       this.tries++;
       if (this.tries > 14) { this.say({ line: 'ended', why: 'The PC could not be reached any more.' }); return; }
       this.say({ line: 'broken' });
+      if (this.tries < 4 || this.tries % 4 === 0) this.ask().then((r) => { if (!r.open && !this.closed && this.state.line !== 'on') this.say({ line: 'ended', why: r.why ?? 'The live screen has ended.' }); }).catch(() => { /* The PC cannot be reached just now. The line goes on trying. */ });
       window.setTimeout(() => { if (this.socket === s && document.visibilityState === 'visible') this.join(); }, Math.min(400 * 1.6 ** this.tries, 6000));
     };
   }

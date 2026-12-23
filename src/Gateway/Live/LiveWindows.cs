@@ -240,10 +240,15 @@ public sealed class LiveLauncher(AppPaths paths, ILogger logger) : ILiveLauncher
     private readonly Lock _gate = new();
     private CancellationTokenSource? _running;
     public bool Running { get { lock (_gate) return _running is { IsCancellationRequested: false }; } }
+    private volatile string? _why;
+    public string? Why => Running ? null : _why;
+    /// <summary>How the program says that it was ended with the icon near the clock.</summary>
+    internal const int EndedAtPc = 2;
 
     public async Task<string> StartAsync(DateTimeOffset until)
     {
         Stop();
+        _why = null;
         var name = $"{paths.PipePrefix}.live.{Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12))}";
         var stop = new CancellationTokenSource();
         lock (_gate) _running = stop;
@@ -286,7 +291,8 @@ public sealed class LiveLauncher(AppPaths paths, ILogger logger) : ILiveLauncher
                         {
                             _ = Native.GetExitCodeProcess(process, out var code);
                             // 0: it ended because the phone was gone for long, or it was told to.
-                            if (code == 0) return;
+                            if (code == EndedAtPc) { _why = ILiveLauncher.AtPc; return; }
+                            if (code == 0) { if (DateTimeOffset.UtcNow >= until.AddSeconds(-2)) _why = ILiveLauncher.TimeOver; return; }
                             break;
                         }
                         if (stop.IsCancellationRequested) return;
@@ -354,16 +360,17 @@ public sealed class LiveLauncher(AppPaths paths, ILogger logger) : ILiveLauncher
         catch (ArgumentException) { return 0; }
         // It vanishes by itself when this program ends, in whatever way. So the icon near the clock can never say something that is not true any more.
         var sign = Sign(paths.LiveSign);
+        var atPc = false;
         // Copies that an earlier run left behind.
         try { if (Directory.Exists(Path.Combine(paths.AdminWork, "files"))) Directory.Delete(Path.Combine(paths.AdminWork, "files"), true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Next time. */ }
         _ = Task.Run(async () =>
         {
             // The door was closed on the phone, or somebody at the PC pressed stop.
-            while (!stop.IsCancellationRequested) { if (File.Exists(paths.Closed) || sign != 0 && Native.WaitForSingleObject(sign, 0) == 0) await stop.CancelAsync(); await Task.Delay(400); }
+            while (!stop.IsCancellationRequested) { if (sign != 0 && Native.WaitForSingleObject(sign, 0) == 0) { atPc = true; await stop.CancelAsync(); } if (File.Exists(paths.Closed)) await stop.CancelAsync(); await Task.Delay(400); }
         });
         using var log = LoggerFactory.Create(b => b.AddEventLog(GatewayHost.NameTheEventSource).SetMinimumLevel(LogLevel.Warning));
         await new LiveHost(pipe, [ServiceSid.Of(GatewayHost.ServiceName)], () => new WindowsDisplay(), () => new WindowsKeys(), new LiveFiles(new WindowsFiles(paths), Path.Combine(paths.AdminWork, "files")), TimeProvider.System, log.CreateLogger<LiveHost>()).RunAsync(stop.Token);
-        return 0;
+        return Volatile.Read(ref atPc) ? LiveLauncher.EndedAtPc : 0;
     }
 }
 
