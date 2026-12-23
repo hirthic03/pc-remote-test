@@ -58,7 +58,7 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
         if (found.Deeds.Told is { } deeds) said["deeds"] = deeds;
         // It insists on a deed that nobody did.
         else if (found.Deeds.Wanted && found.Deeds.False(turn.Answer.ToString()) is { } lie) said["deeds"] = $"Nothing was {lie}. This is all that was done: {string.Join("; ", found.Deeds.Done.Take(8))}.";
-        if (Unread() is { } part) said["part"] = part;
+        if ((Unread() ?? Unseen()) is { } part) said["part"] = part;
         if (Invented() is { Count: > 0 } wrote) said["wrote"] = new JsonArray([.. wrote.Select(w => (JsonNode)w)]);
         turn.Proof = said;
     }
@@ -184,6 +184,19 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
         return files.Count == 0 ? null : $"Only {string.Join(" and ", files.Take(3).Select(f => $"part {string.Join(", ", f.Read)} of {f.Of} of {f.Name}"))} was read.";
     }
 
+    /// <summary>He asked for something whose files the AI may not even see. If the answer only says that nothing was found, code adds the rest of the truth.</summary>
+    private string? Unseen()
+    {
+        var last = lines.Select((l, i) => (l, i)).LastOrDefault(x => x.l.Who == "you").i;
+        if (!lines.Skip(last + 1).Select(Data).OfType<JsonObject>().Any(d => d["result"]?.GetValue<string>().Contains("are closed to the AI and never shown here", StringComparison.Ordinal) == true) || SaysClosed().IsMatch(turn.Answer.ToString())) return null;
+        return AgentPrompts.Language(lines[last].Text) switch
+        {
+            "Malay" => "Fail dengan nama begitu tertutup kepada AI, jadi ia tidak tahu sama ada fail itu wujud. Lihat sendiri di halaman Files.",
+            "Tamil" => "அத்தகைய பெயருள்ள கோப்புகள் AI க்கு மூடப்பட்டுள்ளன, எனவே அவை உள்ளனவா என்று அதற்குத் தெரியாது. Files பக்கத்தில் நீங்களே பாருங்கள்.",
+            _ => "Files with such a name are closed to the AI, so it cannot know whether there is one. Look yourself on the page Files.",
+        };
+    }
+
     /// <summary>What the model wrote into files for the newest question, and what of it stands nowhere.</summary>
     private IReadOnlyList<string> Invented()
     {
@@ -239,6 +252,7 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
     [GeneratedRegex(@"\b(wait,|let me (re-?)?check|i made a mistake|on second thought|let me correct|actually, no|sorry, (i|that) )", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Muddled();
     [GeneratedRegex(@"\s*(```(json)?\s*)?\{\s*""tool""\s*:[^\n]*(\s*```)?\s*$")] private static partial Regex ActionBelow();
     [GeneratedRegex(@"\bRM\s?\d[\d,]*\.\d(?![\d.])")] private static partial Regex Money();
+    [GeneratedRegex(@"\bclosed to\b|\btertutup\b|மூட", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex SaysClosed();
     [GeneratedRegex(@"\d+(\.\d+)?")] private static partial Regex Digits();
     [GeneratedRegex(@"%|percent|per cent|peratus|\bplus\b|\bminus\b|\btimes\b|\d\s*[x×*/+\-÷]\s*\d|multipl|divi|total|\bsum\b|average|how much|how many|berapa|jumlah|tambah|tolak|darab|bahagi|kira|எவ்வளவு|மொத்த|சதவீத", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Sum();
 }

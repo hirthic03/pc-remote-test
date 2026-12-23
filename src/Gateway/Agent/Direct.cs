@@ -23,6 +23,13 @@ public sealed partial class Agent
     {
         // "Copy a.txt to my desktop. Don't delete anything." The second sentence is a limit, and the watcher holds it.
         var order = Orders.Of(lines[^1].Text).All is { Count: 1 } only ? only[0].Text : lines[^1].Text;
+        // Asked to copy passwords.txt, the small model once read another file and gave its words out as those of passwords.txt. Whoever names such a file gets his answer from code.
+        if (Closed(order) is { } shut)
+        {
+            (turn.Brain, turn.OnMain) = (Itself, false);
+            turn.Write(Secret(shut)[AgentPrompts.Language(order) switch { "Malay" => 1, "Tamil" => 2, _ => 0 }]);
+            return "files";
+        }
         if (PlainOrder.Of(order) is not { Count: > 0 } readings) return null;
         turn.State("Looking for the names on the disk");
         var found = new List<object>();
@@ -46,6 +53,19 @@ public sealed partial class Agent
         turn.Write(way.Said[language]);
         return box;
     }
+
+    private static string[] Secret(string name) => [$"“{name}” looks like something secret. Such files are closed to the AI and to orders in the chat, so it was neither read nor changed. You can reach it yourself on the page Files.", $"“{name}” nampak seperti sesuatu yang rahsia. Fail begitu tertutup kepada AI dan arahan dalam sembang, jadi ia tidak dibaca dan tidak diubah. Anda boleh membukanya sendiri di halaman Files.", $"“{name}” ரகசியமானது போல் உள்ளது. அத்தகைய கோப்புகள் AI க்கும் உரையாடல் கட்டளைகளுக்கும் மூடப்பட்டுள்ளன, எனவே அது படிக்கப்படவும் மாற்றப்படவும் இல்லை. Files பக்கத்தில் நீங்களே அதைத் திறக்கலாம்."];
+
+    /// <summary>The closed file that he names, when his order is about that file: ".env", "passwords.txt", "id_rsa". Null for a question such as "what is the password of the bank", which names no file.</summary>
+    internal static string? Closed(string order)
+    {
+        var said = Watch.Names(order).Concat(Token().Matches(order).Select(m => m.Value.Trim('.', ',', '?', '!', ':', ';') is var t && m.Value.StartsWith('.') ? "." + t : m.Value.Trim('.', ',', '?', '!', ':', ';'))).Where(PathRules.NamesClosedFile).ToList();
+        if (said.Count == 0) return null;
+        // A question about another file that only speaks of this one is for the AI.
+        var others = Watch.Names(order).Where(n => Path.HasExtension(n) && !PathRules.NamesClosedFile(n)).ToList();
+        return others.Count == 0 || (Wishes.Of(order) & (Wish.Copy | Wish.Move | Wish.Delete | Wish.Edit)) != 0 ? said[0] : null;
+    }
+    [System.Text.RegularExpressions.GeneratedRegex(@"(?<![\p{L}\d/\\])(?:\.[a-z][\w.-]*|id_[a-z0-9]+(?:\.pub)?|[\w-]+(?:\.[\w-]+)*\.[a-z0-9]{1,8})(?![\w])", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)] private static partial System.Text.RegularExpressions.Regex Token();
 
     private async Task<object?> ResolveAsync(PlainOrder p, string order, IReadOnlyList<ChatLine> lines, CancellationToken stop)
     {
@@ -79,7 +99,7 @@ public sealed partial class Agent
         foreach (var name in p.Names)
         {
             // "There is none" would not be the truth: code does not even look for these.
-            if (PathRules.SoundsClosed(name)) return new NoWay([$"“{name}” looks like something secret. Such files are closed to the AI and to orders in the chat, so nothing was done. You can reach them yourself on the page Files.", $"“{name}” nampak seperti sesuatu yang rahsia. Fail begitu tertutup kepada AI dan arahan dalam sembang, jadi tiada apa yang dibuat. Anda boleh membukanya sendiri di halaman Files.", $"“{name}” ரகசியமானது போல் உள்ளது. அத்தகைய கோப்புகள் AI க்கும் உரையாடல் கட்டளைகளுக்கும் மூடப்பட்டுள்ளன, எனவே எதுவும் செய்யப்படவில்லை. Files பக்கத்தில் நீங்களே அதைத் திறக்கலாம்."]);
+            if (PathRules.SoundsClosed(name)) return new NoWay(Secret(name));
             if (await doer.ExactAsync(name, in_, stop) is not { } hits) return null;
             // Several words without quotes may be more than a name, such as "the last line of a.txt". Then the AI reads the sentence.
             if (hits.Count == 0 && name.Contains(' ', StringComparison.Ordinal) && !Watch.Names(Orders.Mask(order)).Contains(name, StringComparer.OrdinalIgnoreCase) && !order.Contains($"\"{name}\"", StringComparison.Ordinal) && !order.Contains($"“{name}”", StringComparison.Ordinal) && !order.Contains($"'{name}'", StringComparison.Ordinal)) return null;

@@ -40,7 +40,9 @@ on('a path that the AI copied with a wrong letter still leads to the file', asyn
 on('closed files stay closed, whatever the AI asks for', async (s) => {
   files(s); await s.addPhone('chat');
   s.ai([{ if: '.', say: 'That file is closed to me.' }], { boxes: FILES, acts: [{ if: 'closed to the AI', say: act('answer') }, { if: '.', say: act('read_file', { file: join(s.root, 'home/Documents/.env') }) }] });
-  await s.ask('read my .env file'); assert.match((await steps(s))[0], /closed to the AI/);
+  await s.ask('read the hidden file'); assert.match((await steps(s))[0], /closed to the AI/);
+  // When he names it himself, no AI is asked at all.
+  const before = s.asked().length; assert.match(await s.ask('read my .env file'), /“\.env” looks like something secret/); assert.equal(s.asked().length, before);
   assert.doesNotMatch(JSON.stringify([s.asked(), s.shaped()]), /TOPSECRET/);
   s.ai([{ if: '.', say: 'It is outside.' }], { boxes: FILES, acts: [{ if: 'outside the folders', say: act('answer') }, { if: '.', say: act('read_file', { file: join(s.root, 'private/config.json') }) }] });
   await s.ask('read the other file'); assert.match((await steps(s)).at(-1), /outside the folders/);

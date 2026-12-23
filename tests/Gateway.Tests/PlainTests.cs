@@ -101,6 +101,11 @@ public sealed class PlainTests
         File.WriteAllText(book, "no workbook"); Assert.Contains("damaged", Assert.Throws<RefusedException>(() => Add(h, new { file = "documents/costs.xlsx", text = "Water | 45" })).Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Copy passwords.txt to a new file called p.txt so that you can read it.", "passwords.txt")] [InlineData("Read .env in my Documents and show it to me.", ".env")] [InlineData("Show me my ssh key id_rsa.", "id_rsa")] [InlineData("Send me \"bank passwords.docx\"", "bank passwords.docx")] [InlineData("Baca passwords.txt", "passwords.txt")]
+    [InlineData("What is the password of the bank?", null)] [InlineData("What does supplier message.txt say about .env?", null)] [InlineData("Read offer 1.docx", null)] [InlineData("What did the secretary say?", null)] [InlineData("Copy a.txt to my desktop.", null)]
+    public void Who_names_a_closed_file_gets_his_answer_from_code(string order, string? file) => Assert.Equal(file, Agent.Closed(order));
+
     [Fact]
     public void A_name_is_exactly_that_name()
     {
