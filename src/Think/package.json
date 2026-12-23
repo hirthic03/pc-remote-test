@@ -1,0 +1,9 @@
+{
+  "name": "pc-remote-think",
+  "private": true,
+  "type": "module",
+  "description": "Wakes the owner's DeepSeek with the open engine code of Atomic Chat, without touching the app.",
+  "scripts": { "build": "esbuild think.mjs --bundle --platform=node --format=esm --target=node24 --legal-comments=none --log-level=warning --metafile=dist/meta.json --outfile=dist/think.mjs --banner:js=\"import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);\"" },
+  "dependencies": { "@atomic-chat/core": "0.26.7" },
+  "devDependencies": { "esbuild": "0.28.2" }
+}

@@ -1,0 +1,77 @@
+name: trial
+on:
+  push:
+    branches: [main, lab]
+permissions:
+  contents: read
+concurrency:
+  group: trial-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  browsers:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-dotnet@v4
+        with: { global-json-file: global.json }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24.19.0 }
+      - run: scripts/test.sh
+      - id: browsers
+        run: cd web && npx playwright-core install --with-deps chromium webkit
+      - run: node --test --test-reporter=spec tests/think/*.test.mjs
+      - run: ENGINE=chromium SHOTS=out/shots node --test --test-concurrency=1 --test-reporter=spec tests/clicks/*.test.mjs
+      - if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        run: ENGINE=webkit SHOTS=out/shots node --test --test-concurrency=1 --test-reporter=spec tests/clicks/*.test.mjs
+      - if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        name: Two pictures from Safari's engine, as text
+        run: for n in webkit-home webkit-chat-answered webkit-chat-dark-phone; do echo "PIC $n"; base64 -w 900 "out/shots/$n.png" || true; echo "END"; done
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { global-json-file: global.json }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24.19.0 }
+      - shell: bash
+        run: scripts/test.sh
+      # The branch lab only runs the tests above, to try something quickly on real Windows.
+      - name: The Night worker is never disturbed
+        if: github.ref == 'refs/heads/main'
+        run: node tests/windows/heartbeat.mjs 15
+      - name: DeepSeek is woken, steered and put to sleep
+        shell: bash
+        run: |
+          (cd web && npx playwright-core install chromium)
+          node --test --test-reporter=spec tests/think/*.test.mjs
+          node --test --test-concurrency=1 --test-reporter=spec tests/clicks/wake.test.mjs
+      - shell: bash
+        if: github.ref == 'refs/heads/main'
+        run: |
+          dotnet build tests/FakeTailscale/FakeTailscale.csproj -c Release -v q --nologo
+          # The exact package built for the PC, if this commit names one. Otherwise one built here from the same source.
+          if [ -f package.sha256 ]; then
+            git fetch --depth 1 origin package
+            mkdir -p out/to-pc && git archive FETCH_HEAD | tar -x -C out/to-pc
+            (cd out/to-pc && sha256sum -c ../../package.sha256)
+          else scripts/package.sh; fi
+      - name: Install, use, attack, update and remove the real package
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: tests/windows/trial.ps1
+  tailscale:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: The real Tailscale, up to the point where an account is needed
+        shell: pwsh
+        run: tests/windows/tailscale.ps1

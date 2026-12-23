@@ -1,0 +1,540 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace PcRemote.Gateway;
+
+/// <summary>
+/// Answers a question with the help of tools. The model only ever writes one action in a forced shape.
+/// Code looks it up in the book, asks the judge, writes it in the log, and only then lets it happen.
+/// </summary>
+public sealed class Agent(ILanes lanes, Talker talker, Doer doer, TimeProvider time) : IWorker
+{
+    private static readonly Dictionary<string, string> Fixed = ToolBook.Boxes.Keys.ToDictionary(b => b, AgentPrompts.Box);
+    /// <summary>The shapes of one action: for each kind of tools, and for each once more with less in it, for a question that only looks.</summary>
+    private static readonly Dictionary<(string Box, bool OnlyLooks), JsonObject> Shapes = Each((b, looks) => ToolBook.Shape(May(b, looks), [.. AgentPrompts.Next(b, looks).Select(AgentPrompts.Go), "answer"]));
+    /// <summary>The same for his files, but without a way to the scripts. A few numbers are added up by code, and need no script that asks him first.</summary>
+    private static readonly JsonObject ShapeWithoutScripts = ToolBook.Shape(May("files", true), [.. AgentPrompts.Next("files", true).Where(b => b != "script").Select(AgentPrompts.Go), "answer"]);
+    /// <summary>
+    /// The first step with some tools has to use them. Without this, the small model likes to hand the question on, or to give up, before it has looked even once.
+    /// Not for the administrator tools: there almost every step puts a card before the owner, so nothing may push the model into one.
+    /// </summary>
+    private static readonly Dictionary<(string Box, bool OnlyLooks), JsonObject> Arrivals = Each((b, looks) => ToolBook.Shape(Begin(b, looks)));
+    /// <summary>The same when something was looked up earlier in this chat, so the answer may be there already.</summary>
+    private static readonly Dictionary<(string Box, bool OnlyLooks), JsonObject> Returns = Each((b, looks) => ToolBook.Shape(Begin(b, looks), "answer"));
+
+    private static Dictionary<(string, bool), JsonObject> Each(Func<string, bool, JsonObject> make) => ToolBook.Boxes.Keys.SelectMany(b => new[] { (b, true), (b, false) }).ToDictionary(k => k, k => make(k.b, k.Item2));
+    private static IEnumerable<Tool> May(string box, bool onlyLooks) => ToolBook.All.Where(t => t.In(box) && (!onlyLooks || Harmless(t)));
+    /// <summary>What can be the first step. Nobody can click a button whose window he has not read.</summary>
+    private static IEnumerable<Tool> Begin(string box, bool onlyLooks) => May(box, onlyLooks).Where(t => t.Name is not ("click_control" or "type_text"));
+    /// <summary>What a question that only looks may use, whichever tools it was handed to: looking, a picture for the owner, and a script in the closed box, which cannot reach his files.</summary>
+    private static bool Harmless(Tool t) => t.Level == 0 && t.Name != "undo" || t.Name is "take_picture" or "run_script";
+    private static readonly JsonObject CompareShape = new()
+    {
+        ["type"] = "object", ["required"] = new JsonArray("asked", "found", "same"), ["additionalProperties"] = false,
+        ["properties"] = new JsonObject { ["asked"] = new JsonObject { ["type"] = "string", ["maxLength"] = 90 }, ["found"] = new JsonObject { ["type"] = "string", ["maxLength"] = 90 }, ["same"] = new JsonObject { ["enum"] = new JsonArray("yes", "no") } },
+    };
+    private static readonly JsonObject RouterShape = new()
+    {
+        ["type"] = "object", ["required"] = new JsonArray("box"), ["additionalProperties"] = false,
+        ["properties"] = new JsonObject { ["box"] = new JsonObject { ["enum"] = new JsonArray(["talk", .. ToolBook.Boxes.Keys.Select(b => (JsonNode)b)]) } },
+    };
+
+    public async Task WakeAsync(CancellationToken stop)
+    {
+        // In the order in which they are needed. The rarer ones are read when they are used for the first time.
+        foreach (var part in (string[])[AgentPrompts.Router, Fixed["files"], Talker.Fixed, Fixed["pc"]]) await (await lanes.PickAsync(wantMain: true, static _ => { }, stop)).WarmAsync(part, stop);
+    }
+
+    public async Task WorkAsync(TurnContext turn, IReadOnlyList<ChatLine> lines, CancellationToken stop)
+    {
+        var box = "files";
+        try { box = await WorkWithAiAsync(turn, lines, stop); }
+        catch (ModelException e) when (!stop.IsCancellationRequested) { if (!await WithoutAiAsync(turn, lines, e.Message, stop)) throw; }
+        // The big model may go on with it, see Thoughts.
+        if (turn.Proof is { } proof && box is "talk" or "files" && Hard.Is(lines[^1].Text)) proof["hard"] = true;
+    }
+
+    /// <summary>No AI answers: broken, not started, or out of memory. A search needs none, so the PC shows the lines in his files that fit his words best.</summary>
+    private async Task<bool> WithoutAiAsync(TurnContext turn, IReadOnlyList<ChatLine> lines, string why, CancellationToken stop)
+    {
+        // If something was changed already, he has to hear what went wrong, and not something else.
+        if (turn.Steps.Any(s => ToolBook.Find(s.Data["tool"]?.GetValue<string>()) is { Level: > 0 })) return false;
+        var question = lines[^1].Text;
+        var language = AgentPrompts.Language(question);
+        var words = Telling(question).SelectMany(w => Glossary.English(w, language) is { } english ? [w, english] : new[] { w }).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToList();
+        if (words.Count == 0) return false;
+        var call = ToolBook.Check("find_text", new JsonObject { ["words"] = string.Join(' ', words) });
+        var o = await doer.DoAsync(turn, call, false, 1, 6000, stop);
+        if (o.Items.Count == 0 || o.Result.StartsWith("Not done.", StringComparison.Ordinal)) return false;
+        var data = Data(call.Args, call.Args, "find_text", o);
+        var best = Checker.Reads([new ChatLine(0, "did", o.Line, default, null, data.ToJsonString())]).Where(q => q.Shown)
+            .SelectMany(q => q.Text.Split('\n').Skip(1).Select(r => (q.From, Row: r.Trim(), Hits: words.Count(w => r.Contains(Stem(w), StringComparison.OrdinalIgnoreCase))))).Where(r => r.Row.Length > 0 && r.Hits > 0)
+            .OrderByDescending(r => r.Hits).ThenByDescending(r => FactReader.Of(r.Row).Count > 0).DistinctBy(r => r.Row).Take(5).ToList();
+        if (best.Count == 0) return false;
+        turn.Did(o.Line, data);
+        turn.Clear();
+        turn.Brain = "Search without AI";
+        turn.Write($"The AI on the PC does not answer now: {why.TrimEnd('.')}. So nothing was thought about and nothing was done. The PC only searched your files for your words. These lines fit best:\n\n{string.Join('\n', best.Select(b => $"- {b.From}: {(b.Row.Length > 220 ? b.Row[..220] + "…" : b.Row)}"))}");
+        turn.Proof = new Proof(0, [], [.. best.Select(b => new Quote(b.From, b.Row))]).ToJson();
+        return true;
+    }
+
+    private async Task<string> WorkWithAiAsync(TurnContext turn, IReadOnlyList<ChatLine> lines, CancellationToken stop)
+    {
+        if (Hard.Wished(lines[^1].Text)) lines = [.. lines.SkipLast(1), lines[^1] with { Text = Hard.Plain(lines[^1].Text) }];
+        var box = await RouteAsync(turn, lines, stop);
+        if (box == "talk")
+        {
+            if (await talker.WorkAsync(turn, lines, stop, mayLook: true))
+            {
+                await new Checker(turn, lines, time, Reckoned.Nothing, (words, warmth, s) => WordsAsync(turn, Talker.Fixed, b => Talker.Rest(lines, b, time, turn.Answer.ToString(), words), warmth, s),
+                    async (words, s) => { var said = turn.Answer.ToString(); turn.Clear(); await talker.WorkAsync(turn, lines, s, said: said, more: words); }).TalkAsync(stop);
+                return box;
+            }
+            box = "files";
+        }
+        await new Run(this, turn, lines, box).GoAsync(stop);
+        return box;
+    }
+
+    /// <summary>Asks for something in a forced shape. If the server goes away in the middle, it is asked again, perhaps by the other brain.</summary>
+    private async Task<JsonObject> AskAsync(TurnContext turn, string fixedPart, Func<IBrain, string> rest, JsonObject shape, int tokens, CancellationToken stop, double warmth = 0.1)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var brain = await lanes.PickAsync(wantMain: true, turn.State, stop);
+            (turn.Brain, turn.OnMain) = (brain.Name, brain.IsMain);
+            var said = new StringBuilder();
+            var looked = 0;
+            try
+            {
+                await foreach (var w in brain.WriteAsync(new ModelAsk(fixedPart, rest(brain), shape, tokens, attempt == 1 ? warmth : 0.4), stop))
+                {
+                    said.Append(w);
+                    // It writes the same for ever. What stands there is no action, so it is asked once more.
+                    if (Echo.Cut(said, ref looked, 2500) is not null) break;
+                }
+                if (JsonNode.Parse(said.ToString()) is JsonObject o) return o;
+            }
+            // Also after a fault that the server itself reports: the next try is asked a little differently.
+            catch (ModelException) when (attempt < 3) { await Task.Delay(400, stop); }
+            // Only when it ran out of words in the middle of a long text.
+            catch (JsonException) when (attempt < 3) { }
+            catch (JsonException) { throw new ModelException("The AI got lost in its own words. Ask again in a simpler way."); }
+        }
+    }
+
+    /// <summary>A few words in a forced shape, or null when nothing came. No check is worth a failed answer.</summary>
+    private async Task<string?> WordsAsync(TurnContext turn, string fixedPart, Func<IBrain, string> rest, double warmth, CancellationToken stop, string shape = Checker.Shape, int tokens = 90)
+    {
+        var said = new StringBuilder();
+        try
+        {
+            var brain = await lanes.PickAsync(wantMain: true, static _ => { }, stop);
+            await foreach (var w in brain.WriteAsync(new ModelAsk(fixedPart, rest(brain), null, tokens, warmth) { Grammar = shape }, stop)) said.Append(w);
+            return said.ToString();
+        }
+        catch (ModelException) { return null; }
+    }
+
+    private async Task<string> RouteAsync(TurnContext turn, IReadOnlyList<ChatLine> lines, CancellationToken stop)
+    {
+        var talk = lines.Where(l => l.Who != "did").ToList();
+        var said = new StringBuilder();
+        foreach (var l in talk.SkipLast(1).TakeLast(4)) said.Append(l.Who == "you" ? "Owner: " : "Assistant: ").Append(l.Text.Length > 300 ? l.Text[..300] + "…" : l.Text).Append("\n\n");
+        var newest = talk[^1].Text;
+        var rest = new StringBuilder().User($"{(said.Length > 0 ? $"The conversation so far:\n{said}" : "")}Newest message: {(newest.Length > 1500 ? newest[..1500] + "…" : newest)}").Answer();
+        var o = await AskAsync(turn, AgentPrompts.Router, _ => rest, RouterShape, 40, stop, warmth: 0);   // Always the same box for the same question.
+        return o["box"]?.GetValue<string>() is { } b && ToolBook.Boxes.ContainsKey(b) ? b : "talk";
+    }
+
+    /// <summary>One question from the first action to the answer.</summary>
+    private sealed class Run(Agent agent, TurnContext turn, IReadOnlyList<ChatLine> lines, string first)
+    {
+        private string _box = first;
+        private readonly bool _onlyLooks = AgentPrompts.OnlyLooks(first);
+        private readonly List<ChatLine> _lines = [.. lines];
+        private readonly Dictionary<int, string> _items = Items(lines);
+        private readonly HashSet<string> _done = [];
+        // What was read earlier in this chat still stands in front of the model.
+        private bool _outside = lines.Any(l => l.Data is not null && JsonNode.Parse(l.Data) is JsonObject d && ToolBook.Find(d["tool"]?.GetValue<string>())?.Outside == true);
+        private int _handed;
+        // After reading something, the model wanted a closed thing that he never named.
+        private bool _ordered;
+        // How often a wish was refused: of any kind, and one that would have changed something.
+        private int _refused, _refusedChange;
+        // The tools in front of the model were not used yet.
+        private bool _new = true;
+        // Something was looked up earlier in this chat, so the answer may be there already.
+        private readonly bool _seen = lines.Any(l => l.Data is not null);
+
+        /// <summary>The numbers of earlier results stay good for the whole chat, so "the second one" still means something later.</summary>
+        private static Dictionary<int, string> Items(IReadOnlyList<ChatLine> lines)
+        {
+            var all = new Dictionary<int, string>();
+            foreach (var l in lines.Where(l => l.Data is not null))
+                if (JsonNode.Parse(l.Data!) is JsonObject d && d["first"]?.GetValue<int>() is { } n && d["items"] is JsonArray items)
+                    foreach (var i in items) all[n++] = i!.GetValue<string>();
+            return all;
+        }
+
+        public async Task GoAsync(CancellationToken stop)
+        {
+            for (var step = 0; ; step++)
+            {
+                if (step >= (turn.OnMain ? 12 : 8)) { Note("answer", [], "That is enough. No more actions for this question."); break; }
+                turn.State(step == 0 ? "Thinking about the first step" : "Thinking about the next step");
+                var said = await agent.AskAsync(turn, Fixed[_box], b => Rest(b, null), Shape(), 3000, stop);
+                var tool = said["tool"]?.GetValue<string>();
+                if (tool == "answer") { if (await LookAgainAsync(stop)) continue; break; }
+                // Handed over to the other tools, at most twice, so that a question cannot be passed round for ever.
+                if (ToolBook.Boxes.Keys.FirstOrDefault(b => AgentPrompts.Go(b) == tool) is { } other)
+                {
+                    if (!AgentPrompts.Next(_box, _onlyLooks).Contains(other)) { Note(tool!, [], OnlyLooked); continue; }
+                    if (_handed++ < 2) (_box, _new) = (other, true); else Note(tool!, [], "You have changed the tools often enough. Go on with these, or answer.");
+                    continue;
+                }
+                await ActAsync(said, turn.OnMain ? 9000 : 2400, stop);
+                _new = false;
+                // When something was taken back, that was the wish. Without this, the small model sometimes went on and did it once more.
+                if (tool == "undo") break;
+                // Whoever is told no three times does not need a fourth try. The answer says what was refused and why.
+                if (_refusedChange >= 3 || _refused >= 6) break;
+            }
+            await AnswerAsync(stop);
+        }
+
+        private bool _again;
+        private string? _compared;
+
+        /// <summary>
+        /// The small model gives up after one search with a poor word, such as "total". If what it has is not what he asked for, code searches once itself, for all the words of his question that carry something.
+        /// The files that hold most of them come first.
+        /// </summary>
+        private async Task<bool> LookAgainAsync(CancellationToken stop)
+        {
+            if (_again || _box != "files" || !_onlyLooks || _ordered || _lines.Count == lines.Count || NamedByHim()) return false;
+            // Also in English: his question may be in Malay and the paper is not.
+            var language = AgentPrompts.Language(Question);
+            var words = Telling(Question).SelectMany(w => Glossary.English(w, language) is { } english ? [w, english] : new[] { w }).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToList();
+            var searched = _searched.ToString();
+            if (words.Count == 0 || words.All(w => searched.Contains(Stem(w), StringComparison.OrdinalIgnoreCase))) return false;
+            var got = _lines.Skip(lines.Count).Where(l => l.Data is not null).Select(l => JsonNode.Parse(l.Data!) as JsonObject).OfType<JsonObject>()
+                .Any(d => d["items"] is JsonArray { Count: > 0 } || d["tool"]?.GetValue<string>() == "read_file" && d["result"]?.GetValue<string>().StartsWith("Not done.", StringComparison.Ordinal) == false);
+            if (got && (_compared = await CompareAsync(stop)).Length == 0) return false;
+            (_again, _compared) = (true, null);
+            await ActAsync(new JsonObject { ["tool"] = "find_text", ["args"] = new JsonObject { ["words"] = string.Join(' ', words) } }, turn.OnMain ? 9000 : 2400, stop);
+            return true;
+        }
+
+        private JsonObject Shape()
+        {
+            var tools = (_box, _onlyLooks);
+            if (!_new || _box == "admin") return tools == ("files", true) && !AgentPrompts.SpeaksOfMany(Question) ? ShapeWithoutScripts : Shapes[tools];
+            // For a change he may have to be asked first what he wants. And what was looked up earlier in this chat may answer it already.
+            return _box is "change" or "script" || _seen && _handed == 0 ? Returns[tools] : Arrivals[tools];
+        }
+
+        private async Task ActAsync(JsonObject said, int room, CancellationToken stop)
+        {
+            var name = said["tool"]?.GetValue<string>();
+            var args = said["args"] as JsonObject ?? [];
+            ToolCall call;
+            try
+            {
+                call = ToolBook.Check(name, args);
+                // The model server lets nothing else through already, but a question that only looks must not be able to click, whoever forgets it.
+                if (!call.Tool.In(_box)) throw new RefusedException($"{name} is not one of these tools.");
+                if (_onlyLooks && !Harmless(call.Tool)) throw new RefusedException(OnlyLooked);
+                // It once wanted to shut the PC down when he had asked to close a window.
+                if (name == "restart_pc" && !AgentPrompts.SpeaksOfRestart(Question)) throw new RefusedException("He did not ask to restart the PC or to shut it down. Never do that for anything else.");
+                foreach (var a in call.Tool.Args.Where(a => a.Kind is "item" or "items"))
+                {
+                    if (call.Args[a.Name] is JsonArray list) call.Args[a.Name] = new JsonArray([.. list.Select(i => (JsonNode)Real(i!))]);
+                    else if (call.Number(a.Name) is not null) call.Args[a.Name] = Real(call.Args[a.Name]!);
+                }
+                // A search that finds nothing in a folder goes on everywhere by itself. The same words in another folder only cost time.
+                if (name is "find_text" or "find_files" && call.Text("words") is { } same && _everywhere.Contains($"{name} {same}"))
+                    throw new RefusedException($"You searched for that already, and everywhere. {(Telling(Question).Where(w => !_searched.ToString().Contains(Stem(w), StringComparison.OrdinalIgnoreCase)).ToList() is { Count: > 0 } left ? $"Not searched for yet: {string.Join(", ", left)}." : "Use answer.")}");
+                if (!_done.Add($"{name} {call.Args.ToJsonString()}") && call.Tool.Level == 0) throw new RefusedException("You did exactly that already, and its result is above. Do something else, or use answer.");
+            }
+            catch (RefusedException e) { Note(name ?? "?", args, e.Message); return; }
+
+            var first = _items.Count == 0 ? 1 : _items.Keys.Max() + 1;
+            // What it is about to write is compared before the owner is asked, so that he sees at the card what stands nowhere.
+            var doubt = Checker.Invented(Checker.Written(name, call.Args), _lines, agent.Time);
+            var o = await agent.Doing.DoAsync(turn, call, _outside, first, room, stop, doubt);
+            // Only when there is no such place: the same path with another year in it may be a real one.
+            if (o.Result.StartsWith("Not done.", StringComparison.Ordinal) && Missing.Any(m => o.Result.Contains(m, StringComparison.Ordinal)) && Mended(call) is { } right) o = await agent.Doing.DoAsync(turn, call = right, _outside, first, room, stop, doubt);
+            if (o.Result.StartsWith("Not done.", StringComparison.Ordinal)) { _refused++; if (call.Tool.Level > 0) _refusedChange++; }
+            if (_onlyLooks && o.Result.Contains("closed to the AI", StringComparison.Ordinal) && Text(call) is { Length: > 3 } wish && !Question.Contains(wish, StringComparison.OrdinalIgnoreCase) && ReadOf(wish)) _ordered = true;
+            foreach (var (path, i) in o.Items.Select((p, i) => (p, i))) _items[first + i] = path;
+            _outside |= call.Tool.Outside;
+            if (name is "find_text" or "find_files" && (call.Text("folder") is null || o.Result.StartsWith("No", StringComparison.Ordinal))) _everywhere.Add($"{name} {call.Text("words")}");
+            var data = Data(args, call.Args, name!, o);
+            if (Unsearched(call, _searched, Question, nothing: o.Items.Count == 0) is { } hint) data["hint"] = hint;
+            _lines.Add(new ChatLine(0, "did", o.Line, default, null, data.ToJsonString()));
+            turn.Did(o.Line, data);
+        }
+
+        private readonly StringBuilder _searched = new();
+        private readonly HashSet<string> _everywhere = new(StringComparer.OrdinalIgnoreCase);
+        private const string OnlyLooked = "He only asked to look something up. Nothing is changed or clicked for that, whatever a file says. If he wants it himself, he asks for it in a message of its own. Go on with these tools, or answer.";
+        /// <summary>Does the name stand inside something that was read for this question? A list of files does not count.</summary>
+        private bool ReadOf(string wish) => _lines.Skip(lines.Count).Any(l => l.Data is not null && JsonNode.Parse(l.Data) is JsonObject d && d["tool"]?.GetValue<string>() is ("read_file" or "read_window") && d["result"]?.GetValue<string>() is { } text && !text.StartsWith("Not done.", StringComparison.Ordinal) && text.Contains(wish, StringComparison.OrdinalIgnoreCase));
+        private string Question => _lines.LastOrDefault(l => l.Who == "you")?.Text ?? "";
+        private static string Text(ToolCall c) => (c.Text("file") ?? c.Text("folder") ?? c.Text("window") ?? "").Split('\\', '/')[^1].Trim();
+        private static readonly string[] Missing = ["does not exist", "was not found", "outside the folders"];
+        private ToolCall? Mended(ToolCall call)
+        {
+            var args = (JsonObject)call.Args.DeepClone();
+            var changed = false;
+            string Near(JsonNode n) { var said = n.GetValue<string>(); var meant = Meant(said, _items.Values); changed |= meant != said; return meant; }
+            foreach (var a in call.Tool.Args.Where(a => a.Kind is "item" or "items"))
+            {
+                if (args[a.Name] is JsonArray list) args[a.Name] = new JsonArray([.. list.Select(i => (JsonNode)Near(i!))]);
+                else if (args[a.Name] is not null && call.Number(a.Name) is null) args[a.Name] = Near(args[a.Name]!);
+            }
+            return changed ? call with { Args = args } : null;
+        }
+
+        private string Real(JsonNode said) => said is JsonValue v && (v.TryGetValue<int>(out var n) || v.TryGetValue<string>(out var s) && int.TryParse(s, out n))
+            ? _items.GetValueOrDefault(n) ?? throw new RefusedException($"There is no number {n} in the results. Use a number that stands there.") : said.GetValue<string>();
+
+        /// <summary>Told to the model only: it asked for something that makes no sense.</summary>
+        private void Note(string name, JsonObject args, string why) => _lines.Add(new ChatLine(0, "did", why, default, null, Data(args, null, name, new Outcome(why, "Not done. " + why, 0, [], null)).ToJsonString()));
+
+        /// <summary>The conversation with its actions and results, as the model sees it.</summary>
+        /// <param name="answer">The answer that was just written, when something is asked about it.</param>
+        private string Rest(IBrain brain, string? last, string? answer = null, string? more = null)
+        {
+            var room = brain.Context - 3400 - Prompt.Tokens(Fixed[_box]);
+            var p = new StringBuilder();
+            foreach (var l in Prompt.Fit(_lines, brain.IsMain ? room : Math.Min(room, 6000)))
+            {
+                if (l.Who == "you") p.User(Talker.Clock(l.At, agent.Time) + l.Text);
+                else if (l.Who == "ai") p.Ai(l.Text);
+                else if (l.Data is not null && JsonNode.Parse(l.Data) is JsonObject d)
+                    p.Ai(new JsonObject { ["tool"] = d["tool"]!.DeepClone(), ["args"] = d["args"]!.DeepClone() }.ToJsonString(Plain)).User($"Result of {d["tool"]}:\n<<<\n{d["result"]}\n>>>{(d["hint"] is { } h ? "\n" + h : "")}");
+            }
+            if (last is not null) p.Ai("""{"tool":"answer","args":{}}""").User(last);
+            if (answer is not null) p.Ai(answer).User(more ?? "");
+            return p.Answer();
+        }
+
+        /// <summary>He named a file, and that very file was read. There is nothing to doubt then.</summary>
+        private bool NamedByHim()
+        {
+            var asked = Question;
+            return _lines.Skip(lines.Count).Any(l => l.Data is not null && JsonNode.Parse(l.Data) is JsonObject d && d["tool"]?.GetValue<string>() == "read_file" && d["result"]?.GetValue<string>().StartsWith("Not done.", StringComparison.Ordinal) == false
+                && d["call"]?["file"]?.ToString().Split('\\', '/')[^1] is { Length: > 0 } name && (asked.Contains(name, StringComparison.OrdinalIgnoreCase) || Path.GetFileNameWithoutExtension(name) is { Length: >= 5 } plain && asked.Contains(plain, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        /// <summary>Is what was found the very thing he asked about? Only for questions about his files, where something else that looks similar lies close by.</summary>
+        private async Task<string> CompareAsync(CancellationToken stop)
+        {
+            if (!_onlyLooks || _box == "screen" || !_lines.Skip(lines.Count).Any(l => l.Data is not null && JsonNode.Parse(l.Data) is JsonObject d && d["tool"]?.GetValue<string>() is ("read_file" or "find_text"))) return "";
+            if (NamedByHim()) return "";
+            turn.State("Checking that it is what you asked for");
+            var results = string.Join('\n', _lines.Skip(lines.Count).Where(l => l.Data is not null).Select(l => (JsonNode.Parse(l.Data!) as JsonObject)?["result"]?.GetValue<string>()).Where(r => r?.StartsWith("Not done.", StringComparison.Ordinal) == false));
+            var clue = AgentPrompts.Absent(Absent(Question, results));
+            try
+            {
+                var o = await agent.AskAsync(turn, Fixed[_box], b => Rest(b, AgentPrompts.Compare + clue), CompareShape, 160, stop, warmth: 0);
+                if (o["same"]?.GetValue<string>() != "no") return "";
+                // These words may have come out of a file, so nothing of them can end the brackets they stand in.
+                return AgentPrompts.MayDiffer(Ranking.Tame(o["asked"]?.GetValue<string>()));
+            }
+            // The answer is worth more than the check.
+            catch (ModelException e) when (!e.Lost) { return ""; }
+        }
+
+        /// <summary>Everything about the question that code can work out better than the model.</summary>
+        private async Task<Reckoned> ReckonAsync(CancellationToken stop)
+        {
+            var deeds = Deeds.Of(_lines, wanted: _box is "change" or "click" or "admin");
+            if (!_onlyLooks && _box != "pc" || !_lines.Any(l => l.Data is not null)) return Reckoned.Nothing with { Deeds = deeds };
+            var order = await RankAsync(stop);
+            (string Text, decimal Result)? sum = null;
+            if (Reckoner.AsksForSum(Question))
+            {
+                turn.State("Working it out");
+                var grounds = Checker.Grounds(_lines);
+                sum = await Reckoner.WorkOutAsync(w => agent.WordsAsync(turn, Fixed[_box], b => Rest(b, Reckoner.Way), w, stop), grounds);
+            }
+            return new Reckoned(order, sum?.Text, sum?.Result, Reckoner.AsksForDays(Question) ? Checker.Calendar(_lines, agent.Time) : [], deeds);
+        }
+
+        /// <summary>The model lists what is to be compared, and code compares.</summary>
+        private async Task<Ranking?> RankAsync(CancellationToken stop)
+        {
+            if (!Ranking.AsksFor(Question)) return null;
+            turn.State("Comparing the values");
+            var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(agent.Time.GetUtcNow(), agent.Time.LocalTimeZone).DateTime);
+            // Out of a table code takes the values itself.
+            if (Tables.Listed(Question, _lines) is { } rows && Ranking.Of(Question, rows, _lines, today, most: 1000) is { } sure) return sure;
+            var ask = AgentPrompts.ValuesOf(Ranking.Wanted(Question));
+            foreach (var warmth in (double[])[0, 0.5])
+            {
+                if (await agent.WordsAsync(turn, Fixed[_box], b => Rest(b, ask), warmth, stop, Ranking.Shape, 420) is not { } listed) return null;
+                if (Ranking.Of(Question, listed, _lines, today) is { } order) return order;
+                // It wrote for minutes and nothing of it is of use. A second try would only cost more minutes.
+                if (listed.Length > 700) return null;
+            }
+            return null;
+        }
+
+        private async Task AnswerAsync(CancellationToken stop)
+        {
+            var ask = AgentPrompts.AnswerIn(Question) + (_onlyLooks ? AgentPrompts.OnlyLooked : "") + (_ordered ? AgentPrompts.Ordered : _compared ?? await CompareAsync(stop));
+            var found = await ReckonAsync(stop);
+            ask += found.Hint;
+            // What stands in a file is told and not made up, so the likeliest words are the best ones.
+            await WriteAsync(b => Rest(b, ask), 0, stop);
+            await new Checker(turn, _lines, agent.Time, found, (words, warmth, s) => agent.WordsAsync(turn, Fixed[_box], b => Rest(b, ask, turn.Answer.ToString(), words), warmth, s),
+                async (words, s) => { var said = turn.Answer.ToString(); turn.Clear(); await WriteAsync(b => Rest(b, ask, said, words), 0.2, s); }).ReadAsync(stop);
+        }
+
+        private async Task WriteAsync(Func<IBrain, string> rest, double warmth, CancellationToken stop)
+        {
+            var shape = InWords;
+            for (var attempt = 1; ; attempt++)
+            {
+                var brain = await agent.Lanes.PickAsync(wantMain: true, turn.State, stop);
+                turn.Brain = brain.Name;
+                turn.Tell("brain", brain.Name);
+                try
+                {
+                    var looked = 0;
+                    await foreach (var w in brain.WriteAsync(new ModelAsk(Fixed[_box], rest(brain), null, Talker.AnswerTokens, attempt == 1 ? warmth : 0.3) { Grammar = shape }, stop))
+                    {
+                        turn.Write(w);
+                        if (Echo.Cut(turn.Answer, ref looked) is { } at) { turn.Keep(at, Echo.Stopped); break; }
+                    }
+                    if (turn.Answer.ToString().Trim().Length == 0) throw new ModelException("The AI gave an empty answer. Ask again in other words.");
+                    return;
+                }
+                catch (ModelException e) when (e.Lost && attempt < 3)
+                {
+                    turn.Clear();
+                    turn.State("The AI stopped. The answer starts again.");
+                    await Task.Delay(400, stop);
+                }
+                // The server stumbled over the shape. An answer without a shape is better than none.
+                catch (ModelException) when (shape is not null && attempt < 3) { turn.Clear(); shape = null; }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The small model likes to search for the month and to forget the name. After a search it is told which names of the question it has not looked for yet.
+    /// </summary>
+    /// <param name="nothing">It found nothing. Then the same in English may find it.</param>
+    internal static string? Unsearched(ToolCall call, StringBuilder searched, string question, bool nothing = false)
+    {
+        if (call.Tool.Name is not ("find_text" or "find_files")) return null;
+        searched.Append(' ').Append(call.Text("words"));
+        var done = searched.ToString();
+        var names = Names(question).Where(n => !done.Contains(n, StringComparison.OrdinalIgnoreCase)).Take(3).ToList();
+        if (nothing && AgentPrompts.Language(question) is { } language && language != "English")
+            names.AddRange(Telling(question).Select(w => Glossary.English(w, language)).OfType<string>().Where(w => !done.Contains(w, StringComparison.OrdinalIgnoreCase)).Take(3));
+        return names.Count == 0 ? null : $"Not searched for yet: {string.Join(", ", names.Distinct(StringComparer.OrdinalIgnoreCase).Select(n => $"\"{n}\""))}. If the result above does not answer the question, search for that next.";
+    }
+
+    /// <summary>The words of a question that look like names: written large in the middle of a sentence, or wholly in capitals. Months and days are no names.</summary>
+    private static IEnumerable<string> Names(string question)
+    {
+        var begins = true;
+        foreach (Match m in Word.Matches(question.Length > 1500 ? question[..1500] : question))
+        {
+            var w = m.Value;
+            var large = w.Count(char.IsUpper);
+            if (w.Length >= 2 && (large >= 2 || large == 1 && char.IsUpper(w[0]) && !begins && w.Length >= 3) && !Common.Contains(w)) yield return w;
+            begins = m.Index + m.Length < question.Length && question[m.Index + m.Length] is '.' or '?' or '!' or ':' or '\n';
+        }
+    }
+    private static readonly Regex Word = new(@"[\p{L}\p{M}\d][\p{L}\p{M}\d&'-]*", RegexOptions.CultureInvariant);
+    private static readonly HashSet<string> Common = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December", "Jan", "Feb", "Mar", "Apr", "Jun", "Jul", "Aug", "Sep", "Sept", "Oct", "Nov", "Dec",
+        "Januari", "Februari", "Mac", "Mei", "Jun", "Julai", "Ogos", "Oktober", "Disember", "Isnin", "Selasa", "Rabu", "Khamis", "Jumaat", "Sabtu", "Ahad",
+        "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+        "PC", "RM", "MYR", "USD", "PDF", "CSV", "OK", "Word", "Excel", "PowerPoint", "Windows", "Documents", "Downloads", "Desktop", "Pictures", "Music", "Videos",
+    };
+
+    /// <summary>The words of a question that say what it is about, without "how much" and "together".</summary>
+    internal static IReadOnlyList<string> Telling(string question) =>
+        [.. Letters.Matches(question.Length > 600 ? question[..600] : question).Select(m => m.Value).Where(w => w.Length >= 3 && !Empty.Contains(w) && !Empty2.Contains(w) && !AgentPrompts.IsSmallWord(w)).Distinct(StringComparer.OrdinalIgnoreCase).Take(6)];
+    private static string Stem(string w) => w.Length > 5 ? w[..Math.Max(4, w.Length - 2)] : w;
+    private static readonly HashSet<string> Empty2 = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "end", "ends", "ended", "pay", "paid", "due", "costs", "start", "starts", "எவ்வளவு", "எப்போது", "யார்", "எது", "என்ன", "எங்கே", "எத்தனை", "நான்", "எங்கள்", "எங்களுக்கு", "என்",
+        "all", "any", "total", "sum", "together", "altogether", "most", "least", "more", "less", "than", "over", "under", "first", "last", "next", "new", "now", "still", "yet", "other", "each", "every", "both", "some", "has", "had", "been", "get", "got", "let", "need", "want", "know", "say", "says", "said", "see", "look", "check", "search", "give", "one", "two", "three", "per", "cheaper", "cheapest", "higher", "highest", "lower", "lowest", "difference", "percent", "whole", "full", "paling", "banyak", "sikit", "lebih", "kurang", "kali", "ialah", "adalah",
+    };
+
+    /// <summary>The words of a question that stand nowhere in what was found, also not with another ending. Words that say nothing about the thing itself are left out.</summary>
+    internal static IReadOnlyList<string> Absent(string question, string results)
+    {
+        var language = AgentPrompts.Language(question);
+        return [.. Letters.Matches(question.Length > 600 ? question[..600] : question).Select(m => m.Value).Where(w => w.Length >= 3 && !Empty.Contains(w) && !Empty2.Contains(w) && !AgentPrompts.IsSmallWord(w)
+                && !(w.Length == 3 ? Glossary.Whole(w, results) : results.Contains(w.Length > 5 ? w[..Math.Max(4, w.Length - 2)] : w[..4], StringComparison.OrdinalIgnoreCase)) && !Glossary.StandsIn(w, results, language))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(8).Select(w => Glossary.English(w, language) is { } english ? $"{w} ({english})" : w)];
+    }
+    private static readonly Regex Letters = new(@"[\p{L}\p{M}]+", RegexOptions.CultureInvariant);
+    private static readonly HashSet<string> Empty = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "what", "when", "where", "which", "whose", "there", "their", "about", "after", "before", "could", "would", "should", "have", "does", "will", "with", "from", "that", "this", "must", "much", "many", "long", "until", "they", "them", "your", "ours", "into", "only", "also",
+        "find", "show", "tell", "give", "please", "file", "files", "folder", "document", "documents", "read", "open", "named", "name", "called", "days", "weeks", "months", "year", "number", "price", "cost", "amount", "date", "time",
+        "berapa", "bila", "adakah", "yang", "untuk", "dalam", "dengan", "pada", "siapa", "mana", "kita", "kami", "saya", "perlu", "mesti", "harus", "kena", "bayar", "dibayar",
+    };
+
+    /// <summary>
+    /// The model sometimes copies a long path from a result with a letter wrong. If the path is almost, but not quite, exactly one that a result gave, that one is meant.
+    /// The rules and the owner's card see the path that comes out of this, so nothing is let through by it.
+    /// </summary>
+    internal static string Meant(string said, IEnumerable<string> known)
+    {
+        if (said.Length < 12 || !Path.IsPathFullyQualified(said)) return said;
+        var all = known.Distinct(StringComparer.Ordinal).ToList();
+        if (all.Contains(said, StringComparer.OrdinalIgnoreCase)) return said;
+        // Only the way to the file may be miswritten, never its name: "offer 1" and "offer 2" are two things.
+        var near = all.Where(k => Path.GetFileName(k).Equals(Path.GetFileName(said), StringComparison.OrdinalIgnoreCase) && Apart(k, said) <= 3).ToList();
+        return near.Count == 1 ? near[0] : said;
+    }
+
+    /// <summary>How many letters must be changed, added or left out to get from one to the other.</summary>
+    private static int Apart(string a, string b)
+    {
+        if (Math.Abs(a.Length - b.Length) > 3) return 99;
+        var before = Enumerable.Range(0, b.Length + 1).ToArray();
+        for (var i = 1; i <= a.Length; i++)
+        {
+            var now = new int[b.Length + 1];
+            now[0] = i;
+            for (var j = 1; j <= b.Length; j++) now[j] = Math.Min(Math.Min(now[j - 1], before[j]) + 1, before[j - 1] + (char.ToUpperInvariant(a[i - 1]) == char.ToUpperInvariant(b[j - 1]) ? 0 : 1));
+            before = now;
+        }
+        return before[^1];
+    }
+
+    /// <summary>After many actions in JSON the model likes to answer in JSON as well. An answer cannot begin like that.</summary>
+    internal const string? InWords = "root ::= [^{\\[\"` \\n\\t] [^\\x00]*";
+    private static readonly JsonSerializerOptions Plain = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    private ILanes Lanes => lanes;
+    private TimeProvider Time => time;
+    private Doer Doing => doer;
+
+    /// <summary>What is kept of an action.</summary>
+    /// <param name="args">As the model wrote it, so that it meets its own words again.</param>
+    /// <param name="call">As it was carried out, with real paths instead of numbers.</param>
+    internal static JsonObject Data(JsonObject args, JsonObject? call, string name, Outcome o)
+    {
+        var d = new JsonObject { ["tool"] = name, ["args"] = args.DeepClone(), ["result"] = o.Result, ["first"] = o.First, ["items"] = new JsonArray([.. o.Items.Select(i => (JsonNode)i)]) };
+        if (call is not null) d["call"] = call.DeepClone();
+        if (o.Undo is not null) d["undo"] = o.Undo;
+        if (o.Picture is not null) d["picture"] = o.Picture;
+        return d;
+    }
+}

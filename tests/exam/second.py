@@ -1,0 +1,20 @@
+"""A second invented company, for questions that were never used to improve anything. Usage: second.py <home folder>"""
+import os, sys, datetime
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from kit import word, pdf, text, sheet, at
+word("Documents/Contracts/Tenancy shop lot Jalan Mawar.docx","TENANCY AGREEMENT","Landlord: Puan Halimah binti Yusof","Tenant: Seri Cahaya Trading","Premises: 12G, Jalan Mawar 3, Shah Alam","Monthly rent: RM 3,150.00, payable on the 7th of each month.","The tenancy runs from 1 April 2025 to 31 March 2028.","Either side may end it with three months' written notice.")
+pdf("Documents/Contracts/Lift maintenance Schindra.pdf",["SERVICE AGREEMENT","Contractor: Schindra Lifts (M) Sdn Bhd","Yearly fee: RM 9,840.00","Response time for a stuck lift: 45 minutes"],["Term: two years from 15 August 2026","Emergency line: 03-5555 0142"])
+word("Documents/Quotes/Scaffolding Tan Brothers.docx","Tan Brothers Scaffold","Quotation TB-2217","Hire of tube scaffolding, 6 weeks","Total: RM 14,760.00","Deposit: 30 percent")
+word("Documents/Quotes/Scaffolding Wira Akses.docx","Wira Akses Enterprise","Sebut harga WA/88","Sewa perancah selama 6 minggu","Jumlah: RM 13,990.00","Deposit: 50 percent")
+word("Documents/Staff/Handbook 2026.docx","Staff handbook","Working hours are 9:00 to 18:00.","Every employee has 16 days of paid leave a year.","Overtime is paid at 1.5 times the normal rate.","A sick note is needed from the second day on.",table=[["Claim","Limit"],["Parking","RM 120 a month"],["Phone","RM 80 a month"]])
+sheet("Documents/Staff/Leave record.xlsx",Leave=[["Name","Taken","Left"],["Aisyah",9,7],["Kumar",16,0],["Mei Ling",4,12]])
+sheet("Documents/Money/Customers who owe.xlsx",Open=[["Customer","Invoice","RM","Due"],["Klinik Damai","SC-1041",2380,datetime.date(2026,12,5)],["Restoran Selera","SC-1047",915.5,datetime.date(2027,1,9)],["Bengkel Jaya","SC-1050",4420,datetime.date(2026,11,30)]])
+pdf("Documents/Money/Kereta insurans WXY 4182.pdf",["Sijil Insurans Motor","No. pendaftaran: WXY 4182","Syarikat: Takaful Contoh","Tarikh tamat: 14 Mac 2027","Premium: RM 1,286.40"])
+text("Documents/Notes/generator.txt","Generator service: call Mr Leong 012-555 0199, he comes on Saturdays.\nLast service at 1,250 hours. Next one at 1,500 hours.\n")
+text("Documents/Notes/ideas.txt","New sign for the shop front.\nAsk Mei Ling about the photo wall.\n")
+text("Documents/Projects/booking app/README.md","# Booking app\nVersion 2.7.1\nDatabase: PostgreSQL 17, name `booking`\nThe test server is at 10.0.0.15.\n")
+text("Desktop/shopping.txt","milk\nrice\neggs\nlight bulbs E27\n")
+text("Downloads/invoice Celcom Dec.txt","Celcom bill for December 2026\nTotal due: RM 268.00\nDue date: 27 December 2026\n")
+for m,h in (("Oct",[38,41]),("Nov",[40,44]),("Dec",[36,20])): text(f"Documents/Timesheets/{m}.csv","name,hours\n"+f"Aisyah,{h[0]}\nKumar,{h[1]}\n")
+now=datetime.datetime(2026,12,22,8,0).timestamp()
+for i,p in enumerate(["Downloads/invoice Celcom Dec.txt","Desktop/shopping.txt","Documents/Notes/ideas.txt"]): os.utime(at(p),(now-i*3600,)*2)

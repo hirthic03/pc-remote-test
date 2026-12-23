@@ -1,0 +1,60 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace PcRemote.Gateway;
+
+/// <summary>
+/// What was really done for a question, counted by code. After six single deletions and one refusal, the small model once told the owner that his whole folder was deleted.
+/// </summary>
+/// <param name="Cut">It ran out of steps, so there may be more to do.</param>
+/// <param name="Wanted">The question was handed to the tools that change something.</param>
+internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<string> Refused, bool Cut, bool Wanted)
+{
+    public static readonly Deeds None = new([], [], false, false);
+
+    /// <param name="lines">The conversation. Only what came after the newest question counts.</param>
+    public static Deeds Of(IReadOnlyList<ChatLine> lines, bool wanted)
+    {
+        var last = lines.Select((l, i) => (l, i)).LastOrDefault(x => x.l.Who == "you").i;
+        var (done, refused, cut) = (new List<string>(), new List<string>(), false);
+        foreach (var l in lines.Skip(last + 1).Where(l => l.Who == "did" && l.Data is not null))
+        {
+            if (JsonNode.Parse(l.Data!) is not JsonObject d) continue;
+            if (d["call"] is null) { cut |= d["tool"]?.GetValue<string>() == "answer"; continue; }
+            if (ToolBook.Find(d["tool"]?.GetValue<string>()) is not { } tool || tool.Level == 0 && tool.Name != "undo") continue;
+            var result = d["result"]?.GetValue<string>() ?? "";
+            (result.StartsWith("Not done", StringComparison.Ordinal) || result.StartsWith("It is not known", StringComparison.Ordinal) ? refused : done).Add(l.Text.Length > 200 ? l.Text[..200] + "…" : l.Text);
+        }
+        return new Deeds(done, refused, cut && done.Count + refused.Count > 0, wanted);
+    }
+
+    private bool Partly => Refused.Count > 0 || Cut;
+
+    /// <summary>Said to the model before it answers.</summary>
+    public string Hint => !Wanted && Done.Count + Refused.Count == 0 ? "" : Done.Count == 0 ? $" Nothing was changed on the PC for this message{(Refused.Count > 0 ? ": " + string.Join("; ", Refused.Take(4)) : "")}. Say so."
+        : $" This is all that was done: {string.Join("; ", Done.Take(12))}.{(Refused.Count > 0 ? $" This was not done: {string.Join("; ", Refused.Take(4))}." : "")}{(Cut ? " There were too many steps, so the work is not finished. Say that it is not finished." : "")}";
+
+    /// <summary>What an answer claims too much, said to the model. Null when it fits.</summary>
+    public string? Fault(string answer) => Claims(answer) is not { } much ? null
+        : Done.Count == 0 && Wanted ? "Nothing was changed on the PC, and your answer says that something was. Say that it was not done, and why."
+        : much && Done.Count > 0 && Partly ? $"Your answer says that everything was done. That is not true.{Hint}" : null;
+
+    /// <summary>Said to the owner in any case, when not all of it was done. It is counted and not written by the model.</summary>
+    public string? Told => Done.Count == 0 ? Wanted || Refused.Count > 0 ? "Nothing was changed on the PC." : null
+        : Partly ? $"{Done.Count} done, {(Refused.Count > 0 ? $"{Refused.Count} not done" : "")}{(Refused.Count > 0 && Cut ? ", and " : "")}{(Cut ? "not finished: that was the most for one message" : "")}." : null;
+
+    /// <returns>Null: it claims no deed. True: it claims that all of it was done.</returns>
+    private static bool? Claims(string answer)
+    {
+        bool? found = null;
+        foreach (var sentence in Sentence().Split(answer))
+            if (Claim().IsMatch(sentence) && !Negated().IsMatch(sentence)) found = found == true || Whole().IsMatch(sentence);
+        return found;
+    }
+
+    private const RegexOptions How = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+    [GeneratedRegex(@"(?<=[.!?])\s+|\n+|;\s")] private static partial Regex Sentence();
+    [GeneratedRegex(@"\b(has|have|is|are|was|were|been|successfully|now|i|i've|telah|berjaya|sudah|dah|saya)\b[^.]{0,60}\b(deleted|removed|moved|renamed|created|copied|written|saved|changed|updated|closed|opened|restarted|started|stopped|installed|clicked|typed|undone|restored|dipadam|dibuang|dipindahkan|dipindah|ditukar|dibuat|disalin|disimpan|ditulis|ditutup|dibuka|padam|pindahkan|tukar|simpan)\b|நீக்கப்பட்டது|உருவாக்கப்பட்டது|மாற்றப்பட்டது", How)] private static partial Regex Claim();
+    [GeneratedRegex(@"\b(not|no|nothing|cannot|could|unable|never|only|except|failed|refused|closed to|blocked|n't|tidak|tak|bukan|belum|gagal|hanya|kecuali)\b|n't\b|இல்லை|முடியவில்லை", How)] private static partial Regex Negated();
+    [GeneratedRegex(@"\b(all|whole|entire|everything|every|completely|semua|kesemua|semuanya|keseluruhan)\b|அனைத்து|எல்லா", How)] private static partial Regex Whole();
+}

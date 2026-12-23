@@ -1,0 +1,80 @@
+using System.Text.Json.Nodes;
+
+namespace PcRemote.Gateway;
+
+/// <param name="Line">What the owner reads in the chat.</param>
+/// <param name="Result">What the model reads.</param>
+public sealed record Outcome(string Line, string Result, int First, IReadOnlyList<string> Items, string? Undo, string? Picture = null);
+
+/// <summary>
+/// The only way from a wish to a deed, for the AI and for saved buttons alike:
+/// first the plan, then the judge, then the owner if the judge says so, then the log, and only then it happens.
+/// </summary>
+public sealed class Doer(IToolbox toolbox, Approvals approvals, Trust trust, Undoer undoer, ChainedLog log, Pictures? pictures = null)
+{
+    /// <param name="outside">The conversation holds text that others may have written.</param>
+    /// <param name="first">The number for the first thing in a list.</param>
+    /// <param name="room">How many letters the result may have.</param>
+    /// <param name="doubt">Numbers and dates it would write into a file, though they stand nowhere. Then the owner is asked in any case.</param>
+    public async Task<Outcome> DoAsync(TurnContext turn, ToolCall call, bool outside, int first, int room, CancellationToken stop, IReadOnlyList<string>? doubt = null)
+    {
+        turn.State(call.Say());
+        try
+        {
+            if (call.Tool.Name == "undo")
+            {
+                var last = undoer.Last(turn.Chat) ?? throw new RefusedException("Nothing was changed in this chat that could be undone.");
+                var result = await undoer.UndoAsync(turn.Chat, last.N, stop);
+                return new Outcome($"{call.Say()}: {result.TrimEnd('.')}", $"{last.Text}. {result}", 0, [], null);
+            }
+            if (call.Tool.Level == 0)
+            {
+                // No log, no action.
+                log.Write("look", call.Say());
+                var seen = await toolbox.RunAsync(call, first, room, stop);
+                return new Outcome($"{call.Say()}: {seen.Brief}", seen.Text, first, seen.Items, null);
+            }
+            return await ChangeAsync(turn, call, outside, doubt ?? [], stop);
+        }
+        catch (Exception e) when (e is PipeException or RefusedException) { return new Outcome($"{call.Say()}: {e.Message}", "Not done. " + e.Message + (e.Message.Contains("closed to the AI", StringComparison.Ordinal) ? " This is final, and there is no other way to it. Use answer now, and tell him that it is closed to you." : ""), 0, [], null); }
+    }
+
+    private async Task<Outcome> ChangeAsync(TurnContext turn, ToolCall call, bool outside, IReadOnlyList<string> doubt, CancellationToken stop)
+    {
+        var name = call.Tool.Name;
+        var (say, why) = Judge.On(call.Tool, new Facts(outside, trust.Uses(name)));
+        if (say == Say.Never) throw new RefusedException(why);
+        if (say == Say.Go && doubt.Count > 0) (say, why) = (Say.Tap, "This can be undone. It asks because of the numbers below.");
+        var plan = await toolbox.PlanAsync(call, stop);
+        JsonObject? proof = null;
+        // An administrator helper that asks for no signature would be a fault, so it counts as a no.
+        if (say == Say.Passkey && plan.Sign is null) throw new RefusedException("The administrator helper did not ask for a signature, so nothing was done.");
+        if (say != Say.Go)
+        {
+            turn.State(say == Say.Tap ? "Waiting for your tap" : "Waiting for your face or finger");
+            (var yes, proof) = await approvals.AskAsync(turn, call.Say(), plan.Lines, why, stop, plan.Id, say == Say.Passkey ? plan.Sign : null, doubt);
+            if (yes is not true) return new Outcome($"{call.Say()}: {(yes is null ? "you did not answer" : "you said no")}", "Not done. The owner said no. Do not try it in another way. Use answer now.", 0, [], null);
+            turn.State(call.Say());
+        }
+        var whole = string.Join(" / ", plan.Lines.Take(20)).ReplaceLineEndings(" ");
+        log.Write("change", whole.Length > 900 ? whole[..900] + "…" : whole);
+        Carried done;
+        try { done = await toolbox.CarryOutAsync(call, plan, proof, stop); }
+        catch (PipeException e) when (call.Tool.Where == "hands" && e.Begun)
+        {
+            // The helper was ended while it worked. Whether it was done must not stay a riddle.
+            turn.State("Looking what became of it");
+            var (line, told, undo) = await toolbox.FateAsync(plan.Id) switch
+            {
+                "done" => ("done, although the helper was ended right after it", "Done.", plan.Id),
+                "back" => ("cut off, and everything was put back as it was", "Not done. The helper was ended in the middle, and everything was put back as it was.", null),
+                "part" => ("cut off, and not everything could be put back", "Not done as planned. The helper was ended in the middle, and not everything could be put back. Tell him to look at it.", plan.Id),
+                _ => ("cut off, and it is not known whether it was done", "It is not known whether this was done, because the helper was ended in the middle. Do not do it again. Tell him to look.", (string?)null),
+            };
+            log.Write("change", $"{call.Say()}: {line}");
+            return new Outcome($"{call.Say()}: {line}", told, 0, [], undo);
+        }
+        if (say == Say.Tap) trust.Good(name);
+        return new Outcome($"{call.Say()}: {done.Brief}", done.Text, 0, [], done.Undo, done.Picture is { } p ? pictures?.Keep(p) : null);
+    }
+}

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- WinExe: no black window appears at sign-in. -->
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>PcRemote.Eyes</AssemblyName>
+    <RootNamespace>PcRemote.Eyes</RootNamespace>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Core/Core.csproj" />
+    <EmbeddedResource Include="../../web/public/icon-192.png" LogicalName="icon.png" />
+  </ItemGroup>
+</Project>

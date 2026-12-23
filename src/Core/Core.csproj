@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>PcRemote.Core</AssemblyName>
+    <RootNamespace>PcRemote.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="PcRemote.Gateway.Tests" />
+  </ItemGroup>
+</Project>
