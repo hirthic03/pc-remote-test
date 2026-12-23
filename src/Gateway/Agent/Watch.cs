@@ -289,6 +289,43 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
     /// <summary>The things among those that were found which carry one of his numbers and the word he used for them.</summary>
     private List<string> Meant(IEnumerable<string> known) => [.. known.Select(Leaf).Distinct(StringComparer.OrdinalIgnoreCase).Where(k => !Spared(k) && _numbered.Any(n => k.Contains(n.Noun, StringComparison.OrdinalIgnoreCase) && NumbersIn(k).Intersect(n.Numbers).Any()))];
 
+    /// <summary>"All reports except the newest five": the AI took the thirtieth along again and again, was told no each time, and at last nothing was done at all. What he wants to keep is left out by code, and the rest goes on.</summary>
+    public (ToolCall Call, string Told)? Without(ToolCall call)
+    {
+        if (call.Tool.Name is not ("delete_items" or "move_items" or "copy_items") || call.Args["items"] is not JsonArray { Count: > 1 } all) return null;
+        var spared = all.Select(i => i!.ToString()).Where(SparedAt).ToList();
+        if (spared.Count == 0 || spared.Count == all.Count) return null;
+        var args = (JsonObject)call.Args.DeepClone();
+        args["items"] = new JsonArray([.. all.Where(i => !spared.Contains(i!.ToString())).Select(i => i!.DeepClone())]);
+        return (call with { Args = args }, $"He wants to keep {string.Join(", ", spared.Take(20).Select(p => $"\"{Leaf(p)}\""))}, so that was left out. Do not try it again.");
+    }
+
+    /// <summary>
+    /// "Delete all weekly reports": the search had shown twelve of thirty, and with those the AI was content. What is called the same and lies in the same folder belongs to it.
+    /// Only for a plain "all". "All reports that speak of a crane" is for the AI to judge.
+    /// </summary>
+    /// <returns>What is still there, and a folder that nobody has looked into as a whole.</returns>
+    private (List<string> Left, string? Unseen) Others(IReadOnlyList<ChatLine> now, IReadOnlyCollection<string> known)
+    {
+        var free = KeepOut().Replace(Orders.Mask(order), " ");
+        if ((_asked & (Wish.Delete | Wish.Move | Wish.Copy)) == 0 || _numbered.Count > 0 || Names(order).Any(n => Path.HasExtension(n) && !Spared(n)) || Only().IsMatch(free) || Choice().IsMatch(free)) return ([], null);
+        static string Even(string p) => p.Replace('\\', '/').TrimEnd('/');
+        static string Folder(string p) => Even(p) is var e && e.LastIndexOf('/') is > 0 and var i ? e[..i] : "";
+        var data = now.Where(l => l.Data is not null).Select(l => JsonNode.Parse(l.Data!) as JsonObject).OfType<JsonObject>().ToList();
+        var touched = data.Where(d => d["tool"]?.GetValue<string>() is "delete_items" or "move_items" or "copy_items" && d["result"]?.GetValue<string>().StartsWith("Not done", StringComparison.Ordinal) == false)
+            .SelectMany(d => d["call"]?["items"] switch { JsonArray l => l.Select(i => i!.ToString()), null => [], var one => [one.ToString()] }).Select(Even).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (touched.Count == 0) return ([], null);
+        var kinds = AllOf().Matches(free).SelectMany(m => m.Groups["w"].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Select(w => w.Trim(',', '.', '!', ';', ':')).Where(w => w.Length > 2).ToList();
+        var any = kinds.Any(w => AnyFile().IsMatch(w)) || Total().IsMatch(free);
+        var kind = kinds.Where(w => !AnyFile().IsMatch(w) && !AgentPrompts.IsSmallWord(w) && touched.Any(t => Fits(Leaf(t), [w]))).ToList();
+        if (!any && kind.Count == 0) return ([], null);
+        var folders = touched.Select(Folder).Where(f => f.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var left = known.Where(k => folders.Contains(Folder(k)) && !touched.Contains(Even(k)) && Path.HasExtension(k) && !SparedAt(k) && (kind.Count == 0 || Fits(Leaf(k), kind))).Select(Leaf).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        // The whole folder was listed, or it was not.
+        var unseen = folders.FirstOrDefault(f => !data.Any(d => d["tool"]?.GetValue<string>() == "list_folder" && d["items"] is JsonArray i && i.Any(p => Folder(p!.ToString()).Equals(f, StringComparison.OrdinalIgnoreCase))));
+        return (left, unseen);
+    }
+
     /// <summary>
     /// Asked to delete the reports 28, 29 and 30, the small model once took the entries with these numbers out of its own list. Those were the reports 1 to 3.
     /// Whoever calls things by number gets those with that number in their name, and what he wants to keep is never touched.
@@ -384,13 +421,14 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
         if (good.Count == 0 && !deeds.All(d => d["result"]?.GetValue<string>() is { } r && Astray().IsMatch(r))) return null;
         if (good.Count == 0) return $"Nothing was done yet, and he asked for this: \"{Cut(order)}\" Do it now with these tools. Only if it really cannot be done, use answer and say why.";
         var left = Left(now, known);
+        if (left.Count == 0 && Others(now, known).Unseen is { } folder) return $"He said all of them. Look with list_folder into \"{folder}\" whether there are more, and do the same with those.";
         return left.Count == 0 ? null : $"Not done yet: {string.Join(", ", left.Take(20).Select(l => $"\"{l}\""))}. He named that too. Do it now, or use answer and say why not.";
     }
 
     /// <summary>Every file that he named, by its name or its number, and that is there, must have been touched. What he wants to keep does not count, and neither does a choice such as "delete the older one".</summary>
     public List<string> Left(IReadOnlyList<ChatLine> now, IReadOnlyCollection<string> known)
     {
-        if ((_asked & (Wish.Delete | Wish.Move | Wish.Copy | Wish.Open)) == 0 || Choice().IsMatch(Orders.Mask(order))) return [];
+        if ((_asked & (Wish.Delete | Wish.Move | Wish.Copy | Wish.Open)) == 0 || Choice().IsMatch(KeepOut().Replace(Orders.Mask(order), " "))) return [];
         var deeds = now.Where(l => l.Data is not null).Select(l => JsonNode.Parse(l.Data!) as JsonObject).OfType<JsonObject>()
             .Where(d => d["call"] is not null && ToolBook.Find(d["tool"]?.GetValue<string>()) is { Level: > 0 } or { Name: "undo" } && d["result"]?.GetValue<string>().StartsWith("Not done", StringComparison.Ordinal) == false).ToList();
         var touched = string.Join('\n', deeds.Select(d => d["call"]!.ToJsonString() + d["result"])).ToUpperInvariant();
@@ -403,8 +441,14 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
             if (!n.Numbers.Any(done.Contains)) continue;
             left.AddRange(n.Numbers.Except(_kept.Numbers).Where(x => !done.Contains(x) && !_kept.Names.Any(k => NumbersIn(k).Contains(x)) && !left.Any(l => NumbersIn(l).Contains(x))).Take(50).Select(x => $"{n.Noun} {x}"));
         }
-        return [.. left.Distinct(StringComparer.OrdinalIgnoreCase)];
+        return [.. left.Concat(Others(now, known).Left).Distinct(StringComparer.OrdinalIgnoreCase)];
     }
+    /// <summary>"All weekly reports", "every offer", "semua laporan": the words behind it say what.</summary>
+    [GeneratedRegex(@"\b(?:all|every|each|semua|kesemua|setiap|segala)\s+(?:(?:of|the|my|our|these|those|fail)\s+)*(?<w>\p{L}+(?:\s+(?!(?:in|from|to|into|on|at|and|then|of|dalam|dari|daripada|ke|dan)\b)\p{L}+){0,2})", How)] private static partial Regex AllOf();
+    [GeneratedRegex(@"\b(?:everything|semuanya|kesemuanya)\b", How)] private static partial Regex Total();
+    [GeneratedRegex(@"^(?:files?|documents?|things?|items?|stuff|papers?|fail|dokumen|benda|contents?)$", How)] private static partial Regex AnyFile();
+    /// <summary>Words behind which a condition stands. Then not every one of them is meant.</summary>
+    [GeneratedRegex(@"\b(?:that|which|who|whose|where|old|older|newer|before|after|since|until|with|without|containing|contain|about|mention\w*|larger|bigger|smaller|over|under|if|whenever|last|this|empty|duplicate\w*|same|similar|yang|lama|lebih|sebelum|selepas|jika|kalau)\b", How)] private static partial Regex Only();
     private static string JsonText(string s) => JsonValue.Create(s).ToJsonString().Trim('"').ToUpperInvariant();
 
     /// <summary>Names he wrote himself: with an ending such as .docx, or in quotes.</summary>

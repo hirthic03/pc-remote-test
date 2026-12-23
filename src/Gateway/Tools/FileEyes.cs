@@ -176,7 +176,7 @@ public sealed class FileEyes(PathRules rules, Func<string, CancellationToken, Ta
         }, stop);
         var list = found.DistinctBy(f => f.FullName).OrderByDescending(f => f.LastWriteTimeUtc).ToList();
         if (list.Count == 0 && folder is null && some.Count > 0)
-            return Rows([.. some.DistinctBy(f => f.File.FullName).OrderByDescending(f => f.Count).ThenByDescending(f => f.File.LastWriteTimeUtc).Take(12).Select(f => f.File)], new StringBuilder("No name has all these words. These have some of them, the best first:\n"), first, room, $"some of the words in {Math.Min(12, some.Count)} names");
+            return Rows([.. some.DistinctBy(f => f.File.FullName).OrderByDescending(f => f.Count).ThenByDescending(f => f.File.LastWriteTimeUtc).Take(12).Select(f => f.File)], new StringBuilder($"No name has all these words. {(some.Count > 12 ? $"{some.Count} have some of them, and these are only the first 12. Search with fewer words, or use list_folder, to see all" : "These have some of them")}, the best first:\n"), first, room, $"some of the words in {Math.Min(12, some.Count)} names");
         if (list.Count == 0) return new Seen($"Nothing has \"{string.Join(' ', need)}\" in its name{(folder is null ? "" : " there")}.{Part(whole)} Try fewer or other words, or find_text to look inside files.{Shut(string.Join(' ', need))}", [], "nothing found");
         var text = new StringBuilder($"{list.Count} found, newest first.{Part(whole)}\n");
         return Rows(list, text, first, room, $"{list.Count} found");

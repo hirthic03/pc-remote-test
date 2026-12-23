@@ -50,6 +50,9 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
         Restore(Doer(Tidy(turn.Answer.ToString())));
         var proof = Look();
         if (proof.Missing.Count > 0) { proof = await MendAsync(proof, stop); Restore(Doer(Tidy(turn.Answer.ToString()))); }
+        // Told twice and still untrue: then those sentences go.
+        var untrue = found.Deeds.Honest(turn.Answer.ToString()) is var honest && honest != turn.Answer.ToString();
+        if (untrue) { Restore(honest); proof = Look(); }
         var said = proof.ToJson();
         foreach (var own in new[] { found.Order?.Text, found.Sum }.OfType<string>().Where(t => proof.Lines.All(l => l.Text != t))) said["lines"]!.AsArray().Add(new JsonObject { ["from"] = Proof.WorkedOut, ["text"] = own });
         // It was told twice and still says something else. Then the owner has to know.
@@ -57,8 +60,8 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
         else if (Roles.Fault(his, turn.Answer.ToString()) is not null) said["told"] = Roles.Told;
         if (found.Deeds.Told is { } deeds) said["deeds"] = deeds;
         // It insists on a deed that nobody did.
-        else if (found.Deeds.Asked && found.Deeds.Boasts(turn.Answer.ToString())) said["deeds"] = "Nothing was changed on the PC.";
-        else if (found.Deeds.Wanted && found.Deeds.False(turn.Answer.ToString()) is { } lie) said["deeds"] = $"Nothing was {lie}. This is all that was done: {string.Join("; ", found.Deeds.Done.Take(8))}.";
+        else if (untrue && found.Deeds.Done.Count == 0) said["deeds"] = "Nothing was changed on the PC.";
+        else if (untrue) said["deeds"] = $"This is all that was done: {string.Join("; ", found.Deeds.Done.Take(8))}.";
         if ((Unread() ?? Unseen()) is { } part) said["part"] = part;
         if (Invented() is { Count: > 0 } wrote) said["wrote"] = new JsonArray([.. wrote.Select(w => (JsonNode)w)]);
         turn.Proof = said;

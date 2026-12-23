@@ -19,6 +19,9 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
     /// <summary>The answer says that something was done, and nothing was.</summary>
     public bool Boasts(string answer) => Done.Count == 0 && Claims(answer) is not null;
 
+    /// <summary>Said to the AI when it has used up its steps. Every other word to it is no sign that the work is unfinished.</summary>
+    public const string Enough = "That is enough. No more actions for this question.";
+
     /// <param name="lines">The conversation. Only what came after the newest question counts.</param>
     public static Deeds Of(IReadOnlyList<ChatLine> lines, bool wanted)
     {
@@ -27,7 +30,7 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
         foreach (var l in lines.Skip(last + 1).Where(l => l.Who == "did" && l.Data is not null))
         {
             if (JsonNode.Parse(l.Data!) is not JsonObject d) continue;
-            if (d["call"] is null) { cut |= d["tool"]?.GetValue<string>() == "answer"; continue; }
+            if (d["call"] is null) { cut |= d["result"]?.GetValue<string>().Contains(Enough, StringComparison.Ordinal) == true; continue; }
             if (ToolBook.Find(d["tool"]?.GetValue<string>()) is not { } tool || tool.Level == 0 && tool.Name != "undo") continue;
             var result = d["result"]?.GetValue<string>() ?? "";
             (result.StartsWith("Not done", StringComparison.Ordinal) || result.StartsWith("It is not known", StringComparison.Ordinal) ? refused : done).Add(l.Text.Length > 200 ? l.Text[..200] + "…" : l.Text);
@@ -46,6 +49,15 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
         : Done.Count == 0 && (Wanted || Asked) ? "Nothing was changed on the PC, and your answer says that something was. Say that it was not done, and why."
         : Wanted && False(answer) is { } lie ? $"Your answer says that something was {lie}. That is not true.{Hint}"
         : much && Done.Count > 0 && Partly ? $"Your answer says that everything was done. That is not true.{Hint}" : null;
+
+    /// <summary>The answer without the sentences that say something was done which was not. The small model was told so and wrote it once more: "I have deleted them all. Nothing was changed."</summary>
+    public string Honest(string answer)
+    {
+        if (Done.Count == 0 ? !(Wanted || Asked) || !Boasts(answer) : !Wanted || False(answer) is null) return answer;
+        bool Lie(string s) => Done.Count == 0 ? Claim().IsMatch(s) && !Negated().IsMatch(s) : False(s) is not null;
+        var kept = string.Join('\n', answer.Split('\n').Select(l => string.Join(' ', Sentence().Split(l).Where(s => !Lie(s))))).Trim();
+        return kept.Any(char.IsLetter) ? kept : Done.Count == 0 ? "That was not done." : $"This is what was done: {string.Join("; ", Done.Take(8))}.";
+    }
 
     /// <summary>A kind of deed that the answer claims and that nobody did, such as "deleted" when only something was copied.</summary>
     public string? False(string answer)

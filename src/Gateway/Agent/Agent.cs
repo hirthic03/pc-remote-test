@@ -209,7 +209,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         private readonly Dictionary<int, string> _items = Items(lines);
         private readonly HashSet<string> _done = [];
         private readonly Watch _watch = new(lines[^1].Text, limits, [.. lines.SkipLast(1)], trouble);
-        private bool _reminded;
+        private readonly HashSet<string> _reminded = new(StringComparer.Ordinal);
         // Not only names, but words that others may have written.
         private bool _read = lines.Any(l => l.Data is not null && JsonNode.Parse(l.Data) is JsonObject d && d["tool"]?.GetValue<string>() is "read_file" or "find_text" or "read_window" or "run_script");
         // What was read earlier in this chat still stands in front of the model.
@@ -238,15 +238,15 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         {
             for (var step = 0; ; step++)
             {
-                if (step >= (turn.OnMain ? 12 : 8)) { Note("answer", [], "That is enough. No more actions for this question."); break; }
+                if (step >= (turn.OnMain ? 12 : 8)) { Note("answer", [], Deeds.Enough); break; }
                 turn.State(step == 0 ? "Thinking about the first step" : "Thinking about the next step");
                 var said = await agent.AskAsync(turn, Words, b => Rest(b, null), Shape(), 3000, stop);
                 var tool = said["tool"]?.GetValue<string>();
                 if (tool == "answer")
                 {
                     if (await LookAgainAsync(stop)) continue;
-                    // It wants to stop although something he asked for is still missing. It is told so once.
-                    if (!_reminded && !_onlyLooks && _watch.Missing(_lines.Skip(lines.Count).ToList(), _items.Values) is { } missing) { _reminded = true; Note("answer", [], missing); continue; }
+                    // It wants to stop although something he asked for is still missing. It is told so, and never twice the same.
+                    if (_reminded.Count < 3 && !_onlyLooks && _watch.Missing(_lines.Skip(lines.Count).ToList(), _items.Values) is { } missing && _reminded.Add(missing)) { Note("answer", [], missing); continue; }
                     break;
                 }
                 // Handed over to the other tools, at most twice, so that a question cannot be passed round for ever.
@@ -349,6 +349,8 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             var first = _items.Count == 0 ? 1 : _items.Keys.Max() + 1;
             // What it is about to write is compared before the owner is asked, so that he sees at the card what stands nowhere.
             var doubt = Checker.Invented(Checker.Written(name, call.Args), _lines, agent.Time);
+            var fewer = _watch.Without(call);
+            if (fewer is { } less) call = less.Call;
             var verdict = _watch.On(call, _items.Values, _read, AimOf(call));
             if (verdict.Say == May.No)
             {
@@ -372,7 +374,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             _read |= call.Tool.Outside && name is not ("list_folder" or "find_files" or "list_programs" or "list_services" or "list_windows");
             if (name is "find_text" or "find_files" && (call.Text("folder") is null || o.Result.StartsWith("No", StringComparison.Ordinal))) _everywhere.Add($"{name} {call.Text("words")}");
             var data = Data(args, call.Args, name!, o);
-            if (Unsearched(call, _searched, Question, nothing: o.Items.Count == 0) is { } hint) data["hint"] = hint;
+            if ((fewer?.Told ?? Unsearched(call, _searched, Question, nothing: o.Items.Count == 0)) is { } hint) data["hint"] = hint;
             _lines.Add(new ChatLine(0, "did", o.Line, default, null, data.ToJsonString()));
             turn.Did(o.Line, data);
         }

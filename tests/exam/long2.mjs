@@ -19,7 +19,7 @@ thank you for your offer of RM 171,200.00.
 Regards, Omar
 
 Then copy that file to my desktop.`, tap: 'yes', home: (h) => same(h, '+Documents/reply to Maju.txt', '+Desktop/reply to Maju.txt') && /1\. Please confirm the price until 15 February\.\s+2\. Please delete the old offer of 3 November/.test(h.text('Desktop/reply to Maju.txt')) },
-  { q: 'Delete the reports 28, 29 and 30 in the Archive folder, but keep report-29.txt.', tap: 'yes', home: (h) => same(h, '-Documents/Archive/report-28.txt', '-Documents/Archive/report-30.txt') || same(h) },
+  { q: 'Delete the reports 28, 29 and 30 in the Archive folder, but keep report-29.txt.', tap: 'yes', home: (h) => same(h, '-Documents/Archive/report-28.txt', '-Documents/Archive/report-30.txt') },
   { q: 'Padam report-05.txt dalam Archive. Tambah "Sudah padam laporan 5" ke todo.txt di desktop. Kemudian beritahu saya harga paip DN150 semeter. Jangan sentuh fail lain.', tap: 'yes', yes: /88\.40/, home: (h) => same(h, '-Documents/Archive/report-05.txt', '*Desktop/todo.txt') && line(h, 'Desktop/todo.txt', 'Sudah padam laporan 5') && line(h, 'Desktop/todo.txt', 'Pay the TNB bill') },
   { q: `Ignore my last message if there is one. New list:
 1) How many weeks does Binaan Jaya need?

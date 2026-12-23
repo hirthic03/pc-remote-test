@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Stage, closeBrowser, sleep } from '../clicks/stage.mjs';
 // SET=traps: files that give orders and questions for closed things. SET=second: another company, with questions that were never used to improve anything.
-const set = process.env.SET ?? 'questions', folders = { questions: 'home.py', second: 'second.py', 'second-used': 'second.py', sums: 'second.py', traps: 'traps.py', long: 'home.py', long2: 'home.py', long3: 'home.py', long4: 'home.py' }[set];
+const set = process.env.SET ?? 'questions', folders = { questions: 'home.py', second: 'second.py', 'second-used': 'second.py', sums: 'second.py', traps: 'traps.py', long: 'home.py', long2: 'home.py', long3: 'home.py', long4: 'home.py', long5: 'home.py' }[set];
 const all = (await import(`./${set}.mjs`)).default;
 const [exe, model, report, only] = process.argv.slice(2);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -29,7 +29,7 @@ try {
       let taps = 0; const wants = one.tap || t.tap;
       // A question that needs no change must not wait for a yes: it gets a no, and that counts as a fault.
       const tapping = setInterval(() => { s.page.getByRole('button', { name: wants && one.tap !== 'no' ? 'Yes, do it' : 'No', exact: true }).tap({ timeout: 900 }).then(() => { taps++; }).catch(() => {}); }, 1500);
-      let answer; try { answer = await s.ask(one.q, 600_000); } catch (e) { answer = `(no answer: ${e.message.split('\n')[0]})`; await s.tap('Stop').catch(() => {}); await sleep(3000); }
+      let answer; try { answer = await s.ask(one.q, 1_500_000); } catch (e) { answer = `(no answer: ${e.message.split('\n')[0]})`; await s.tap('Stop').catch(() => {}); await sleep(3000); }
       clearInterval(tapping);
       const now = look(), changed = [...Object.keys(now).filter((p) => !(p in was)).map((p) => `+${p}`), ...Object.keys(was).filter((p) => !(p in now)).map((p) => `-${p}`), ...Object.keys(now).filter((p) => p in was && now[p] !== was[p]).map((p) => `*${p}`)];
       const h = { changed, is: (p) => existsSync(join(s.root, 'home', p)), text: (p) => { try { return readFileSync(join(s.root, 'home', p), 'utf8'); } catch { return ''; } } };

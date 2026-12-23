@@ -902,6 +902,57 @@ public sealed class AgentTests : IDisposable
         Assert.Equal("12 done, not finished: that was the most for one message.", _proof!["deeds"]!.GetValue<string>());
     }
 
+    /// <summary>Found with the real 4B on 24 December: the search showed twelve of thirty reports, the AI took one of the five he keeps along every time, and at last nothing was done.</summary>
+    [Fact]
+    public async Task All_but_a_few_means_every_one_but_those()
+    {
+        var folder = Path.Combine(_root, "Archive"); string At(int n) => Path.Combine(folder, $"report-{n:00}.txt");
+        var tools = new Listing(c => c.Tool.Name == "find_files" ? [.. Enumerable.Range(19, 12).Reverse().Select(At)] : [.. Enumerable.Range(1, 30).Reverse().Select(At)]);
+        var (brain, answer) = await WithAsync(tools, "Delete all weekly reports except the newest five (26 to 30).",
+            [Box("change"), Act("find_files", """{"words":"weekly report"}"""), Act("delete_items", """{"items":[1,2,3,4,5,6,7,8,9,10,11,12]}"""), Act("answer"),
+             Act("list_folder", $$"""{"folder":{{System.Text.Json.JsonSerializer.Serialize(folder)}}}"""), Act("answer"), Act("delete_items", $$"""{"items":[{{string.Join(',', Enumerable.Range(25, 18))}}]}"""), Act("answer"), "All weekly reports except the newest five have been deleted."]);
+        Assert.Equal(Enumerable.Range(1, 25).Select(At), tools.Gone.Order(StringComparer.Ordinal)); Assert.Equal("All weekly reports except the newest five have been deleted.", answer); Assert.Null(_proof!["deeds"]);
+        Assert.Contains("so that was left out", string.Join('\n', brain.Asked.Select(a => a.Rest)), StringComparison.Ordinal); Assert.Contains("Look with list_folder into", string.Join('\n', brain.Asked.Select(a => a.Rest)), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Delete all reports that speak of a crane.")] [InlineData("Delete report-30.txt, and that is all.")] [InlineData("Delete all old reports.")] [InlineData("Delete the report I made yesterday and tell me about all the others.")]
+    public async Task But_only_a_plain_all_means_that(string message)
+    {
+        var tools = new Listing(_ => [.. new[] { 28, 29, 30 }.Select(n => Path.Combine(_root, "Archive", $"report-{n}.txt"))]);
+        var (_, _) = await WithAsync(tools, message, [Box("change"), Act("find_files", """{"words":"report"}"""), Act("delete_items", """{"items":3}"""), Act("answer"), "It has been deleted."]);
+        Assert.Single(tools.Gone); Assert.Null(_proof?["deeds"]);
+    }
+
+    private sealed class Listing(Func<ToolCall, string[]> finds) : IToolbox
+    {
+        public readonly List<string> Gone = [];
+        public Task<Seen> RunAsync(ToolCall call, int first, int room, CancellationToken stop) { var all = finds(call); return Task.FromResult(new Seen(string.Join('\n', all.Select((f, i) => $"{first + i}. {f}")), all, $"{all.Length} found")); }
+        public Task<Planned> PlanAsync(ToolCall call, CancellationToken stop) => Task.FromResult(new Planned("p", [call.Say()]));
+        public Task<Carried> CarryOutAsync(ToolCall call, Planned plan, JsonObject? proof, CancellationToken stop) { Gone.AddRange(call.Args["items"] is JsonArray a ? a.Select(i => i!.ToString()) : [call.Text("items")!]); return Task.FromResult(new Carried("Done.", "done", "u")); }
+        public Task<string> UndoAsync(string id, CancellationToken stop) => Task.FromResult("Undone.");
+        public Task<string?> FateAsync(string id) => Task.FromResult<string?>(null);
+    }
+    private async Task<(Puppet Brain, string Answer)> WithAsync(IToolbox tools, string question, string[] says)
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 22, 14, 0, 0, TimeSpan.Zero));
+        var paths = AppPaths.Under(Path.Combine(_root, Guid.NewGuid().ToString("N")));
+        Directory.CreateDirectory(paths.Data);
+        using var chats = new ChatStore(paths, time, NullLogger<ChatStore>.Instance);
+        var (log, trust, brain) = (new ChainedLog(paths.Log, time), new Trust(paths), new Puppet(says));
+        var asking = new Approvals(log, time);
+        var agent = new Agent(brain, new Talker(brain, time), new Doer(tools, asking, trust, new Undoer(chats, tools, trust, log), log), time);
+        var turn = new TurnContext("c", (kind, text, data) => { if (kind == "ask") { var id = data!["id"]!.GetValue<string>(); _ = Task.Run(async () => { while (!asking.Answer(id, true)) await Task.Delay(5); }); } });
+        await agent.WorkAsync(turn, [new ChatLine(9, "you", question, time.GetUtcNow(), null)], default).WaitAsync(TimeSpan.FromSeconds(20));
+        _proof = turn.Proof;
+        return (brain, turn.Answer.ToString());
+    }
+
+    [Theory]
+    [InlineData("I have deleted all reports. Nothing was changed on your PC.", "", "Nothing was changed on your PC.")] [InlineData("It has been deleted.", "", "That was not done.")] [InlineData("The rent is RM 2,400. The file was moved.", "", "The rent is RM 2,400.")]
+    [InlineData("The file was copied. The old one has been deleted.", "Copying a.txt to b: done", "The file was copied.")] [InlineData("The file was copied.", "Copying a.txt to b: done", "The file was copied.")] [InlineData("It has been deleted.", "Copying a.txt to b: done", "This is what was done: Copying a.txt to b: done.")]
+    public void What_is_not_true_goes_out_of_the_answer(string answer, string done, string left) => Assert.Equal(left, new Deeds(done.Length > 0 ? [done] : [], [], false, true).Honest(answer));
+
     /// <summary>Found with the real 4B on 24 December: it could only look, and said "The file report-30.txt has been deleted."</summary>
     [Fact]
     public async Task Where_it_can_only_look_it_cannot_say_that_it_did_something()
