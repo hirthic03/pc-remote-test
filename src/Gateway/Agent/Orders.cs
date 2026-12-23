@@ -70,13 +70,15 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
     /// <summary>"Find the lease and tell me when it ends" is one thing, and so is "find the old drafts and delete them". And a greeting before the first order is none.</summary>
     /// <summary>"Please sort these out one after the other, and only these:" But "Sort these files by date:" is a wish.</summary>
     [GeneratedRegex(@"(?:^|[.!?\n]\s*)(?:(?:please|can you|could you|now|so|then|i (?:need|want) you to|kindly|just|and|help me(?: to)?|let['’]?s)\s+)*(?:do|sort|handle|take care of|work (?:through|on)|go through|complete|finish|get|help(?: me)? with|run through|carry out|tackle|deal with)\s+(?:(?:all|each|every one)\s+)?(?:of\s+)?(?:these|the following|those|this list|my list|the list|them)(?:\s+(?:things|tasks|jobs|items|points|steps|chores|to-?dos?))?(?:\s+(?:out|done|off))?(?<more>(?![^:\n]*\b(?:files?|folders?|photos?|pictures|documents?|docs|pdfs?|invoices|bills|offers|by (?:date|name|size|type)|into|in my|on my)\b)[^.:\n]{0,70}):\s*$", How)] private static partial Regex SortThese();
+    /// <summary>"New list:", "Here is my list for today:". But "List the files in Documents:" is a wish.</summary>
+    [GeneratedRegex(@"^\s*(?:(?:here(?:['’]s| is)|this is|now|ok(?:ay)?|so|ini)[\s,]+)*(?:(?:a|my|the|this|next|new|other|second|short|long|to-?do|today['’]?s)\s+)*(?:list|senarai(?: baru)?)(?:\s+(?:for|of|untuk)\s+\p{L}+(?:\s+\p{L}+)?)?\s*:\s*$", How)] private static partial Regex ListHead();
     [GeneratedRegex(@"^\s*(?:(?:tolong|sila|kemudian|lepas itu|boleh)\s+)*(?:buat|buatkan|selesaikan)\s+(?:semua\s+)?(?:perkara|tugasan|kerja|benda|yang)?\s*(?:ini|berikut|di bawah)\s*(?:ya|untuk saya|sekarang)?\s*:?\s*$", How)] private static partial Regex DoThese();
     private static string Join(List<(string Text, bool Listed)> parts)
     {
         var context = "";
         // "Do these things for me please:" is a heading above the list and nothing to do. Given to an AI as a wish of its own, it would mean everything and anything.
         if (parts.Count > 1 && !parts[0].Listed && SortThese().Match(parts[0].Text) is { Success: true, Index: > 0 } cut) context = parts[0].Text[..cut.Index].Trim(' ', '.') + ".";
-        if (parts.Count > 1) parts.RemoveAll(p => p.Text.TrimEnd().EndsWith(':') && (Heading().IsMatch(p.Text.TrimEnd().TrimEnd(':')) || SortThese().IsMatch(p.Text)) && ((Wishes.Of(p.Text) & ~Wish.Talk) == 0 || DoThese().IsMatch(p.Text) || SortThese().Match(p.Text) is { Success: true } m && (Wishes.Of(m.Groups["more"].Value) & ~Wish.Talk) == 0));
+        if (parts.Count > 1) parts.RemoveAll(p => ListHead().IsMatch(p.Text) || p.Text.TrimEnd().EndsWith(':') && (Heading().IsMatch(p.Text.TrimEnd().TrimEnd(':')) || SortThese().IsMatch(p.Text)) && ((Wishes.Of(p.Text) & ~Wish.Talk) == 0 || DoThese().IsMatch(p.Text) || SortThese().Match(p.Text) is { Success: true } m && (Wishes.Of(m.Groups["more"].Value) & ~Wish.Talk) == 0));
         if (parts.Count > 1 && !Asks(parts[0].Text)) { if (!Heading().IsMatch(parts[0].Text.TrimEnd(':', ' ')) && !Polite().IsMatch(parts[0].Text)) context = $"{context} {parts[0].Text}".Trim(); parts.RemoveAt(0); }
         for (var i = 0; i + 1 < parts.Count; i++)
         {
@@ -97,7 +99,7 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
     private static bool Asks(string s) => s.Contains('?', StringComparison.Ordinal) || Wishes.Of(s) != Wish.None || Question().IsMatch(s);
 
     /// <summary>"Leave all the others alone": only what he named, and nothing more.</summary>
-    [GeneratedRegex(@"^(?:(?:and|but|please|just|tapi)\s+)*(?:(?:leave|keep)\s+(?:all\s+)?(?:of\s+)?(?:(?:the|my|any)\s+)?(?:others?|rest|other\s+\p{L}+|everything else|anything else)\s*(?:alone|as\s+(?:they|it)\s+(?:are|is)|untouched|there|where\s+(?:they|it)\s+(?:are|is))?|(?:and\s+)?nothing (?:else|more)|only (?:that|these|those|this)|(?:and )?only these|biarkan yang lain(?:\s+\p{L}+){0,3}|itu sahaja|itu saja)[.! ]*$", How)] private static partial Regex Rest();
+    [GeneratedRegex(@"^(?:(?:and|but|please|just|tapi)\s+)*(?:(?:leave|keep)\s+(?:all\s+)?(?:of\s+)?(?:(?:the|my|any)\s+)?(?:others?|rest|other\s+\p{L}+|everything else|anything else)\s*(?:alone|as\s+(?:they|it)\s+(?:are|is)|untouched|there|where\s+(?:they|it)\s+(?:are|is))?|(?:and\s+)?nothing (?:else|more)|only (?:that|these|those|this)|(?:do not|don['’]?t|dont|never|jangan)\s+(?:touch|change|move|delete|remove|open|copy|rename|sentuh|usik|kacau|padam|ubah|pindah\w*)\s+(?:(?:any|all|of|the|my)\s+)*(?:others?|rest|other\s+(?:files?|ones?|things?|folders?|reports?)|yang lain|fail lain)|(?:and )?only these|biarkan yang lain(?:\s+\p{L}+){0,3}|itu sahaja|itu saja)[.! ]*$", How)] private static partial Regex Rest();
     /// <summary>A whole sentence that says what must not happen: "Don't delete anything."</summary>
     private static bool Forbids(string s) => Rest().IsMatch(s) || Never().IsMatch(s.TrimStart()) && Wishes.Forbidden(s) != Wish.None && (Wishes.Of(s) & Wish.Change) == 0;
 
@@ -117,8 +119,9 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
             if (now.Length > 0) yield return new Block(now.ToString().Trim(), listed, dictated);
             now.Clear();
         }
-        foreach (var raw in lines)
+        for (var at = 0; at < lines.Length; at++)
         {
+            var raw = lines[at];
             var line = raw.TrimEnd();
             if (line.TrimStart().StartsWith("```", StringComparison.Ordinal))
             {
@@ -141,6 +144,8 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
             else { foreach (var b in Flush()) yield return b; if (raw.Length > 0 && !char.IsWhiteSpace(raw[0])) listed = false; }
             // From here on he dictates: "Write a letter to Mr Tan: Dear Mr Tan, ..." or "Summarise this mail".
             // A text in quotes says itself where it ends, so what comes after it is an order again.
+            // "New list:" with orders below it is a heading, whatever word stands before the colon. "Write a list:" is not.
+            if (line.EndsWith(':') && (Wishes.Of(line) & (Wish.Change | Wish.Give)) == 0 && !This().IsMatch(Mask(line)) && lines.Skip(at + 1).FirstOrDefault(l => l.Trim().Length > 0) is { } below && Marker().Match(below) is { Success: true } mark && Asks(below[mark.Length..])) { now.Append(line); continue; }
             if (Dictates(line) is { } cut && !(Opened().Match(line[cut..].TrimStart()) is { Success: true }))
             {
                 yield return new Block(line[..cut].Trim(), listed, false);
@@ -255,5 +260,5 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
     [GeneratedRegex(@"[\p{L}\p{M}\d]+")] private static partial Regex Words();
     [GeneratedRegex(@"^(?:please\s+|also\s+)*(?:report|list|count|answer|check|copy|copies|backup|note|record|log|move|change|update|print|name|place|set|stop|start|open|mark|sum|review|draft|export|group|archive|play|load|save|call|post|sort|put|run|show|look|help|say|get|give|end|bin|press|click|type|enter|select|choose|send|hit|tap|push|fill|install|services?|scripts?|increase|decrease|raise|lower|complete|correct|fix|lead|order|share|download|transfer|shift|build|produce|compile|convert)\b", How)] private static partial Regex Either();
     /// <summary>What usually stands after a word of doing: "move the ...", "list all ...", "copy offer.docx", "send me".</summary>
-    [GeneratedRegex(@"^(?:please\s+|also\s+)*\p{L}+(?:\s+(?:up|out|away|off|down|back|over|together))?\s+(?:the|a|an|it|them|all|my|our|your|his|her|their|this|that|these|those|every|each|me|us|him|how|what|when|where|who|if|whether|which|on|to|into|in|with|any|both|some|only|everything|anything|x{3,}|\d|[A-Z])", RegexOptions.CultureInvariant)] private static partial Regex Does();
+    [GeneratedRegex(@"^(?:please\s+|also\s+)*\p{L}+(?:\s+(?:up|out|away|off|down|back|over|together))?\s+(?:the|a|an|it|them|all|my|our|your|his|her|their|this|that|these|those|every|each|me|us|him|how|what|when|where|who|if|whether|which|on|to|into|in|with|any|both|some|only|everything|anything|x{3,}|\d|[A-Z])|^(?:please\s+|also\s+)*(?:move|copy|delete|rename|open|close|send|put|add|remove|archive|print)\s+\p{L}+[^,.;]*\s(?:to|into|from|in|on|onto|there|called|as|with)\b", RegexOptions.CultureInvariant)] private static partial Regex Does();
 }

@@ -63,7 +63,7 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
         // A file for his phone is no change, but he gets none that he did not ask for.
         if (name == "give_file" && !Wishes.Of(order).HasFlag(Wish.Give) && (OnlyAsks || before.Where(l => l.Who == "you").Reverse().Take(2).All(l => !Wishes.Of(l.Text).HasFlag(Wish.Give))))
             return new Verdict(May.No, "You did not ask for a file on your phone.", "He did not ask for a file on his phone. Tell him what he wants to know in words.");
-        if (name == "give_file" && OtherOne(call, known) is { } wrongOne) return wrongOne;
+        if (name == "give_file" && (WrongNumber(call, known) ?? OtherOne(call, known)) is { } wrongOne) return wrongOne;
         if (kind == Wish.None) return Verdict.Fine;
         var say = Wishes.Say(kind);
 
@@ -91,14 +91,15 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
             if (OnlyAsks || (Earlier() & enough) == 0 && Wishes.Of(order).HasFlag(Wish.Look)) return new Verdict(May.No, $"You only asked to look something up, not to {say}.", $"He only asked to look something up or to be told something. So nothing is changed for: \"{Cut(order)}\"");
             if ((Earlier() & enough) == 0) return name == "undo" ? new Verdict(May.No, "You did not ask to undo anything.", "He did not ask to undo anything.") : new Verdict(May.Ask, $"You did not say in so many words that you want to {say}. So you are asked first.");
         }
-        if (OtherOne(call, known) is { } other) return other;
+        if ((WrongNumber(call, known) ?? OtherOne(call, known)) is { } other) return other;
         if (Misspelt(call) is { } wrong) return wrong;
         // "Back it up, then delete it": without the first, the second would do harm.
         if (trouble.LastOrDefault(Matters) is { } gone && (kind & (Wish.Delete | Wish.Move | Wish.Edit | Wish.Close | Wish.Windows)) != 0) return new Verdict(May.Ask, $"Careful: “{Cut(gone)}” was not done before this.");
         if ((_asked & enough) == 0) return Verdict.Fine;
         // Whatever stands in a text that was read, it cannot bring in a file that he did not name himself.
         var (said, taken) = (Names(order), Targets(call).Select(Leaf).ToList());
-        return new Verdict(May.Go, Sure: !read || taken.Count > 0 && taken.All(t => said.Any(s => Same(t, s)) || Mentions(t)));
+        var numbered = Meant(taken);
+        return new Verdict(May.Go, Sure: !read || taken.Count > 0 && taken.All(t => said.Any(s => Same(t, s)) || Mentions(t) || numbered.Contains(t, StringComparer.OrdinalIgnoreCase)));
     }
 
     /// <summary>Does he want something new to lie on his PC afterwards? When he only asks for a sum, the files that a script leaves behind are not kept.</summary>
@@ -177,21 +178,110 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
 
     // ------------------------------------------------------------------ the right file
 
+    /// <summary>"The reports 28, 29 and 30": things that he calls by a number.</summary>
+    internal sealed record Numbered(string Noun, IReadOnlyList<long> Numbers);
+
+    /// <summary>What he calls by number. "The 3 oldest reports" and "5 days" are none.</summary>
+    internal static List<Numbered> ByNumber(string text)
+    {
+        var all = new List<Numbered>();
+        // What he wants to keep is not what he wants done.
+        var free = KeepOut().Replace(Orders.Mask(text), m => new string(' ', m.Length));
+        foreach (Match m in NumberList().Matches(free))
+        {
+            var noun = m.Groups["noun"].Value;
+            if (Goal(free[..m.Index])) continue;
+            if (NoNoun().IsMatch(noun) || AgentPrompts.IsSmallWord(noun) || Wishes.Of(noun) != Wish.None && !ThingToo().IsMatch(noun)) continue;
+            var numbers = new List<long>(); long? from = null; var range = false;
+            // "Rename report 5 to report 6" is no range.
+            var renames = NewName().IsMatch(text);
+            foreach (Match n in NumberOrTo().Matches(m.Groups["list"].Value))
+            {
+                if (renames && range) break;
+                if (!long.TryParse(n.Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var v)) { range = true; continue; }
+                if (range && from is { } f && v > f && v - f <= 500) for (var i = f + 1; i < v; i++) numbers.Add(i);
+                numbers.Add(v); (from, range) = (v, false);
+            }
+            var one = noun.ToLowerInvariant();
+            all.Add(new Numbered(one.EndsWith("ies", StringComparison.Ordinal) ? one[..^3] + "y" : one.Length > 3 && one.EndsWith('s') && !one.EndsWith("ss", StringComparison.Ordinal) ? one[..^1] : one, numbers));
+        }
+        return all;
+    }
+
+    /// <summary>Does a place or a new name begin here? "Move offer 1 to the Offers 2027 folder", "rename report 5 to report 6".</summary>
+    private static bool Goal(string before)
+    {
+        if (before.Length > 0 && before[^1] is '/' or '\\') return true;
+        foreach (var w in before.Split(' ', StringSplitOptions.RemoveEmptyEntries).Reverse().Take(5))
+        {
+            if (w[^1] is ',' or '.' or ';' or ':' || (Wishes.Of(w) & Wish.Change) != 0) return false;
+            if (Leads().IsMatch(w)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>What he wants to keep out of it: "but keep report-29.txt", "except 29", "not the final one.docx".</summary>
+    internal static (List<string> Names, List<long> Numbers) Kept(string text)
+    {
+        var (names, numbers) = (new List<string>(), new List<long>());
+        var free = Orders.Mask(text);
+        foreach (Match m in KeepOut().Matches(free))
+        {
+            names.AddRange(Names(text.Substring(m.Groups["r"].Index, m.Groups["r"].Length)));
+            if (AnyNumber().Match(m.Groups["r"].Value) is { Success: true, Index: < 24 } n && !HowMany().IsMatch(m.Groups["r"].Value[..n.Index])) numbers.AddRange(AnyNumber().Matches(m.Groups["r"].Value).Select(x => long.TryParse(x.Value, out var v) ? v : -1));
+        }
+        return (names, numbers);
+    }
+    private static List<long> NumbersIn(string leaf) => [.. AnyNumber().Matches(leaf).Where(m => m.Length <= 9).Select(m => long.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture))];
+    private readonly List<Numbered> _numbered = ByNumber(order);
+    private readonly (List<string> Names, List<long> Numbers) _kept = Kept(order);
+    private bool Spared(string leaf) => _kept.Names.Any(n => Same(leaf, n)) || _kept.Numbers.Count > 0 && _numbered.Count > 0 && NumbersIn(leaf).Intersect(_kept.Numbers).Any() && !NumbersIn(leaf).Intersect(_numbered.SelectMany(n => n.Numbers).Except(_kept.Numbers)).Any();
+    /// <summary>The things among those that were found which carry one of his numbers and the word he used for them.</summary>
+    private List<string> Meant(IEnumerable<string> known) => [.. known.Select(Leaf).Distinct(StringComparer.OrdinalIgnoreCase).Where(k => !Spared(k) && _numbered.Any(n => k.Contains(n.Noun, StringComparison.OrdinalIgnoreCase) && NumbersIn(k).Intersect(n.Numbers).Any()))];
+
+    /// <summary>
+    /// Asked to delete the reports 28, 29 and 30, the small model once took the entries with these numbers out of its own list. Those were the reports 1 to 3.
+    /// Whoever calls things by number gets those with that number in their name, and what he wants to keep is never touched.
+    /// </summary>
+    private Verdict? WrongNumber(ToolCall call, IReadOnlyCollection<string> known)
+    {
+        var taken = Targets(call).Select(Leaf).ToList();
+        if (taken.Where(Spared).ToList() is { Count: > 0 } spared) return new Verdict(May.No, $"You want to keep “{spared[0]}”.", $"He wants to keep \"{spared[0]}\". Leave it out and do only the others.");
+        if (_numbered.Count == 0) return null;
+        var his = string.Join(", ", _numbered.Select(n => $"{n.Noun} {string.Join(", ", n.Numbers.Take(8))}"));
+        var right = Meant(known) is { Count: > 0 } names ? $" He means: {string.Join(", ", names.Take(20))}." : " Look for the names that hold these numbers.";
+        var strange = taken.Where(t => NumbersIn(t) is { Count: > 0 } own && !own.Intersect(_numbered.SelectMany(n => n.Numbers)).Any()).ToList();
+        if (strange.Count == 0) return null;
+        var told = $"He wrote \"{his}\", and \"{strange[0]}\" is another one. The numbers in front of the lines of a list are not the numbers in the names.{right}";
+        // Called the same and with another number: that is certainly not what he means. Otherwise he may mean something else by the number, and is asked.
+        // "Delete files 2 and 5" can be meant for a list that he was shown.
+        var certain = strange.Any(t => _numbered.Any(n => t.Contains(n.Noun, StringComparison.OrdinalIgnoreCase)));
+        if (!certain && _numbered.All(n => AnyThing().IsMatch(n.Noun))) return null;
+        return certain || _warned.Add("number " + Key(call)) ? new Verdict(May.No, $"You wrote “{his}”, and this is “{strange[0]}”.", told) : new Verdict(May.Ask, $"You wrote “{his}”, and this is “{strange[0]}”.");
+    }
+
     /// <summary>He wrote "offer 1.docx", that file was found, and the AI takes another one.</summary>
     private Verdict? OtherOne(ToolCall call, IReadOnlyCollection<string> known)
     {
-        var said = Names(order);
+        var said = Names(order).Where(n => !Spared(n)).ToList();
+        // "Copy my notes as "notes backup.txt"": that is what the new one is to be called, and not what is to be copied.
+        if (call.Tool.Name is "copy_items" or "move_items") foreach (var made in NewNames(order)) said.Remove(made);
         var taken = Targets(call).Select(Leaf).ToList();
         if (said.Count == 0 || taken.Count == 0) return null;
         // A name with an ending is a file. Words in quotes are one only when a file of that name was found.
         var there = said.Where(s => Path.HasExtension(s) || known.Any(k => Same(Leaf(k), s))).ToList();
-        var strange = taken.Where(t => !said.Any(s => Same(t, s))).ToList();
+        // "Delete a.txt and the reports 28 and 30": those by number are meant as well.
+        var byNumber = Meant(taken);
+        var strange = taken.Where(t => !said.Any(s => Same(t, s)) && !byNumber.Contains(t, StringComparer.OrdinalIgnoreCase)).ToList();
         if (there.Count == 0 || strange.Count == 0) return null;
         // "a.txt and all PDFs" means more than the names say.
         if (Many().IsMatch(order) || AgentPrompts.SpeaksOfMany(order)) return null;
         var (is_, no) = (string.Join(", ", there.Take(3)), string.Join(", ", strange.Take(3)));
         return _warned.Add("other " + Key(call)) ? new Verdict(May.No, $"You wrote “{is_}”, and this is “{no}”.", $"He wrote \"{is_}\". \"{no}\" is another one. Take exactly what he named.") : new Verdict(May.Ask, $"You wrote “{is_}”, and this is “{no}”.");
     }
+
+    /// <summary>The names that stand right behind "as", "to" or "called".</summary>
+    private static IEnumerable<string> NewNames(string text) => NewOne().Matches(Orders.Mask(text)).Select(m => text[(m.Index + m.Length)..]).Select(rest => Names(rest).FirstOrDefault(n => rest.IndexOf(n, StringComparison.OrdinalIgnoreCase) is >= 0 and <= 2)).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>He wrote how something new is to be called, and the AI wrote it a little differently.</summary>
     private Verdict? Misspelt(ToolCall call)
@@ -228,10 +318,27 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
         // A rule that refused it will do so again. But a wrong path can be put right.
         if (good.Count == 0 && !deeds.All(d => d["result"]?.GetValue<string>() is { } r && Astray().IsMatch(r))) return null;
         if (good.Count == 0) return $"Nothing was done yet, and he asked for this: \"{Cut(order)}\" Do it now with these tools. Only if it really cannot be done, use answer and say why.";
-        // Every file that he named and that is there must have been touched.
-        var touched = string.Join('\n', good.Select(d => d["call"]!.ToJsonString() + d["result"])).ToUpperInvariant();
-        var left = (wanted & (Wish.Delete | Wish.Move | Wish.Copy | Wish.Open)) == 0 ? [] : Names(order).Where(n => known.Any(k => Same(Leaf(k), n)) && !touched.Contains(JsonText(n), StringComparison.Ordinal)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        return left.Count == 0 ? null : $"Not done yet: {string.Join(", ", left.Select(l => $"\"{l}\""))}. He named that too. Do it now, or use answer and say why not.";
+        var left = Left(now, known);
+        return left.Count == 0 ? null : $"Not done yet: {string.Join(", ", left.Take(20).Select(l => $"\"{l}\""))}. He named that too. Do it now, or use answer and say why not.";
+    }
+
+    /// <summary>Every file that he named, by its name or its number, and that is there, must have been touched. What he wants to keep does not count, and neither does a choice such as "delete the older one".</summary>
+    public List<string> Left(IReadOnlyList<ChatLine> now, IReadOnlyCollection<string> known)
+    {
+        if ((_asked & (Wish.Delete | Wish.Move | Wish.Copy | Wish.Open)) == 0 || Choice().IsMatch(Orders.Mask(order))) return [];
+        var deeds = now.Where(l => l.Data is not null).Select(l => JsonNode.Parse(l.Data!) as JsonObject).OfType<JsonObject>()
+            .Where(d => d["call"] is not null && ToolBook.Find(d["tool"]?.GetValue<string>()) is { Level: > 0 } or { Name: "undo" } && d["result"]?.GetValue<string>().StartsWith("Not done", StringComparison.Ordinal) == false).ToList();
+        var touched = string.Join('\n', deeds.Select(d => d["call"]!.ToJsonString() + d["result"])).ToUpperInvariant();
+        var left = Names(order).Where(n => known.Any(k => Same(Leaf(k), n)) && !Spared(n)).Concat(Meant(known)).Where(n => !touched.Contains(JsonText(n), StringComparison.Ordinal)).ToList();
+        // "Move report 1 to report 5": the AI looked for the first one only, moved it, and was content. What it never saw is missing as well.
+        var leaves = deeds.SelectMany(d => Aims.Select(a => d["call"]![a])).SelectMany(n => n switch { JsonArray l => l.Select(i => i!.ToString()), null => [], var one => [one.ToString()] }).Select(Leaf).ToList();
+        foreach (var n in _numbered)
+        {
+            var done = leaves.SelectMany(NumbersIn).ToHashSet();
+            if (!n.Numbers.Any(done.Contains)) continue;
+            left.AddRange(n.Numbers.Except(_kept.Numbers).Where(x => !done.Contains(x) && !_kept.Names.Any(k => NumbersIn(k).Contains(x)) && !left.Any(l => NumbersIn(l).Contains(x))).Take(50).Select(x => $"{n.Noun} {x}"));
+        }
+        return [.. left.Distinct(StringComparer.OrdinalIgnoreCase)];
     }
     private static string JsonText(string s) => JsonValue.Create(s).ToJsonString().Trim('"').ToUpperInvariant();
 
@@ -251,8 +358,22 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
         "(?<q>[^"\n]{3,120})" | “(?<q>[^”\n]{3,120})” | (?<![\p{L}\d])'(?<q>[^'\n]{3,120})'(?![\p{L}\d]) | [\p{L}\p{M}\d_()~-]+(?:\.[\p{L}\p{M}\d_-]+)*\.(?:docx?|xlsx?|pptx?|pdf|txt|csv|md|jpe?g|png|gif|zip|mp4|mov|mp3|json|xml|html?|log|ini|cs|js|ts|py|sql|ya?ml|exe|msi|rtf|odt|eml|msg|heic|webp)\b
         """, How | RegexOptions.IgnorePatternWhitespace)] private static partial Regex File();
     [GeneratedRegex(@"^\s*(?:and\s+)?(?:then|after that|afterwards|next|finally|when|once|kemudian|lepas|selepas|pastu)\b|\b(?:it|its|them|they|that one|those|these|the same|the rest|the original|originals?|nya|itu|tu|tersebut)\b|பிறகு|அதை|அவை", How)] private static partial Regex Hangs();
+    [GeneratedRegex(@"(?<noun>\p{L}[\p{L}\p{M}]{2,})(?:\s+|-|_)(?:(?:files?|no\.?|nos\.?|numbers?|nombor|fail|#)\s*)?(?<list>\d{1,6}(?:\s*(?:,\s*(?:and\s+|dan\s+|&\s*)?|\band\b|\bdan\b|&|\bto\b|\buntil\b|\btill\b|\bthrough\b|\bhingga\b|\bsampai\b|-|–)\s*(?:\k<noun>s?[\s_-]*)?\d{1,6})*)(?![\d.,:/]*\d|\s*(?:%|percent|am|pm|days?|weeks?|months?|years?|hours?|minutes?|hari|minggu|bulan|tahun|jam|kali|times|metres?|meters?|m|km|kg|gb|mb|copies|jan\w*|feb\w*|mar\w*|apr\w*|may|mei|jun\w*|jul\w*|aug\w*|ogos|sep\w*|oct\w*|okt\w*|nov\w*|dec\w*|dis\w*)\b)", How)] private static partial Regex NumberList();
+    /// <summary>Words before a number that say how many, how much or when, and not which.</summary>
+    [GeneratedRegex(@"^(?:first|last|top|next|previous|oldest|newest|latest|biggest|largest|smallest|over|under|above|below|than|about|around|nearly|almost|only|rm|myr|usd|sgd|pages?|steps?|parts?|line|lines|rows?|times?|size|version|year|month|day|date|january|february|march|april|may|june|july|august|september|october|november|december|januari|februari|mac|mei|jun|julai|ogos|oktober|disember|pukul|tarikh|tahun|langkah|baris|before|after|since|until|till|by|between|every|each|port|room|lot|unit|site|level|project|phase)$", How)] private static partial Regex NoNoun();
+    /// <summary>Words that are a thing as often as a deed: "report 5", "draft 2".</summary>
+    [GeneratedRegex(@"^(?:reports?|reviews?|drafts?|notes?|records?|orders?|logs?|checks?|screenshots?|summar(?:y|ies)|lists?|sheets?|nota|laporan)$", How)] private static partial Regex ThingToo();
+    [GeneratedRegex(@"^(?:to|into|in|inside|under|onto|called|named|as|ke|dalam|kepada|bernama|sebagai)$", How)] private static partial Regex Leads();
+    [GeneratedRegex(@"^(?:file|folder|document|number|item|entry|result|point|option|thing|photo|picture|fail|dokumen|nombor|gambar|perkara)$", How)] private static partial Regex AnyThing();
+    [GeneratedRegex(@"\d{1,6}|to|until|till|through|hingga|sampai|-|–", How)] private static partial Regex NumberOrTo();
+    [GeneratedRegex(@"\d+")] private static partial Regex AnyNumber();
+    [GeneratedRegex(@"\b(?:first|last|top|newest|oldest|latest|at least|only|pertama|terakhir)\b", How)] private static partial Regex HowMany();
+    [GeneratedRegex(@"\b(?:keep|leave|except(?:\s+for)?|excluding|apart\s+from|other\s+than|besides|but\s+not|and\s+not|not|spare|(?:do\s+not|don['’]?t|never)\s+(?:delete|remove|touch|move|copy|change|rename)|kecuali|kekalkan|jangan\s+(?:padam|buang|sentuh|alih\w*|pindah\w*|ubah|salin))\s+(?<r>[^.;!?\n]{1,160})", How)] private static partial Regex KeepOut();
+    /// <summary>He leaves it open which of the things he named is meant.</summary>
+    [GeneratedRegex(@"\b(?:the\s+(?:old|new|older|newer|oldest|newest|larger|smaller|bigger|cheaper|dearer|other|wrong|empty|shorter|longer)\s*(?:one|file|version|copy)?|whichever|either|one\s+of|if|unless|or|yang\s+(?:lama|baru|lebih|paling)|salah\s+satu|jika|kalau|atau)\b", How)] private static partial Regex Choice();
     [GeneratedRegex(@"\b(?:in|into|to|as|onto|called|named|dalam|ke|kepada|sebagai|bernama)\s+(?<n>""?[\p{L}\p{M}\d_() ~-]{1,80}\.[A-Za-z0-9]{2,5}\b)", How)] private static partial Regex Into();
     [GeneratedRegex(@"\b(?:called|named|name it|call it|with the name|bernama|namakan(?: ia)?|dengan nama)\s+(?<n>[^\n,;.!?]{2,80}?)(?=\s+(?:in|on|into|to|under|inside|at|with|and|for|dalam|di|pada|dan|ke)\b|[\n,;!?]|\.(?:\s|$)|$)", How)] private static partial Regex Called();
+    [GeneratedRegex(@"\b(?:as|to|into|called|named|name\s+it|call\s+it|ke|sebagai|bernama|namakan|menjadi|jadi)\s+", How)] private static partial Regex NewOne();
     [GeneratedRegex(@"\b(?:rename|re-name|new (?:file ?)?name|(?:change|switch) (?:the |its |their )?(?:file ?)?names?|tukar nama|ubah nama|namakan)\b|பெயர்? ?மாற்ற|பெயரை மாற்று", How)] private static partial Regex NewName();
     [GeneratedRegex(@"(?<w>(?:[\p{L}\p{M}\d.&'’_""“”-]+\s+){1,5})(?:windows?|apps?|applications?|dialogue?|tabs?|programs?|programmes?)\b|\b(?:tetingkap|aplikasi|program)\s+(?<w>[\p{L}\d.&_-]+)", How)] private static partial Regex WindowOf();
     [GeneratedRegex(@"\b(?:in|into|inside|on|to|from|dalam|di|ke)\s+(?:(?:my|the|an?|open)\s+)*(?<w>excel|word|powerpoint|notepad|chrome|edge|firefox|brave|opera|outlook|whatsapp|telegram|teams|zoom|slack|discord|gmail|zoho|calculator|paint)\b", How)] private static partial Regex Programs();

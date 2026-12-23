@@ -10,6 +10,8 @@ namespace PcRemote.Gateway;
 /// <param name="Wanted">The question was handed to the tools that change something.</param>
 internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<string> Refused, bool Cut, bool Wanted)
 {
+    /// <summary>Files that he named and that nobody touched, counted by the watcher.</summary>
+    public IReadOnlyList<string> Left { get; init; } = [];
     public static readonly Deeds None = new([], [], false, false);
 
     /// <param name="lines">The conversation. Only what came after the newest question counts.</param>
@@ -28,11 +30,11 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
         return new Deeds(done, refused, cut && done.Count + refused.Count > 0, wanted);
     }
 
-    private bool Partly => Refused.Count > 0 || Cut;
+    private bool Partly => Refused.Count > 0 || Cut || Left.Count > 0;
 
     /// <summary>Said to the model before it answers.</summary>
     public string Hint => !Wanted && Done.Count + Refused.Count == 0 ? "" : Done.Count == 0 ? $" Nothing was changed on the PC for this message{(Refused.Count > 0 ? ": " + string.Join("; ", Refused.Take(4)) : "")}. Say so."
-        : $" This is all that was done: {string.Join("; ", Done.Take(12))}.{(Refused.Count > 0 ? $" This was not done: {string.Join("; ", Refused.Take(4))}." : "")}{(Cut ? " There were too many steps, so the work is not finished. Say that it is not finished." : "")}";
+        : $" This is all that was done: {string.Join("; ", Done.Take(12))}.{(Refused.Count > 0 ? $" This was not done: {string.Join("; ", Refused.Take(4))}." : "")}{(Cut ? " There were too many steps, so the work is not finished. Say that it is not finished." : "")}{(Left.Count > 0 ? $" Still not done: {string.Join(", ", Left.Take(12))}. Say so." : "")}";
 
     /// <summary>What an answer claims too much, said to the model. Null when it fits.</summary>
     public string? Fault(string answer) => Claims(answer) is not { } much ? null
@@ -61,6 +63,7 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
 
     /// <summary>Said to the owner in any case, when not all of it was done. It is counted and not written by the model.</summary>
     public string? Told => Done.Count == 0 ? Wanted || Refused.Count > 0 ? "Nothing was changed on the PC." : null
+        : Left.Count > 0 ? $"Not done: {string.Join(", ", Left.Take(20))}.{(Cut ? " That was the most for one message." : "")}"
         : Partly ? $"{Done.Count} done, {(Refused.Count > 0 ? $"{Refused.Count} not done" : "")}{(Refused.Count > 0 && Cut ? ", and " : "")}{(Cut ? "not finished: that was the most for one message" : "")}." : null;
 
     /// <returns>Null: it claims no deed. True: it claims that all of it was done.</returns>

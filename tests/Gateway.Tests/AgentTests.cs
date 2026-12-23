@@ -156,6 +156,64 @@ public sealed class AgentTests : IDisposable
         Assert.Empty(brain.Asked); Assert.Empty(tools.Did); Assert.Contains("looks like something secret", answer, StringComparison.Ordinal); Assert.Contains("neither read nor changed", answer, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Delete the reports 28, 29 and 30 in the Archive folder, but keep report-29.txt.", "report 28,29,30", "report-29.txt", "")]
+    [InlineData("Delete reports 5 to 8 except 6", "report 5,6,7,8", "", "6")] [InlineData("Padam laporan 3 hingga 5 kecuali laporan 4", "laporan 3,4,5", "", "4")] [InlineData("Copy invoice 8841 to my desktop", "invoice 8841", "", "")]
+    [InlineData("Delete the 3 oldest reports", "", "", "")] [InlineData("Delete the last 5 reports", "", "", "")] [InlineData("Move everything older than 30 days", "", "", "")] [InlineData("Read the offer valid until 15 January 2027", "", "", "")] [InlineData("Move offer.docx to Documents/Offers 2027", "", "", "")]
+    [InlineData("move report 1 to report 5 from the archive in there", "report 1,2,3,4,5", "", "")] [InlineData("Rename report 5 to report 6", "report 5", "", "")] [InlineData("Move Offer 2026.docx to the Offers 2027 folder", "", "", "")] [InlineData("In the Archive folder delete reports 28 and 30", "report 28,30", "", "")]
+    [InlineData("Delete reports 1 to 10 but keep the last 5", "report 1,2,3,4,5,6,7,8,9,10", "", "")] [InlineData("What is 17 percent of 300?", "", "", "")]
+    public void Things_that_he_calls_by_number(string order, string numbered, string keptNames, string keptNumbers)
+    {
+        Assert.Equal(numbered, string.Join(';', Watch.ByNumber(order).Where(n => n.Noun != "laporan" || n.Numbers.Count > 1).Select(n => $"{n.Noun} {string.Join(',', n.Numbers)}")));
+        var (names, numbers) = Watch.Kept(order); Assert.Equal(keptNames, string.Join(',', names)); Assert.Equal(keptNumbers, string.Join(',', numbers));
+    }
+
+    [Fact]
+    public async Task The_PC_did_it_and_not_he()
+    {
+        var (_, _, _, answer) = await AskAsync("Make a folder for the trips", [Box("change"), Act("make_folder", """{"folder":"documents/Trips"}"""), Act("answer"), "You have created the folder Trips."]);
+        Assert.Equal("I have created the folder Trips.", answer);
+        (_, _, _, answer) = await AskAsync("What did I do in May?", [Box("files"), Act("find_text", """{"words":"May"}"""), Act("answer"), "You have moved to a new office."]);
+        Assert.Equal("You have moved to a new office.", answer);
+    }
+
+    [Theory]
+    [InlineData("Copy my notes to the desktop as \"notes backup.txt\", but only if there is no file with that name yet.", "copy_items", "Documents/notes.txt", "Desktop/notes backup.txt", true)]
+    [InlineData("Rename notes.txt to old notes.txt", "move_items", "Documents/notes.txt", "Documents/old notes.txt", true)]
+    [InlineData("Copy offer 1.docx to the desktop as final.docx", "copy_items", "Documents/offer 2.docx", "Desktop/final.docx", false)]
+    [InlineData("Copy offer 1.docx to the desktop as final.docx", "copy_items", "Documents/offer 1.docx", "Desktop/final.docx", true)]
+    public void A_new_name_is_not_the_thing_to_copy(string order, string tool, string item, string to, bool fine)
+    {
+        var verdict = new Watch(order, [], [], []).On(ToolBook.Check(tool, new JsonObject { ["items"] = item, ["to"] = to }), ["C:\\x\\notes.txt", "C:\\x\\offer 1.docx", "C:\\x\\offer 2.docx"]);
+        Assert.Equal(fine ? May.Go : May.No, verdict.Say);
+    }
+
+    /// <summary>
+    /// Found with the real 4B on 24 December, in a message that was new to it: it was to delete the reports 28, 29 and 30 and took the lines 28 to 30 of its own list, which were the reports 3, 2 and 1.
+    /// </summary>
+    [Fact]
+    public async Task The_numbers_of_a_list_are_not_the_numbers_of_his_files()
+    {
+        string At(int n) => $"C:\\Users\\Omar\\Documents\\Archive\\report-{n:D2}.txt";
+        var watch = new Watch("Delete the reports 28, 29 and 30 in the Archive folder, but keep report-29.txt.", [], [], []);
+        var known = Enumerable.Range(1, 30).Select(At).ToList();
+        ToolCall Delete(params int[] n) => ToolBook.Check("delete_items", new JsonObject { ["items"] = new JsonArray([.. n.Select(i => (JsonNode)At(i))]) });
+        foreach (var wrong in new[] { Delete(1), Delete(3, 2, 1), Delete(28, 1) }) for (var i = 0; i < 3; i++) { var v = watch.On(wrong, known); Assert.Equal(May.No, v.Say); Assert.Contains("He means: report-28.txt, report-30.txt.", v.Told, StringComparison.Ordinal); }
+        var kept = watch.On(Delete(28, 29), known); Assert.Equal(May.No, kept.Say); Assert.Contains("keep", kept.Why, StringComparison.Ordinal);
+        Assert.Equal(May.Go, watch.On(Delete(28, 30), known).Say);
+        // One of the two is done. The other one is still missing, and the one to keep is not.
+        ChatLine Did(int n) => new(0, "did", "Deleting", default, null, new JsonObject { ["tool"] = "delete_items", ["args"] = new JsonObject(), ["call"] = new JsonObject { ["items"] = At(n) }, ["result"] = "Done." }.ToJsonString());
+        Assert.Equal(["report-30.txt"], watch.Left([Did(28)], known)); Assert.Empty(watch.Left([Did(28), Did(30)], known));
+        // Only the first one was looked for, moved, and called done.
+        var range = new Watch("move report 1 to report 5 from the archive in there", [], [], []);
+        Assert.Equal(["report 2", "report 3", "report 4", "report 5"], range.Left([Did(1)], [At(1)])); Assert.Equal(["report-02.txt", "report 3", "report 4", "report 5"], range.Left([Did(1)], [At(1), At(2)])); Assert.Empty(range.Left([Did(1), Did(2), Did(3), Did(4), Did(5)], known));
+        Assert.Empty(new Watch("Compare report-01.txt with report-02.txt and delete the older one", [], [], []).Left([Did(1)], known));
+        // A number that says something else is no reason to refuse for ever: the second time he is asked.
+        var other = new Watch("Delete the offers for clinic 14", [], [], []); var offer = ToolBook.Check("delete_items", new JsonObject { ["items"] = "C:\\x\\Offer 2026-11.docx" });
+        Assert.Equal(May.No, other.On(offer, []).Say); Assert.Equal(May.Ask, other.On(offer, []).Say);
+        await Task.CompletedTask;
+    }
+
     /// <summary>The words that the model reads for a question about his files are the ones it was examined with. The tool for his phone comes only when he asks for a file.</summary>
     [Fact]
     public async Task A_file_for_his_phone_is_offered_only_when_he_asks_for_one()

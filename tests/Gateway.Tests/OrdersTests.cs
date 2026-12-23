@@ -78,6 +78,17 @@ public sealed class OrdersTests
     public void A_heading_above_a_list_is_nothing_to_do(string heading) => Assert.Equal(["Copy a.txt to my desktop", "Rename b.txt to c.txt"], Cut($"{heading}\n1. Copy a.txt to my desktop\n2. Rename b.txt to c.txt"));
     [Theory] [InlineData("Sort these files by date:")] [InlineData("Move these into the Archive folder:")] [InlineData("Go through these invoices and add them up:")]
     public void And_so_is_a_wish_for_what_stands_below(string heading) => Assert.StartsWith(heading, Cut($"{heading}\n- a.pdf\n- b.pdf")[0], StringComparison.Ordinal);
+    [Theory] [InlineData("Ignore my last message if there is one. New list:")] [InlineData("New list:")] [InlineData("Here is my list for today:")] [InlineData("My list:")]
+    public void A_list_of_orders_below_the_word_list_is_no_dictation(string heading) => Assert.Equal(["How many weeks does Binaan Jaya need?", "Create Documents/Trips/Penang"], Cut($"{heading}\n1) How many weeks does Binaan Jaya need?\n2) Create Documents/Trips/Penang"));
+    [Fact] public void But_what_belongs_into_a_file_is_one() => Assert.Single(Cut("Write a list in shop.txt:\n1) Call Tan\n2) Copy the keys"));
+
+    [Fact]
+    public void The_way_he_really_types()
+    {
+        var all = Orders.Of("pls make a folder Old Reports in documents and move report 1 to report 5 from the archive in there. dont touch the others. then tell me how many are left in the archive");
+        Assert.Equal(["pls make a folder Old Reports in documents", "move report 1 to report 5 from the archive in there.", "then tell me how many are left in the archive"], all.All.Select(o => o.Text)); Assert.Equal(["dont touch the others."], all.Limits);
+    }
+
     [Theory] [InlineData("That is all. Leave everything else as it is.")] [InlineData("That's it, thanks!")] [InlineData("That is all for now.")] [InlineData("Itu sahaja, terima kasih.")]
     public void The_word_that_the_list_is_over_belongs_to_no_order(string end) => Assert.Equal(["Copy a.txt to my desktop", "write \"checked\" at the top of notes.txt"], Cut($"- Copy a.txt to my desktop\n- write \"checked\" at the top of notes.txt\n{end}"));
 

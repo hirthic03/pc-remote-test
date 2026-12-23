@@ -94,7 +94,7 @@ public sealed partial class PathRules
             // "Documents\offers" or just "offers.docx": the first part may be a short name, else it is looked for below the named places.
             var parts = text.Split('\\', '/');
             text = _rules.Names.TryGetValue(parts[0].ToLowerInvariant(), out var root) ? Path.Combine([root, .. parts[1..]])
-                : _look.Select(r => Path.Combine(r, text)).Concat(_rules.Names.Values.Select(r => Path.Combine(r, text))).FirstOrDefault(p => File.Exists(p) || Directory.Exists(p))
+                : _look.Select(r => Path.Combine(r, text)).Concat(_rules.Names.Values.Select(r => Path.Combine(r, text))).Select(p => OperatingSystem.IsWindows() ? p : InHisLetters(p)).FirstOrDefault(p => File.Exists(p) || Directory.Exists(p))
                 ?? throw new RefusedException($"\"{Cut(said)}\" was not found. Use find_files to look for it.");
         }
         if (OperatingSystem.IsWindows())
@@ -103,7 +103,21 @@ public sealed partial class PathRules
             if (text.IndexOf(':', 2) >= 0) throw new RefusedException("That is not a path.");
             if (text.Split('\\', '/').Any(p => p is not ("." or "..") && (p.EndsWith('.') || p.EndsWith(' ')) || DeviceName().IsMatch(p))) throw new RefusedException("That name is not allowed.");
         }
-        return Trim(Follow(Path.GetFullPath(text)));
+        return Trim(Follow(Path.GetFullPath(OperatingSystem.IsWindows() ? text : InHisLetters(text))));
+    }
+
+    /// <summary>Windows does not care for "Archive" or "archive". The tests run on a system that does, and must not be stricter than his PC.</summary>
+    private static string InHisLetters(string path)
+    {
+        if (Path.Exists(path)) return path;
+        var at = "/";
+        foreach (var part in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var next = Path.Combine(at, part);
+            if (!Path.Exists(next)) try { next = Directory.EnumerateFileSystemEntries(at).FirstOrDefault(e => Path.GetFileName(e).Equals(part, StringComparison.OrdinalIgnoreCase)) ?? next; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Then it stays as it was written. */ }
+            at = next;
+        }
+        return at;
     }
 
     /// <summary>Null when the AI may look at it, else the reason. The path must be a real one, see <see cref="Resolve"/>.</summary>

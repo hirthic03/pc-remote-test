@@ -47,9 +47,9 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
         // Every number may be right and the answer still turned round.
         var his = lines.LastOrDefault(l => l.Who == "you")?.Text ?? "";
         if (Roles.Fault(his, turn.Answer.ToString()) is { } turned) await OnceMoreAsync(turned + " Write the answer again.", a => Roles.Fault(his, a) is null && found.Fault(a) is null, stop);
-        Restore(Tidy(turn.Answer.ToString()));
+        Restore(Doer(Tidy(turn.Answer.ToString())));
         var proof = Look();
-        if (proof.Missing.Count > 0) { proof = await MendAsync(proof, stop); Restore(Tidy(turn.Answer.ToString())); }
+        if (proof.Missing.Count > 0) { proof = await MendAsync(proof, stop); Restore(Doer(Tidy(turn.Answer.ToString()))); }
         var said = proof.ToJson();
         foreach (var own in new[] { found.Order?.Text, found.Sum }.OfType<string>().Where(t => proof.Lines.All(l => l.Text != t))) said["lines"]!.AsArray().Add(new JsonObject { ["from"] = Proof.WorkedOut, ["text"] = own });
         // It was told twice and still says something else. Then the owner has to know.
@@ -83,6 +83,9 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
         catch (ModelException) { Restore(first); }
         catch (OperationCanceledException) { Restore(first); throw; }
     }
+
+    /// <summary>"You have added the line." No, the PC has. Only for a deed that was really done.</summary>
+    private string Doer(string answer) => found.Deeds.Done.Count == 0 ? answer : AndaDid().Replace(YouDid().Replace(answer, "I have ${deed}"), "Saya telah ${deed}");
 
     /// <summary>Takes off the action that the small model sometimes writes below its answer, and writes "RM 312.5" as money is written.</summary>
     internal static string Tidy(string answer) => Money().Replace(ActionBelow().Replace(answer, ""), "${0}0").TrimEnd();
@@ -253,6 +256,8 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
     [GeneratedRegex(@"\s*(```(json)?\s*)?\{\s*""tool""\s*:[^\n]*(\s*```)?\s*$")] private static partial Regex ActionBelow();
     [GeneratedRegex(@"\bRM\s?\d[\d,]*\.\d(?![\d.])")] private static partial Regex Money();
     [GeneratedRegex(@"\bclosed to\b|\btertutup\b|மூட", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex SaysClosed();
+    [GeneratedRegex(@"\bYou(?:['’]ve| have)(?: now| just| successfully)? (?<deed>added|moved|copied|deleted|removed|renamed|created|made|written|saved|changed|updated|replaced|opened|closed|put)\b", RegexOptions.CultureInvariant)] private static partial Regex YouDid();
+    [GeneratedRegex(@"\b(?:Anda|Kamu|Awak) (?:telah|sudah|dah) (?<deed>menambah|menambahkan|memindahkan|menyalin|memadam|memadamkan|menamakan|membuat|mencipta|menulis|menyimpan|menukar|mengubah|membuka|menutup)\b", RegexOptions.CultureInvariant)] private static partial Regex AndaDid();
     [GeneratedRegex(@"\d+(\.\d+)?")] private static partial Regex Digits();
     [GeneratedRegex(@"%|percent|per cent|peratus|\bplus\b|\bminus\b|\btimes\b|\d\s*[x×*/+\-÷]\s*\d|multipl|divi|total|\bsum\b|average|how much|how many|berapa|jumlah|tambah|tolak|darab|bahagi|kira|எவ்வளவு|மொத்த|சதவீத", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Sum();
 }

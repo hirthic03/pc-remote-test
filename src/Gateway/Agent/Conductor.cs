@@ -33,7 +33,7 @@ public sealed partial class Agent
             talk.AddRange([lines[^1], new ChatLine(0, "ai", "I have read all of it. Tell me the things one after the other.", lines[^1].At, null)]);
         else if (orders.Context.Length > 0) talk.AddRange([new ChatLine(0, "you", orders.Context, lines[^1].At, null), new ChatLine(0, "ai", "I see. What shall I do?", lines[^1].At, null)]);
         if (orders.Limits.Count > 0) talk.AddRange([new ChatLine(0, "you", string.Join(" ", orders.Limits), lines[^1].At, null), new ChatLine(0, "ai", "I keep to that.", lines[^1].At, null)]);
-        var (trouble, lost) = (new List<string>(), 0);
+        var (trouble, lost, changed) = (new List<string>(), 0, 0);
         var (facts, missing, quotes) = (0, new JsonArray(), new JsonArray());
         foreach (var p in parts)
         {
@@ -46,6 +46,14 @@ public sealed partial class Agent
             var box = "";
             try
             {
+                // "Undo step 3": only the last change can be taken back in words. For an older one there is a button.
+                if (UndoStep().Match(p.Order.Text) is { Success: true } back)
+                {
+                    var n = int.Parse(back.Groups["n"].Value, System.Globalization.CultureInfo.InvariantCulture);
+                    if (n != changed) { (p.State, p.Why) = (Bad, parts.Any(x => x.Order.N == n) && changed > 0 ? $"Only the last change can be taken back in words, and that was number {changed}. For number {n} tap Undo below its step." : "There was nothing to take back."); talk.Add(new ChatLine(0, "ai", p.Why, lines[^1].At, null)); trouble.Add(Short(p.Order.Text)); Show(); continue; }
+                    talk[^1] = talk[^1] with { Text = "undo that" };
+                    changed = 0;
+                }
                 box = await OneAsync(one, talk, orders.Limits, trouble, stop);
                 (p.State, p.Why) = Result(p.Order, one, box, language);
                 lost = 0;
@@ -55,6 +63,7 @@ public sealed partial class Agent
             // Nothing was done, and the AI says something else. Then its words are not passed on, only the reason.
             if (p.State == Bad && !Deeds.Denies(p.Answer)) p.Answer = "";
             turn.Brain = one.Brain ?? turn.Brain;
+            if (one.Steps.Any(st => Changed(st) && st.Data["tool"]?.GetValue<string>() != "undo")) changed = p.Order.N;
             if (p.State is Bad or Half or Empty_) trouble.Add(Short(p.Order.Text));
             if (one.Proof is { } proof)
             {
@@ -96,7 +105,7 @@ public sealed partial class Agent
         var asked = Wishes.Of(order.Text) & Wish.Change & ~Wish.Script;
         // The AI tried something in a wrong way and then in the right one. Only what stayed undone counts.
         var left = bad.Where(b => !good.Any(g => g.Data["tool"]?.ToString() == b.Data["tool"]?.ToString() || Goal(g) is { } goal && goal == Goal(b))).ToList();
-        if (good.Count > 0 && one.Proof?["deeds"]?.GetValue<string>() is { } open && open.Contains("not finished", StringComparison.Ordinal)) return (Half, open);
+        if (good.Count > 0 && one.Proof?["deeds"]?.GetValue<string>() is { } open && (open.Contains("not finished", StringComparison.Ordinal) || open.StartsWith("Not done: ", StringComparison.Ordinal))) return (Half, open);
         if (good.Count > 0) return left.Count > 0 ? (Half, left[^1].Text) : (Good, "");
         if (left.Count > 0) return (Bad, left[^1].Text);
         // He wanted something done, and nothing was. A question that sounds like a deed ("make a sum") was answered all the same.
@@ -136,5 +145,6 @@ public sealed partial class Agent
         return s.ToString().TrimEnd() + "\n";
     }
 
+    [GeneratedRegex(@"^\W*(?:please\s+|then\s+|and\s+)*(?:undo|un-do|take back|batalkan)\s+(?:step|number|no\.?|nr\.?|task|item|point|#|langkah|nombor|perkara)\s*(?<n>\d{1,2})\W*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex UndoStep();
     [GeneratedRegex(@"\b(?:(?:did|do|could|can) ?n[o']t (?:find|see)|(?:was|were|is|are) not (?:found|there)|not found|no (?:file|files|such|results?)|nothing (?:was )?found|found nothing|tidak (?:dijumpai|ditemui|ada|jumpa)|tak jumpa|tiada)\b|கிடைக்கவில்லை|இல்லை", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex NotFound();
 }

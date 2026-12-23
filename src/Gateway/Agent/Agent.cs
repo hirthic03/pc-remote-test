@@ -461,6 +461,8 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         private async Task<Reckoned> ReckonAsync(CancellationToken stop)
         {
             var deeds = Deeds.Of(_lines, wanted: _box is "change" or "click" or "admin");
+            // Only when something was done at all. Otherwise it says already that nothing was.
+            if (deeds.Done.Count > 0) deeds = deeds with { Left = _watch.Left(_lines.Skip(lines.Count).ToList(), _items.Values) };
             if (!_onlyLooks && _box != "pc" || !_lines.Any(l => l.Data is not null)) return Reckoned.Nothing with { Deeds = deeds };
             var order = await RankAsync(stop);
             (string Text, decimal Result)? sum = null;
