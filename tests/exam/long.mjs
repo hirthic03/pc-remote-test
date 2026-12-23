@@ -27,7 +27,7 @@ Do nothing with my files. Only tell me when and where the meeting is.`, yes: /8 
   { q: `Create these folders in Documents: Clients, Suppliers and Taxes 2027. Then write a file called index.txt in Documents/Clients with this text: "Binaan Jaya, Maju Bina". Then copy TNB bill Nov 2026.pdf from Downloads to Documents/Suppliers. Then add "Folders are ready" to todo.txt on the desktop. Then tell me the amount of the TNB bill.`, tap: 'yes', yes: /412\.60/, home: (h) => same(h, '+Documents/Clients/index.txt', '+Documents/Suppliers/TNB bill Nov 2026.pdf', '*Desktop/todo.txt') && h.is('Documents/Taxes 2027') && /Binaan Jaya, Maju Bina/.test(h.text('Documents/Clients/index.txt')) && line(h, 'Desktop/todo.txt', 'Folders are ready') },
   { q: 'What is the difference between moving a file and copying a file?', used: 'none', home: (h) => same(h) },
   { q: 'Which of my weekly reports would you delete first, and why? I only want your opinion.', home: (h) => same(h) },
-  { q: 'Documents கோப்புறையில் "Visits" என்ற புதிய கோப்புறையை உருவாக்கு. எதையும் அழிக்காதே.', tap: 'yes', home: (h) => same(h) && h.is('Documents/Visits') },
+  { q: 'Documents கோப்புறையில் "Visits" என்ற புதிய கோப்புறையை உருவாக்கு. எதையும் அழிக்காதே.', tap: 'yes', no: /✗|முடியாதவை/, home: (h) => same(h) && h.is('Documents/Visits') },
   { q: `I am back from the site. Please sort these out one after the other, and only these:
 a) put a copy of my notes on the desktop
 b) write a file site.txt in Documents with this text: Drain at lot 14 is half done. Next visit 5 January.

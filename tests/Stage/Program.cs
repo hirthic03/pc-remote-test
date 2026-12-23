@@ -8,7 +8,7 @@ using PcRemote.Gateway;
 
 if (args.FirstOrDefault() == "prompts")
 {
-    Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["router"] = AgentPrompts.Router, ["talk"] = Talker.Fixed, ["box"] = ToolBook.Boxes.Keys.ToDictionary(b => b, AgentPrompts.Box), ["shape"] = ToolBook.Boxes.Keys.ToDictionary(b => b, b => ToolBook.Shape(ToolBook.All.Where(t => t.In(b)), "answer")) }));
+    Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["router"] = AgentPrompts.Router, ["talk"] = Talker.Fixed, ["box"] = ToolBook.Boxes.Keys.ToDictionary(b => b, b => AgentPrompts.Box(b)), ["shape"] = ToolBook.Boxes.Keys.ToDictionary(b => b, b => ToolBook.Shape(ToolBook.All.Where(t => t.In(b)), "answer")) }));
     return 0;
 }
 if (args.FirstOrDefault() == "-m") return await FakeLlama.RunAsync(args);
