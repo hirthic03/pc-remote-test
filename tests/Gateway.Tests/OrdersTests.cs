@@ -164,6 +164,23 @@ public sealed class OrdersTests
     [InlineData("அடுத்த வாரம் எனக்கு என்ன சந்திப்பு இருக்கிறது? எங்கே, எத்தனை மணிக்கு?")] [InlineData("What meetings do I have next week? Where, and at what time?")] [InlineData("Which offer is cheaper? Why?")] [InlineData("Ada mesyuarat minggu depan? Di mana dan pukul berapa?")]
     public void A_question_of_question_words_belongs_to_the_one_before(string message) => Assert.Single(Cut(message));
 
+    /// <summary>Found by reading how two hundred everyday messages are cut, on 24 December.</summary>
+    [Theory]
+    [InlineData("1. delete a.txt 2. copy b.txt to desktop 3. rename c.txt to d.txt", "delete a.txt|copy b.txt to desktop|rename c.txt to d.txt")] [InlineData("Please 1) delete a.txt 2) copy b.txt to desktop", "Please 1) delete a.txt|copy b.txt to desktop")]
+    [InlineData("Copy report 1, 2 and 3 to desktop and delete 4", "Copy report 1, 2 and 3 to desktop|delete report 4")] [InlineData("Move report 10-15 into Q2 and 16-20 into Q3", "Move report 10-15 into Q2|Move report 16-20 into Q3")]
+    [InlineData("Move reports 1 to 5 to Q1, 6 to 10 to Q2 and 11 to 15 to Q3", "Move reports 1 to 5 to Q1|Move reports 6 to 10 to Q2|Move reports 11 to 15 to Q3")]
+    [InlineData("Clean my desktop, move everything on it to a folder called Old Desktop in Documents", "move everything on it to a folder called Old Desktop in Documents (It is about this: desktop)")] [InlineData("Clean up my Downloads", "Clean up my Downloads")]
+    [InlineData("Two things: 1) rename a.txt to b.txt 2) tell me the price", "rename a.txt to b.txt|tell me the price")] [InlineData("Tolong buat 3 perkara: 1. cari surat LHDN 2. salin ke desktop 3. beritahu tarikh akhir", "cari surat LHDN|salin ke desktop|beritahu tarikh akhir")]
+    [InlineData("Tell me: 1) the price of Maju 2) the date of the bond", "Tell me: the price of Maju|Tell me: the date of the bond")] [InlineData("Open a.txt, copy the first line and paste it into b.txt", "Open a.txt|copy the first line and paste it into b.txt")]
+    [InlineData("Leave report 5 alone and delete the rest", "delete the rest")] [InlineData("Keep report 5, delete the others", "delete the others")] [InlineData("Keep the bond in Documents and move all the rest to Archive", "Keep the bond in Documents and move all the rest to Archive")]
+    public void Everyday_messages_are_cut_right(string message, string cut) => Assert.Equal(cut.Split('|'), Cut(message));
+
+    [Fact]
+    public void What_is_to_be_left_alone_holds_for_all_the_rest() => Assert.Equal(["Leave report 5 alone"], Orders.Of("Leave report 5 alone and delete the rest").Limits);
+
+    [Theory] [InlineData("Add these to my list: 1) call the bank 2) buy milk")] [InlineData("Reply to Tan: 1. ok 2. no")]
+    public void What_he_dictates_is_no_list_of_orders(string message) => Assert.Single(Cut(message));
+
     [Fact]
     public void A_line_of_a_list_is_never_lost() => Assert.Equal(["price difference between the two offers", "who is the guarantor of the bond", "copy both offers and the bond into a new folder \"meeting\" on my desktop", "write the answers of a and b into meeting/summary.txt"],
         Cut("I need this before my 10am:\na) price difference between the two offers\nb) who is the guarantor of the bond\nc) copy both offers and the bond into a new folder \"meeting\" on my desktop\nd) write the answers of a and b into meeting/summary.txt"));

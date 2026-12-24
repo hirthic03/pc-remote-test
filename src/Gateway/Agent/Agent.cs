@@ -261,7 +261,12 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             await PrepareAsync(stop);
             for (var step = 0; ; step++)
             {
-                if (step >= (turn.OnMain ? 12 : 8)) { Note("answer", [], Deeds.Enough); break; }
+                if (step >= (turn.OnMain ? 12 : 8))
+                {
+                    // Out of steps, but all that he asked for is done: then nothing is said about work that is left.
+                    if (!_watch.Whole(_lines.Skip(lines.Count).ToList(), _items.Values)) Note("answer", [], Deeds.Enough);
+                    break;
+                }
                 turn.State(step == 0 ? "Thinking about the first step" : "Thinking about the next step");
                 var said = await agent.AskAsync(turn, Words, b => Rest(b, null), Shape(), 3000, stop);
                 var tool = said["tool"]?.GetValue<string>();
@@ -309,7 +314,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             foreach (var name in Watch.Names(Question).Where(Path.HasExtension).Concat(Watch.Papers(Question)).Distinct(StringComparer.OrdinalIgnoreCase).Take(8))
                 if (await agent.Doing.ExactAsync(name, null, stop) is { } hits && hits.Where(h => !h.Folder).Select(h => h.Path).Except(there).Take(5).ToList() is { Count: > 0 } more) { there.AddRange(more); said.Add(name); }
             // "Delete the supplier message", "copy both offers and the bond": what is called so, wherever it lies.
-            if (there.Count == 0 && (Wishes.Of(Question) & (Wish.Delete | Wish.Move | Wish.Copy)) != 0 && Watch.ByNumber(Question).Count == 0 && !AgentPrompts.SpeaksOfMany(Orders.Mask(Question)))
+            if (there.Count == 0 && (Wishes.Of(Question) & (Wish.Delete | Wish.Move | Wish.Copy)) != 0 && Watch.ByNumber(Question).Count == 0 && !AllOf().IsMatch(Orders.Mask(Question)))
                 foreach (var part in Aim().Replace(Orders.Mask(Question), " ").Split([',', ';', '&'], StringSplitOptions.RemoveEmptyEntries).SelectMany(p => Joins().Split(p)).Take(5))
                 {
                     var words = Telling(part).Where(w => !OfForm().IsMatch(w) && (Wishes.Of(w) & Wish.Change) == 0 && !w.All(c => c == 'x')).Take(4).ToList();
@@ -319,6 +324,10 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
                         if (await agent.Doing.LikeAsync(called, stop) is not { } all) return;
                         if (all.Except(there).ToList() is not { Count: > 0 and <= 6 } hits) continue;
                         there.AddRange(hits); said.Add(called);
+                        // "The offer" and there are two: that is not clear. "Both offers", "the two offers", "the offers" are clear.
+                        var many = words[^1].EndsWith('s') && !words[^1].EndsWith("ss", StringComparison.Ordinal);
+                        var count = Two().IsMatch(part) ? 2 : Three().IsMatch(part) ? 3 : 0;
+                        if (count > 0 ? hits.Count == count : many || hits.Count == 1) _watch.Must.AddRange(hits);
                         break;
                     }
                 }
@@ -853,6 +862,9 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
     /// <summary>The words of a question that say what it is about, without "how much" and "together".</summary>
     /// <summary>Where things go: "into the Archive", "to my desktop".</summary>
     [GeneratedRegex(@"\b(?:into|to|onto|in|inside|from|on|under|ke|dalam|dari|daripada)\s+(?:(?:a|an|the|my|one|new|folder|called|named)\s+)*[^\s,;]+(?:\s+(?:folder|directory))?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Aim();
+    [GeneratedRegex(@"\b(?:all|every|everything|each|semua|setiap)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex AllOf();
+    [GeneratedRegex(@"\b(?:both|two|2|kedua-dua|dua)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Two();
+    [GeneratedRegex(@"\b(?:all three|three|3|ketiga-tiga|tiga)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Three();
     [GeneratedRegex(@"\s+(?:and|or|dan|atau|plus|together with|as well as)\s+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Joins();
     [GeneratedRegex(@"(?m)^[ \t]*(?:[\[<(]\s*(?:your|sender['’]?s?|my|insert|nama)\b[^\]>)\n]{0,40}[\]>)]|your (?:full )?name|nama anda)[ \t.,]*(?:\n|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Signed();
     /// <summary>These say what it is to look like and where it goes, and not what it is about.</summary>

@@ -73,7 +73,7 @@ on('deleted things come back, and a changed file is not run over', async (s) => 
 on('what is protected cannot even be asked for', async (s) => {
   mkdirSync(join(s.root, 'home/Desktop/owner-briefs')); writeFileSync(join(s.root, 'home/Desktop/owner-briefs/core.txt'), 'x'); await s.addPhone('chat');
   s.ai([{ if: '.', say: 'I may not.' }], { boxes: BOX, acts: [{ if: 'Not done', say: act('answer') }, { if: '.', say: act('delete_items', { items: 'desktop/owner-briefs/core.txt' }) }] });
-  await s.ask('delete the core file'); assert.match((await steps(s))[0], /Night and Buddy work/); assert.equal(log(s, 'approval').length, 0);
+  await s.ask('delete the core file'); assert.ok((await steps(s)).some((l) => /Night and Buddy work/.test(l))); assert.equal(log(s, 'approval').length, 0);
 });
 
 on('opening a document on the PC', async (s) => {

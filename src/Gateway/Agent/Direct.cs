@@ -129,6 +129,9 @@ public sealed partial class Agent
             if (await doer.ExactAsync(name, in_, stop) is not { } hits) return null;
             // Several words without quotes may be more than a name, such as "the last line of a.txt". Then the AI reads the sentence.
             if (hits.Count == 0 && name.Contains(' ', StringComparison.Ordinal) && !Watch.Names(Orders.Mask(order)).Contains(name, StringComparer.OrdinalIgnoreCase) && !order.Contains($"\"{name}\"", StringComparison.Ordinal) && !order.Contains($"“{name}”", StringComparison.Ordinal) && !order.Contains($"'{name}'", StringComparison.Ordinal)) return null;
+            // "Write "Hello" into hello.txt": it is not there yet, so it is made.
+            if (hits.Count == 0 && p.Deed == Deed.Add && WritesInto().IsMatch(order) && Path.GetExtension(name).ToLowerInvariant() is ".txt" or ".md" or ".csv" or ".docx" or ".xlsx")
+                return new Way("write_file", new JsonObject { ["file"] = Under(home, name), ["text"] = p.Text }, [$"“{name}” is written, in {Shown(home)}. It was not there before.", $"“{name}” sudah ditulis dalam {Shown(home)}. Fail itu baru.", $"“{name}” {Shown(home)} இல் புதிதாக எழுதப்பட்டது."]);
             if (hits.Count == 0) return new NoWay([$"There is no file or folder called “{name}”{(in_ is null ? "" : $" in {Shown(in_)}")} that I may use, so nothing was done.", $"Tidak ada fail atau folder bernama “{name}”{(in_ is null ? "" : $" dalam {Shown(in_)}")} yang boleh saya guna, jadi tiada apa yang dibuat.", $"“{name}” என்ற கோப்பு அல்லது கோப்புறை இல்லை, எனவே எதுவும் செய்யப்படவில்லை."], Path.HasExtension(name) ? Path.GetFileNameWithoutExtension(name) : name);
             if (hits.Count > 1)
             {
@@ -226,6 +229,7 @@ public sealed partial class Agent
         }
         return made;
     }
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\s*(?:(?:please|then|and|also|now|tolong|kemudian)\s+)*(?:write|put|save|tulis|simpan)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)] private static partial System.Text.RegularExpressions.Regex WritesInto();
     private static readonly Dictionary<string, string> InEnglish = new(StringComparer.OrdinalIgnoreCase) { ["laporan"] = "report", ["surat"] = "letter", ["invois"] = "invoice", ["tawaran"] = "offer", ["gambar"] = "photo", ["resit"] = "receipt", ["bil"] = "bill", ["nota"] = "note", ["kontrak"] = "contract", ["senarai"] = "list", ["projek"] = "project" };
     private static readonly HashSet<string> Named = ["documents", "desktop", "downloads", "pictures", "videos", "music"];
     private static string Brief(string s) { var one = s.ReplaceLineEndings(" ").Trim(); return one.Length > 200 ? one[..199] + "…" : one; }

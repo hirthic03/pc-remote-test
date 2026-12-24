@@ -34,7 +34,7 @@ internal sealed partial record Ranking(string Text, string? Winner, IReadOnlyLis
     public static Ranking? Of(string question, string listed, IReadOnlyList<ChatLine> lines, DateOnly? today = null, int most = Most)
     {
         var wanted = Wanted(question);
-        var rows = listed.Split('\n').Select(l => l.Split(" = ", 2)).Where(p => p.Length == 2).Select(p => (Name: Tame(p[0]), Value: Tame(p[1]))).Where(p => p.Name.Length > 0).Distinct()
+        var rows = listed.Split('\n').Select(l => l.Split(" = ", 2)).Where(p => p.Length == 2).Select(p => (Name: Tame(Lead().Replace(p[0], "")), Value: Tame(p[1]))).Where(p => p.Name.Length > 0).Distinct()
             // The small model likes to begin with a sentence.
             .SkipWhile(p => FactReader.Of(p.Value).Count == 0).ToList();
         if (rows.Count < 2 || rows.Count >= most) return null;
@@ -89,6 +89,8 @@ internal sealed partial record Ranking(string Text, string? Winner, IReadOnlyLis
     /// <summary>What is wrong with an answer, said to the model. Null when it names whom it should.</summary>
     public string? Fault(string answer)
     {
+        // "How much was October, and which month was dearer?": October may well be named first. What counts is the part that compares.
+        if (Reckoner.AsksSeveral(Question) && string.Join(". ", Clause().Split(answer).Where(c => Compares().IsMatch(c))) is { Length: > 0 } part && Winner is not null && Place(part, Winner) >= 0) answer = Must.Count > 0 ? answer : part;
         if (Must.Where(n => Place(answer, n) < 0).ToList() is { Count: > 0 } left) return $"The answer leaves out {string.Join(" and ", left)}. The PC has compared the values: {Text}.";
         if (Winner is null || Mark(Winner) is null) return null;
         var mine = Place(answer, Winner);
@@ -144,6 +146,10 @@ internal sealed partial record Ranking(string Text, string? Winner, IReadOnlyLis
     }
 
     /// <summary>These words may have come out of a file, so nothing of them can end the brackets they stand in.</summary>
+    /// <summary>"json", "1. " and "- " in front of a name are the small model's own.</summary>
+    [GeneratedRegex(@"^\s*(?:json\b\s*)?(?:[-*•]\s*)?(?:\d{1,2}[.)]\s+)?", How)] private static partial Regex Lead();
+    [GeneratedRegex(@"[.;!?](?=\s|$)|\n|,\s*(?:so|and|but|while|jadi|dan|tetapi)\s", How)] private static partial Regex Clause();
+    [GeneratedRegex(@"\b(?:more|less|most|least|cheap\w*|expens\w*|dear\w*|cost\w*|high\w*|low\w*|big\w*|larg\w*|small\w*|earl\w*|late\w*|new\w*|old\w*|first|last|long\w*|short\w*|mahal|murah|besar|kecil|tinggi|rendah|awal|lewat|paling)\b|அதிக|குறை", How)] private static partial Regex Compares();
     internal static string Tame(string? s) => new string([.. (s ?? "").Where(c => char.IsLetterOrDigit(c) || c is ' ' or '-' or '.' or ',' or '&' or '/' or ':' or '%' || char.GetUnicodeCategory(c) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark)]).Trim(' ', '.', ',', ':', '-', '/') is var t && s?.TrimStart().StartsWith('-') == true && t.Length > 0 && char.IsAsciiDigit(t[0]) ? "-" + t : t;
 
     [GeneratedRegex(@"\b(?:the|that|which|one|yang)\b[^.!?\n]{0,40}?\b(?:(?:more|less|most|least)\s+(?:expensive|costly|recent)|cheap(?:er|est)|dearer|dearest|costl(?:ier|iest)|high(?:er|est)(?:\s+(?:price|amount|total))?|low(?:er|est)(?:\s+(?:price|amount|total))?|new(?:er|est)|old(?:er|est)|latest|most\s+recent|earliest|larg(?:er|est)|big(?:ger|gest)|small(?:er|est)|(?:paling|lebih)\s+(?:murah|mahal|baru|lama|besar|kecil)|ter(?:murah|mahal|baru|lama|besar|kecil))(?!\s+(?:\d|two|three|four|five|six|seven|eight|nine|ten|few|dua|tiga|empat|lima)\b)(?:\s+(?:one|offer|file|version|photo|picture|report|bill|invoice|document|copy))?\b", How)] private static partial Regex Picks();

@@ -108,7 +108,7 @@ on('the line breaks, again and again: the picture comes back by itself and no ke
   const drag = await glass(s, 980, 560); await fingers(s, [[0, drag], [520, drag], [30, [drag[0] + 20, drag[1]]]]); await until('it drags', () => s.did().at(-1)?.startsWith('button 0 down'));
   for (const l of s.lines) l.socket.destroy();
   await s.page.evaluate(() => document.querySelector('.surface').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: 200, clientY: 300 })));
-  await until('the button was let go', () => s.did().some((l) => l.startsWith('button 0 up'))); assert.match(s.did().at(-1), /^left down:\s*$/);
+  await until('the button was let go', () => s.did().some((l) => l.startsWith('button 0 up')) && /^left down:\s*$/.test(s.did().at(-1)));
   await s.see('The line broke. Joining again…'); await until('back', async () => await s.page.getByText('The line broke').count() === 0 && s.lines.size === 1);
   for (let i = 0; i < 4; i++) { for (const l of s.lines) l.socket.destroy(); await sleep(250); }
   // In a tunnel for a while.

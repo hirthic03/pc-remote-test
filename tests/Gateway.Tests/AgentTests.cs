@@ -512,7 +512,7 @@ public sealed class AgentTests : IDisposable
 
     [Theory]
     [InlineData("Then remove it from the notes.", false)] [InlineData("Remove the meeting with Puan Aida from my todo list", false)] [InlineData("delete the line about paper from notes.txt", false)] [InlineData("Padam mesyuarat itu dari nota saya", false)]
-    [InlineData("Remove the pdf files from the list", true)] [InlineData("Delete 3 and 5 from the list", true)] [InlineData("Delete the bond from my notes folder", true)] [InlineData("Remove report-01.txt from my desktop", true)] [InlineData("Delete the notes", true)] [InlineData("Remove it from the notes and delete the bill", true)]
+    [InlineData("Remove number 2 from my todo list", false)] [InlineData("Remove the last line of notes.txt", false)] [InlineData("Delete the empty rows in the excel", false)] [InlineData("Delete every line with \"Tan\" in notes.txt", false)] [InlineData("Delete the file with the lines about Tan", true)] [InlineData("Keep only the newest 3 reports", true)] [InlineData("Remove the pdf files from the list", true)] [InlineData("Delete 3 and 5 from the list", true)] [InlineData("Delete the bond from my notes folder", true)] [InlineData("Remove report-01.txt from my desktop", true)] [InlineData("Delete the notes", true)] [InlineData("Remove it from the notes and delete the bill", true)]
     public void Out_of_a_text_is_no_deleting_of_files(string order, bool files) { Assert.Equal(files, Wishes.Of(order).HasFlag(Wish.Delete)); if (!files) Assert.True(Wishes.Of(order).HasFlag(Wish.Edit)); }
 
     /// <summary>Found with the real 4B on 24 December: into his todo list went "Time: 09:27, Place: [Place to be filled]". It was the time of his message.</summary>
@@ -586,9 +586,81 @@ public sealed class AgentTests : IDisposable
         Assert.Contains("Tell him to put his name below", brain.Asked[^1].Rest, StringComparison.Ordinal); Assert.DoesNotContain("We decide by 10 January.\\n\\nBest regards,\\n[Your Name]\"}}", brain.Asked[^1].Rest.Split("Result of write_file")[^1], StringComparison.Ordinal);
     }
 
+    /// <summary>Found with the real 4B on 24 December: "delete report-30.txt, it is a duplicate" made a copy first, because the watcher asked for one.</summary>
+    [Theory]
+    [InlineData("Delete report-30.txt, it is a duplicate", false)] [InlineData("Delete the copy of notes.txt on my desktop", false)] [InlineData("Delete the old backup of my notes", false)] [InlineData("Delete the copies, keep the originals", false)] [InlineData("Move both copies to the Archive", false)] [InlineData("Rename the copy to old notes.txt", false)] [InlineData("padam salinan itu", false)] [InlineData("Send me a copy of the lease", false)]
+    [InlineData("Make a backup of notes.txt", true)] [InlineData("Take a copy of the lease and put it on my desktop", true)] [InlineData("Back up my notes, then delete them", true)] [InlineData("I need two copies of the letter on my desktop", true)] [InlineData("Copy the backup to my desktop", true)] [InlineData("duplicate the letter", true)] [InlineData("buat salinan nota", true)] [InlineData("Make the copy now", true)] [InlineData("Delete a.txt but keep a copy on the desktop", true)]
+    public void A_copy_can_be_a_thing_and_no_wish(string order, bool wish) => Assert.Equal(wish, Wishes.Of(order).HasFlag(Wish.Copy));
+    [Fact]
+    public void Who_wants_the_copy_kept_forbids_no_copying() => Assert.False(Wishes.Forbidden("Do not delete the copy").HasFlag(Wish.Copy));
+
+    [Fact]
+    public void What_lies_on_the_desktop_is_not_the_one_in_Documents()
+    {
+        ToolCall Call(string tool, string arg, string item) => ToolBook.Check(tool, tool == "delete_items" ? new JsonObject { [arg] = item } : new JsonObject { [arg] = item, ["text"] = "x" });
+        var watch = new Watch("Delete the copy of notes.txt on my desktop", [], [], []);
+        Assert.Equal(May.No, watch.On(Call("delete_items", "items", @"C:\x\Documents\notes.txt"), []).Say); Assert.Equal(May.Ask, watch.On(Call("delete_items", "items", @"C:\x\Documents\notes.txt"), []).Say); Assert.Equal(May.Go, watch.On(Call("delete_items", "items", @"C:\x\OneDrive\Desktop\notes.txt"), []).Say); Assert.Equal(May.Go, watch.On(Call("delete_items", "items", "Desktop/notes.txt"), []).Say);
+        Assert.Equal(May.No, new Watch("Add \"x\" to todo.txt in my Documents", [], [], []).On(Call("add_to_file", "file", "C:/x/Desktop/todo.txt"), []).Say); Assert.NotEqual(May.No, new Watch("Delete notes.txt", [], [], []).On(Call("delete_items", "items", "C:/x/Documents/notes.txt"), []).Say);
+        Assert.NotEqual(May.No, new Watch("Empty my Downloads folder", [], [], []).On(Call("delete_items", "items", "C:/x/Downloads/a.pdf"), []).Say);
+    }
+
+    /// <summary>Found with the real 4B on 24 December: it copied both offers and said that there is no bill, although its own search had found it.</summary>
+    [Fact]
+    public async Task Everything_that_he_names_has_to_be_done()
+    {
+        string[] there = ["/home/x/Downloads/TNB bill Nov 2026.pdf", "/home/x/Documents/Offers/Offer Maju.docx", "/home/x/Documents/Offers/Offer Jaya.docx", "/home/x/Documents/lease.pdf"];
+        string Copy(string items) => Act("copy_items", $$"""{"items":{{items}},"to":"Documents/For the accountant/"}""");
+        var tools = new OneFile(there); var (brain, _) = await WithAsync(tools, "I need the TNB bill and both offers in one new folder \"For the accountant\" in Documents. Copies, not the originals.", [Box("change"), Copy("[2,3]"), Act("answer"), Copy("1"), Act("answer"), "All three are in the folder."]);
+        Assert.Equal(2, tools.Did.Count); Assert.Contains("TNB bill Nov 2026.pdf", brain.Asked[1].Rest, StringComparison.Ordinal); Assert.Contains("Not done yet: \"TNB bill Nov 2026.pdf\"", brain.Asked[3].Rest, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("Hey can you put the two offers and the bond together in a folder \"Client papers\" in Documents (copies pls, leave the originals)")] [InlineData("Put both offers into Old, but leave the originals where they are")] [InlineData("move the bond to Official (copy only)")]
     public void Leave_the_originals_means_copies(string order) { Assert.True(Wishes.Of(order).HasFlag(Wish.Copy)); Assert.False(Wishes.Of(order).HasFlag(Wish.Move)); }
+
+    /// <summary>Found with the real 4B on 24 December: everything was moved, and it still said "the work is not finished", because its steps were used up.</summary>
+    [Fact]
+    public void Work_that_is_done_is_not_called_unfinished()
+    {
+        const string Bill = "/home/o/Downloads/TNB bill Nov 2026.pdf", Message = "/home/o/Downloads/Supplier message.txt", Photo = "/home/o/Downloads/photo.jpg";
+        var watch = new Watch("Move everything from Downloads to a new folder called \"Sorted\" in Documents, but not the supplier message.", [], [], []);
+        var folder = Deed_("make_folder", """{"folder":"documents/Sorted"}"""); var move = Deed_("move_items", $$"""{"items":["{{Bill}}"],"to":"documents/Sorted"}""");
+        ChatLine List(params string[] items) => Deed_("list_folder", """{"folder":"downloads"}""", new JsonArray([.. items.Select(i => (JsonNode)i)]).ToJsonString());
+        Assert.True(watch.Whole([folder, List(Bill, Message), move], [Bill, Message]));
+        Assert.False(watch.Whole([folder, List(Bill, Message)], [Bill, Message])); Assert.False(watch.Whole([List(Bill, Message), folder, move, List(Photo, Message)], [Bill, Message, Photo])); Assert.False(watch.Whole([folder, List(Bill, Message, Photo), move], [Bill, Message, Photo]));
+        Assert.False(new Watch("Tell me the price of the bond", [], [], []).Whole([List(Bill)], [Bill]));
+    }
+
+    /// <summary>Found by reading a third batch of everyday messages, on 24 December: what he excepts was not always seen as kept.</summary>
+    [Theory]
+    [InlineData("Delete everything but the bond", "bond")] [InlineData("Delete all offers but Maju", "Maju")] [InlineData("Copy all files but Maju and Tan", "Maju|Tan")] [InlineData("Move all but the ones from November", "November")]
+    [InlineData("Delete the drafts, the final one stays", "final")] [InlineData("Rename all, but my notes stay as they are", "notes")] [InlineData("Salin semua kecuali nota ke Archive", "nota")] [InlineData("Everything can go except the LHDN letter", "LHDN letter")]
+    [InlineData("Leave the bond in Downloads and delete a.txt", "bond")] [InlineData("Keep me posted and delete a.txt", "")] [InlineData("Delete all drafts but first copy them to Archive", "")] [InlineData("Copy all but the biggest three files to Archive", "")] [InlineData("Move the offers but don't rename them", "")]
+    public void What_he_excepts_is_kept(string said, string words) { var k = Watch.Kept(said); Assert.Equal(words, string.Join("|", k.Words.Select(w => string.Join(' ', w)))); Assert.DoesNotContain("a.txt", k.Names); }
+
+    [Theory] [InlineData("Delete reports 1 to 10, but not 3 and 7", "3,7")] [InlineData("Delete all but report 5", "5")] [InlineData("Padam laporan 1 hingga 10 kecuali 5", "5")] [InlineData("அறிக்கை 5 ஐ தவிர அனைத்தையும் அழி", "5")] [InlineData("Leave report 5 alone", "5")]
+    public void Numbers_that_he_excepts_are_kept(string said, string numbers) => Assert.Equal(numbers, string.Join(",", Watch.Kept(said).Numbers));
+
+    [Fact] public void Only_one_file_stays() => Assert.Equal(["todo.txt"], Watch.Kept("Remove all files from my desktop, only todo.txt stays").Names);
+
+    [Theory]
+    [InlineData("Did you delete it?", 0)] [InlineData("why did you delete it?", 0)] [InlineData("Have you moved the files already?", 0)] [InlineData("Were the reports moved to Archive?", 0)] [InlineData("What did you delete?", 0)] [InlineData("Did I delete the bond?", 0)] [InlineData("You can go now", 0)]
+    [InlineData("Take the price from the supplier message and put it into prices.txt", (int)Wish.Edit)] [InlineData("Put the total into the file", (int)Wish.Edit)] [InlineData("Open the file, copy the first line and paste it into b.txt", (int)(Wish.Edit | Wish.Open))] [InlineData("Copy the text from a.txt into b.txt", (int)Wish.Edit)]
+    [InlineData("Copy the price list to my desktop", (int)Wish.Copy)] [InlineData("The final one stays, the drafts can go", (int)Wish.Delete)] [InlineData("Everything can go except the LHDN letter", (int)Wish.Delete)] [InlineData("tukar namanya kepada nota2.txt", (int)(Wish.Move | Wish.Edit))]
+    public void What_is_to_be_changed_is_read_right(string said, int wish) => Assert.Equal((Wish)wish, Wishes.Of(said) & Wish.Change);
+
+    [Theory] [InlineData("Stop")] [InlineData("stop please!")] [InlineData("Berhenti.")] public void Stop_alone_closes_nothing(string said) => Assert.Equal(Wish.None, Wishes.Of(said));
+    [Fact] public void But_save_the_lease_first_keeps_the_lease() => Assert.Contains(Watch.Kept("Delete the folder Old but save the lease first").Words, w => w.Contains("lease"));
+
+    [Fact]
+    public void The_part_that_compares_counts_when_he_asks_two_things()
+    {
+        const string Two = "How much did we spend in October in total, and which month was more expensive, October or November?";
+        ChatLine[] read = [new(1, "you", Two, default, null), Deed_("read_file", """{"file":"documents/Expenses.xlsx"}""") with { Data = new JsonObject { ["tool"] = "read_file", ["call"] = new JsonObject { ["file"] = "documents/Expenses.xlsx" }, ["result"] = Book.Replace("3272.5", "3272.50", StringComparison.Ordinal) + "\n6: | October | 2589.00", ["items"] = new JsonArray() }.ToJsonString() }];
+        var order = Ranking.Of(Two, "json\n1. October = RM 2,589.00\n1. October = RM 2,589.00\n2. November = RM 3,272.50", read)!;
+        Assert.DoesNotContain("json", order.Text, StringComparison.Ordinal); Assert.DoesNotContain("1. October", order.Text, StringComparison.Ordinal);
+        Assert.Null(order.Fault("You spent RM 2,589.00 in October and RM 3,272.50 in November, so November was more expensive.")); Assert.NotNull(order.Fault("You spent RM 2,589.00 in October. October was more expensive than November."));
+    }
 
     [Fact]
     public void Two_prices_are_never_less_than_nothing_apart()
@@ -1422,7 +1494,8 @@ public sealed class AgentTests : IDisposable
         public Task<Seen> RunAsync(ToolCall call, int first, int room, CancellationToken stop) => Task.FromResult(new Seen("nothing", [], "read"));
         public Task<IReadOnlyList<(string Path, bool Folder)>?> ExactAsync(string name, string? folder, CancellationToken stop) => Task.FromResult<IReadOnlyList<(string, bool)>?>([.. there.Where(t => t.EndsWith("/" + name, StringComparison.OrdinalIgnoreCase)).Select(t => (t, false))]);
         public Task<IReadOnlyList<string>?> NumberedAsync(string noun, string? folder, CancellationToken stop) => Task.FromResult<IReadOnlyList<string>?>([.. there.Where(t => Path.GetFileName(t).StartsWith(noun, StringComparison.OrdinalIgnoreCase))]);
-        public Task<Planned> PlanAsync(ToolCall call, CancellationToken stop) => (call.Text("file") ?? call.Text("items")) is { } f && there.Contains(f) ? Task.FromResult(new Planned("p", [call.Say()])) : throw new PipeException($"\"{call.Text("file") ?? call.Text("items")}\" does not exist.");
+        public Task<IReadOnlyList<string>?> LikeAsync(string words, CancellationToken stop) => Task.FromResult<IReadOnlyList<string>?>([.. there.Where(t => words.Split(' ').All(w => Path.GetFileName(t).Contains(w, StringComparison.OrdinalIgnoreCase)))]);
+        public Task<Planned> PlanAsync(ToolCall call, CancellationToken stop) => call.Args["items"] is JsonArray several && several.All(i => there.Contains(i!.ToString())) ? Task.FromResult(new Planned("p", [call.Say()])) : (call.Text("file") ?? call.Text("items")) is { } f && there.Contains(f) ? Task.FromResult(new Planned("p", [call.Say()])) : throw new PipeException($"\"{call.Text("file") ?? call.Text("items")}\" does not exist.");
         public Task<Carried> CarryOutAsync(ToolCall call, Planned plan, JsonObject? proof, CancellationToken stop) { Did.Add($"{call.Tool.Name} {call.Text("file") ?? call.Text("items")}{(call.Text("to") is { } to ? " > " + to.Replace('\\', '/') : "")}"); return Task.FromResult(new Carried("Done.", "done", "u")); }
         public Task<string> UndoAsync(string id, CancellationToken stop) => Task.FromResult("Undone.");
         public Task<string?> FateAsync(string id) => Task.FromResult<string?>(null);

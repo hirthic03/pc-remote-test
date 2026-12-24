@@ -61,7 +61,7 @@ on('the PC compares the values itself, and says so when the AI names another one
 on('general knowledge says that nothing was looked up, and a file it wrote is checked', async (s) => {
   await s.addPhone('chat'); s.ai([{ if: '.', say: 'An offer for a job.' }]);
   assert.match(await s.ask('What does tender mean?'), /qwen3\.5:4b, own knowledge, not looked up in your files$/); assert.equal(await s.page.locator('details').count(), 0); await shot(s, 'proof-own');
-  s.ai([{ if: '.', say: 'The letter is written.' }], { boxes: [{ if: '.', say: '{"box":"change"}' }], acts: [{ if: 'Result of write_file', say: act('answer') }, { if: '.', say: act('write_file', { file: 'documents/letter.txt', text: 'We pay RM 5,000 in 14 days.' }) }] });
+  s.ai([{ if: '.', say: 'The letter is written.' }], { boxes: [{ if: '.', say: '{"box":"change"}' }], acts: [{ if: 'Done:', say: act('answer') }, { if: '.', say: act('write_file', { file: 'documents/letter.txt', text: 'We pay RM 5,000 in 14 days.' }) }] });
   await s.page.getByLabel('Message').fill('Write Maju that we accept'); await s.tap('Send'); await s.page.getByText('Look at this first').waitFor(); assert.match(await s.page.locator('.ask .doubt').innerText(), /^Look at this first: RM 5,000, 14\. The PC did not find them in what was read or in your message\.$/); await fits(s, 'card'); await shot(s, 'proof-card');
   await s.tap('Yes, do it'); await s.see('Check the file it wrote'); await s.see('The letter is written.'); assert.match(readFileSync(join(s.root, 'home/Documents/letter.txt'), 'utf8'), /RM 5,000/);
 });

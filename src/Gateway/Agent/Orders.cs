@@ -69,6 +69,7 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
                     if (last is { } about) { last = null; if (Watch.Names(piece).Count == 0 && Back().IsMatch(piece)) piece = thing is not null && It().IsMatch(piece) ? It().Replace(piece, $"\"{thing}\"", 1) : $"{about} {piece}"; }
                     // "- all reports from 1 to 15 into a folder "H1"": a thing and a place, and no word of doing. Then it goes there.
                     if (block.Listed && first && ThingToPlace().IsMatch(Mask(piece)) && (Wishes.Of(piece) & (Wish.Change & ~Wish.Folder)) == 0 && !Begin2(piece)) piece = ((head is { } above ? Wishes.Of(above.Text) : Wish.None) & Wish.Copy) != 0 ? "Copy " + piece : "Move " + piece;
+                    if (Spares().IsMatch(Mask(piece)) && (Wishes.Of(piece) & Wish.Change) == 0 && sentence.Length > one.Length) { limits.Add(piece); first = false; continue; }
                     var own = Asks(piece);
                     if (own && piece != one && head is { } over_) { parts[over_.At] = ("", false); parts.Add((piece, true)); first = false; continue; }
                     if (own) parts.Add((piece, block.Listed));
@@ -95,6 +96,8 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
         return new Orders([.. all.Take(Most).Select((t, i) => new Order(i + 1, t))], limits, over, context);
     }
 
+    [GeneratedRegex(@"^\s*(?:(?:please|can you|tolong)\s+)*(?:clean|tidy|sort|organi[sz]e|kemaskan|bersihkan)(?:\s+(?:up|out))?\s+(?:my|the)\s+(?<w>[\p{L} ]{3,30}?)[.!:,]*\s*$", How)] private static partial Regex JustTidy();
+    [GeneratedRegex(@"\b(?:all|everything|every|each|semua)\b", How)] private static partial Regex All_();
     private static bool Begin2(string piece) => StartsWithVerb(piece) || Question().IsMatch(piece);
     [GeneratedRegex(@"^\s*(?:(?:please|a|some|quick)\s+)*(?:clean(?:ing)?[\s-]?up|tidy(?:ing)?(?:[\s-]up)?|house ?keeping|kemas(?:kan)?|pembersihan)(?:\s+(?:time|list|please|today|for today))?\s*:\s*$", How)] private static partial Regex TidyHead();
     [GeneratedRegex(@"^\s*(?!(?:how|what|is|are|when)\b)[^\n]{3,}?\s(?:into|to|onto|ke(?:\s+dalam)?)\s+(?:(?:a|the|my|another|one)\s+)?(?:new\s+)?(?:folder|desktop|documents|downloads|pictures|music|videos|archive|[""“])", How)] private static partial Regex ThingToPlace();
@@ -112,7 +115,7 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
     [GeneratedRegex(@"(?:^|[.!?\n]\s*)(?:(?:please|can you|could you|now|so|then|i (?:need|want) you to|kindly|just|and|help me(?: to)?|let['’]?s)\s+)*(?:do|sort|handle|take care of|work (?:through|on)|go through|complete|finish|get|help(?: me)? with|run through|carry out|tackle|deal with)\s+(?:(?:all|each|every one)\s+)?(?:of\s+)?(?:these|the following|those|this list|my list|the list|them)(?:\s+(?:things|tasks|jobs|items|points|steps|chores|to-?dos?))?(?:\s+(?:out|done|off))?(?<more>(?![^:\n]*\b(?:files?|folders?|photos?|pictures|documents?|docs|pdfs?|invoices|bills|offers|by (?:date|name|size|type)|into|in my|on my)\b)[^.:\n]{0,70}):\s*$", How)] private static partial Regex SortThese();
     /// <summary>"New list:", "Here is my list for today:". But "List the files in Documents:" is a wish.</summary>
     [GeneratedRegex(@"^\s*(?:(?:here(?:['’]s| is)|this is|now|ok(?:ay)?|so|ini)[\s,]+)*(?:(?:a|my|the|this|next|new|other|second|short|long|to-?do|today['’]?s)\s+)*(?:list|senarai(?: baru)?)(?:\s+(?:for|of|untuk)\s+\p{L}+(?:\s+\p{L}+)?)?\s*:\s*$", How)] private static partial Regex ListHead();
-    [GeneratedRegex(@"^\s*(?:(?:tolong|sila|kemudian|lepas itu|boleh)\s+)*(?:buat|buatkan|selesaikan)\s+(?:semua\s+)?(?:perkara|tugasan|kerja|benda|yang)?\s*(?:ini|berikut|di bawah)\s*(?:ya|untuk saya|sekarang)?\s*:?\s*$", How)] private static partial Regex DoThese();
+    [GeneratedRegex(@"^\s*(?:(?:tolong|sila|kemudian|lepas itu|boleh)\s+)*(?:buat|buatkan|selesaikan)\s+(?:(?:\d+|dua|tiga|empat|lima)\s+(?:perkara|tugasan|kerja|benda)|(?:semua\s+)?(?:perkara|tugasan|kerja|benda|yang)?\s*(?:ini|berikut|di bawah))\s*(?:ya|untuk saya|sekarang)?\s*:?\s*$", How)] private static partial Regex DoThese();
     private static string Join(List<(string Text, bool Listed)> parts)
     {
         var context = "";
@@ -129,6 +132,14 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
                 if (PlainOrder.Of(parts[i - 1].Text) is [{ Names: [var only] }] && only[0] != '\u0001' && Watch.Names(parts[i].Text).Count == 0 && It().IsMatch(parts[i].Text)) parts[i] = (It().Replace(parts[i].Text, $"\"{only}\"", 1), parts[i].Listed);
                 else if (Watch.Names(parts[i].Text).Count == 0 && Back().IsMatch(Mask(parts[i].Text)) && parts[i - 1].Text.Length < 250) parts[i] = ($"{parts[i].Text.TrimEnd('.', ' ')} (It is about this: {parts[i - 1].Text.Replace("(", "", StringComparison.Ordinal).Replace(")", "", StringComparison.Ordinal).ReplaceLineEndings(" ").Trim().TrimEnd('.', ',')})", parts[i].Listed);
                 (parts[i - 1], parts[i]) = (parts[i], parts[i - 1]);
+            }
+        for (var i = 1; i < parts.Count; i++)
+            if (OnlyNumbers().Match(parts[i].Text) is { Success: true } bare && Watch.ByNumber(parts[i - 1].Text) is [.., var its]) parts[i] = ($"{bare.Groups["a"].Value}{its.Noun} {bare.Groups["b"].Value}", parts[i].Listed);
+        // "Clean my desktop, move everything on it to Old": the second says how, and nothing is deleted.
+        for (var i = 0; i + 1 < parts.Count; i++)
+            if (!parts[i].Listed && !parts[i + 1].Listed && JustTidy().Match(parts[i].Text) is { Success: true } tidy && (Wishes.Of(parts[i + 1].Text) & (Wish.Delete | Wish.Move | Wish.Copy | Wish.Folder)) != 0 && (Back().IsMatch(parts[i + 1].Text) || All_().IsMatch(parts[i + 1].Text) || parts[i + 1].Text.Contains(tidy.Groups["w"].Value.Trim(), StringComparison.OrdinalIgnoreCase)))
+            {
+                parts[i + 1] = ($"{parts[i + 1].Text.TrimEnd('.', ' ')} (It is about this: {tidy.Groups["w"].Value.Trim()})", false); parts.RemoveAt(i); i--;
             }
         for (var i = 0; i + 1 < parts.Count; i++)
         {
@@ -168,8 +179,35 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
 
     private sealed record Block(string Text, bool Listed, bool Fixed);
 
+    /// <summary>"1. delete a.txt 2. copy b.txt to desktop 3. ..." in one line is a list as well. Only when the message begins with it: in "add these to my list: 1) call the bank 2) buy milk" it is what he dictates.</summary>
+    private static string Unrolled(string text)
+    {
+        var free = Mask(text);
+        var start = 0;
+        if (!FirstOfAll().IsMatch(free))
+        {
+            if (ThingsToDo().Match(free) is not { Success: true } lead || (Wishes.Of(lead.Groups["lead"].Value) & (Wish.Change | Wish.Give)) != 0 && !DoThese().IsMatch(lead.Groups["lead"].Value)) return text;
+            start = lead.Groups["lead"].Length;
+        }
+        var (o, from, n) = (new System.Text.StringBuilder(), 0, 2);
+        for (; n < 40; n++)
+        {
+            if (Regex.Match(free[from..], $@"(?<=[^\S\n])\(?{n}[.)](?=\s+\S)", How, TimeSpan.FromSeconds(1)) is not { Success: true } m) break;
+            o.Append(text, from, m.Index).Append('\n'); from += m.Index;
+        }
+        if (n == 2) return text;
+        o.Append(text, from, text.Length - from);
+        return start > 0 ? o.Insert(start, '\n').ToString() : o.ToString();
+    }
+    [GeneratedRegex(@"^\s*(?:(?:please|ok(?:ay)?|hi|hey|hello|so|now|do this|tolong)\b[\s,:]*)*\(?1[.)]\s+\S", How)] private static partial Regex FirstOfAll();
+    /// <summary>"Two things: 1) rename a.txt 2) tell me the price", "Tolong buat 3 perkara: 1. cari surat 2. ...".</summary>
+    [GeneratedRegex(@"^(?<lead>[^:\n]{0,60}\b(?:things?|tasks?|jobs?|steps?|following|these|this|perkara|tugasan|kerja|benda|tell me|beritahu saya|i need|i want)\b[^:\n]{0,30}:)\s*\(?1[.)]\s+\S", How)] private static partial Regex ThingsToDo();
+    /// <summary>"Leave report 5 alone and delete the rest": the first is no order. It says what stays out of all the others.</summary>
+    [GeneratedRegex(@"^\s*(?:(?:and|but|please|also|tapi|dan)\s+)*(?:(?:leave|spare)\s+(?!me\b)[^,;:]{2,80}?\s*(?:\b(?:alone|untouched|in\s+peace|in\s+place|as\s+(?:it|they)\s+(?:is|are)|where\s+(?:it|they)\s+(?:is|are))\b[\s.!]*)$|keep\s+(?!(?:me|in\s+mind|only|just|going|an?\b|one\b|track|notes?\b|it\s+(?:short|simple|brief)|(?:the\s+)?(?:answer|text|mail|letter|email|summary)\b)\b)(?:the|my|our|report|file|all)\b[^,;:]{2,80}[.!]?\s*$|biarkan\s+[^,;:]{2,80}$)", How)] private static partial Regex Spares();
+
     private static IEnumerable<Block> Blocks(string text)
     {
+        text = Unrolled(text);
         var lines = text.Split('\n');
         // Numbers without a point are a list only when they really count: 1, 2, 3.
         if (lines.Select(l => BareNumber().Match(l)).Where(m => m.Success).Select(m => int.Parse(m.Groups["n"].Value, System.Globalization.CultureInfo.InvariantCulture)).ToList() is { Count: >= 2 } counts && counts.SequenceEqual(Enumerable.Range(1, counts.Count)))
@@ -298,6 +336,21 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
     [GeneratedRegex("""\s(?:in|into|to|onto|under|inside|ke|dalam|ke\ dalam)\s+(?:(?:the|my)\s+)?(?:desktop|documents|downloads|pictures|music|videos|first|second|third|fourth|fifth|last|next|other|["“][^"”]+["”]|[^\s]*[/\\][^\s]*|.*\b(?:folder|one)\b)""", How)] private static partial Regex Lands();
     [GeneratedRegex(@"\s*\([^)]*\)$")] private static partial Regex Tail();
 
+    private const string Few = @"\d{1,6}(?:\s*(?:,\s*(?:and\s+)?|\band\b|\bto\b|\bdan\b|\bhingga\b|-|–)\s*\d{1,6})*";
+    /// <summary>"Move report 10-15 into Q2 and 16-20 into Q3" are two things.</summary>
+    private static IEnumerable<string> Ranges(string piece)
+    {
+        if (OfRanges().Match(Mask(piece)) is not { Success: true } m) return [piece];
+        var before = piece[..m.Groups["l"].Index];
+        var all = new List<string> { piece[..m.Groups["more"].Index] };
+        foreach (Match next in NextRange().Matches(Mask(piece)[m.Groups["more"].Index..])) all.Add(string.Concat(before, piece.AsSpan(m.Groups["more"].Index + next.Groups["w"].Index, next.Groups["w"].Length)));
+        return all;
+    }
+    [GeneratedRegex($@"^\s*(?:(?:please|then|also)\s+)*(?:move|copy|put|pindahkan|salin)\s+(?:(?:the|all)\s+)*\p{{L}}{{3,}}\s+(?<l>{Few})\s+(?:to|into|in|ke)\s+\S.*?(?<more>(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+)(?:the\s+)?{Few}\s+(?:to|into|in|ke)\s+\S.*?)+)$", How)] private static partial Regex OfRanges();
+    [GeneratedRegex($@"(?:\s*,\s*(?:and\s+)?|\s+and\s+)(?:the\s+)?(?<w>{Few}\s+(?:to|into|in|ke)\s+\S.*?)(?=(?:\s*,\s*(?:and\s+)?|\s+and\s+)(?:the\s+)?\d|$)", How)] private static partial Regex NextRange();
+    /// <summary>"Copy report 1 to 3 and delete 4": the fourth report.</summary>
+    [GeneratedRegex($@"^(?<a>\s*(?:(?:and|then|also|please)\s+)*(?:delete|remove|copy|move|open|rename|padam|salin|pindahkan|buka)\s+)(?:(?:numbers?|no\.?)\s+)?(?<b>{Few}(?:\s+(?:to|into|too|as well|from|in|on)\b.*)?[.!]?\s*)$", How)] private static partial Regex OnlyNumbers();
+
     private static List<string> Pieces(string sentence)
     {
         var free = Mask(sentence);
@@ -315,6 +368,7 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
             var after = free[(m.Index + m.Length)..];
             if (Words().Count(before) < 2 || !Asks(before) || !StartsWithVerb(Earlier().Replace(after, ""))) continue;
             // "Copy it to my desktop and call it winner.docx": the name belongs to the copy.
+            if (after.TrimStart().StartsWith("paste", StringComparison.OrdinalIgnoreCase)) continue;
             if (NamesIt().IsMatch(after) && (Wishes.Of(sentence[from..m.Index]) & (Wish.Copy | Wish.Move | Wish.Write | Wish.Folder)) != 0) continue;
             // "... which ones I can delete, and why": the last word belongs to it.
             if (Words().Count(after) <= 2 && Question().IsMatch(after)) continue;
@@ -329,7 +383,7 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
             from = m.Index + m.Length;
         }
         all.Add(sentence[from..].Trim());
-        return [.. all.Where(a => a.Length > 0).SelectMany(Shared).Select(Wishes.AsCopy)];
+        return [.. all.Where(a => a.Length > 0).SelectMany(Shared).SelectMany(Ranges).Select(Wishes.AsCopy)];
     }
 
     [GeneratedRegex(@"^\s*(?:(?:and|so|also|dan|மற்றும்)\s+)?(?:(?:where|when|why|who|how|how much|how many|how long|(?:at )?what time|which one|since when|until when|with whom|di mana|bila|kenapa|siapa|berapa|pukul berapa|dengan siapa|எங்கே|எப்போது|ஏன்|யார்|யாருடன்|எவ்வளவு|எத்தனை மணிக்கு|எத்தனை)(?:\s*(?:,|\band\b|\bdan\b|&|\bor\b|மற்றும்))*\s*)+(?:exactly|please)?\s*\?*\s*$", How)] private static partial Regex OnlyAsking();
