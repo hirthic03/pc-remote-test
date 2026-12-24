@@ -111,6 +111,8 @@ try {
     round++;
     for (let i = 0; i < quiet; i++) { if (chance(3)) await ping(); else { await ready(); await make(); } ahead += 1 + chance(4); s.ahead(ahead); }
     check();
+    // The stand-in for the model writes down every question. After 1,500 of them these notes alone had filled the small disk, and PC Remote said so and did nothing more, as it should.
+    for (const note of ['asked', 'shaped']) if (existsSync(join(s.root, `brain/small.json.${note}`))) writeFileSync(join(s.root, `brain/small.json.${note}`), '');
     const name = Object.keys(BLOWS)[chance(Object.keys(BLOWS).length)]; blows[name] = (blows[name] ?? 0) + 1;
     const t = Date.now(); if (process.env.TALK) say(name);
     // Half of the blows fall while a file is being written, or while an answer is being written.

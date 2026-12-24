@@ -189,6 +189,8 @@ internal static partial class Sums
         return FactReader.Of(answer).Any(a => a.Amount is not null && right.Any(r => a.StandsIn(r, rounded: true))) ? null : $"He said what is not to be counted. This is right: {string.Join(". ", without)}. Give that sum.";
     }
 
+    /// <summary>Of all that was added up, what he asked for in so many words.</summary>
+    public static IEnumerable<string> Right(IReadOnlyList<string> facts) => facts.Where(f => f.Contains(", without \"", StringComparison.Ordinal) || f.StartsWith(Theirs, StringComparison.Ordinal) || f.StartsWith("Only \"", StringComparison.Ordinal) && f.Contains("\" together, ", StringComparison.Ordinal));
     private const string Theirs = "The sum that he asks for, ";
     private static string Say(decimal d) => Calculator.Number(d);
     private static string Place(Sheet s, string file) => s.Name.Length > 0 ? $"{s.Name}" : file;
