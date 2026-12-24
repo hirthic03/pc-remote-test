@@ -210,19 +210,30 @@ public sealed class PostBox(AppPaths paths, IPostman postman, ChainedLog log, Ti
             using var mail = Build(d, account.Name);
             var to = string.Join(", ", d.To.Concat(d.Cc));
             // Before the first letter goes out it is written down. If the power fails now, he is told that nobody knows.
-            log.Write("mail", $"sending to {(to.Length > 300 ? to[..300] + "…" : to)}: {d.Subject}{(d.Files.Count > 0 ? $" ({d.Files.Count} files)" : "")}");
-            lock (_gate) Write(Read() with { Open = new OpenMail(to, d.Subject, time.GetUtcNow()) });
-            var (gone, why) = await postman.SendAsync(new MailServer(account.Host, account.Port, account.Start), account.User, password, mail, stop);
-            lock (_gate)
+            try
             {
-                Write(Read() with { Open = null });
-                if (gone != Gone.NotSent && d.To.Count == 1) Learn(named, d.To[0]);
+                log.Write("mail", $"sending to {(to.Length > 300 ? to[..300] + "…" : to)}: {d.Subject}{(d.Files.Count > 0 ? $" ({d.Files.Count} files)" : "")}");
+                lock (_gate) Write(Read() with { Open = new OpenMail(to, d.Subject, time.GetUtcNow()) });
             }
-            log.Write("mail", gone switch { Gone.Sent => "sent", Gone.NotSent => $"not sent: {why}", _ => $"not known: {why}" });
+            catch (Exception e) when (IsDisk(e)) { throw new RefusedException("The PC could not write down that this mail goes out, so it was not sent. Is its disk full?"); }
+            var (gone, why) = await postman.SendAsync(new MailServer(account.Host, account.Port, account.Start), account.User, password, mail, stop);
+            // From here on it is out, or it is not. If the disk is full now, that must not turn "sent" into "that did not work", or he sends it twice.
+            try
+            {
+                lock (_gate)
+                {
+                    Write(Read() with { Open = null });
+                    if (gone != Gone.NotSent && d.To.Count == 1) Learn(named, d.To[0]);
+                }
+                log.Write("mail", gone switch { Gone.Sent => "sent", Gone.NotSent => $"not sent: {why}", _ => $"not known: {why}" });
+            }
+            catch (Exception e) when (IsDisk(e)) { /* What became of the mail is told to him all the same. */ }
             return (gone, why);
         }
         finally { _one.Release(); }
     }
+
+    private static bool IsDisk(Exception e) => e is IOException or UnauthorizedAccessException or LogUnavailableException;
 
     /// <summary>A mail that was on its way when the power failed. Shown for two days on the page PC.</summary>
     public string? Notice()

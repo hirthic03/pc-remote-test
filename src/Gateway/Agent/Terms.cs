@@ -12,6 +12,8 @@ internal static partial class Terms
     public static IReadOnlyList<string> Facts(IEnumerable<(string From, string Text)> read)
     {
         var all = new List<string>();
+        // What code worked out itself is no paper. Read once more, "12 months from 1 March on end on 28 February" gave a second and wrong day.
+        read = [.. read.Where(r => r.From != Proof.WorkedOut)];
         foreach (var (from, text) in read)
             foreach (Match m in Span().Matches(text).Concat(Later().Matches(text)))
             {

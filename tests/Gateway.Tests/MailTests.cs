@@ -193,6 +193,23 @@ public sealed class MailTests : IDisposable
     }
 
     [Fact]
+    public async Task A_disk_that_is_full_never_turns_sent_into_not_sent()
+    {
+        var man = new Stand();
+        using var box = new PostBox(_paths, man, new ChainedLog(_paths.Log, _time), _time);
+        await box.ConnectAsync(new NewMail("gmail", "me@gmail.com", "Omar", "abcdefghijklmnop", null, null, null), default);
+        var mail = new Draft("me@gmail.com", ["a@b.my"], [], "Hi", "Hello", []);
+        // Nothing can be written any more at the moment when the server has said yes.
+        man.How = _ => { File.Delete(_paths.Mail); Directory.CreateDirectory(Path.Combine(_paths.Mail, "x")); return (Gone.Sent, null); };
+        Assert.Equal((Gone.Sent, null), await box.SendAsync(mail, "Azlan", default));
+        Assert.Single(man.Sent);
+        // And before the first letter: then nothing goes out, and he hears why.
+        var e = await Assert.ThrowsAnyAsync<Exception>(() => box.SendAsync(mail, "Azlan", default));
+        Assert.True(e is RefusedException or IOException or UnauthorizedAccessException, e.GetType().Name);
+        Assert.Single(man.Sent);
+    }
+
+    [Fact]
     public async Task Accounts_are_tried_first_kept_locked_and_can_be_removed()
     {
         var man = new Stand();

@@ -38,6 +38,8 @@ export class Cutter {
   private spoke = false; private alive = 0;
   /** Frames since the last voice, and whether there was any at all. */
   silent = 0; heard = false; level = 0;
+  /** Grows with every moment of voice, so that one can see whether he has said more. */
+  voiced = 0;
   constructor(private readonly onPiece: (pcm: Int16Array) => void) {}
   push(s: Float32Array): void {
     const all = new Float32Array(this.rest.length + s.length); all.set(this.rest); all.set(s, this.rest.length);
@@ -64,7 +66,7 @@ export class Cutter {
     // Once he has begun, whatever is nearly as loud as he was and goes up and down is still him, also if he never pauses. To stop him in the middle would be worse than to wait too long.
     this.half.push(p); if (this.half.length > 25) this.half.shift();
     const on = this.heard && p > Math.max(QUIET, this.top * 0.2) && Math.max(...this.half) > 1.4 * Math.min(...this.half);
-    if (on || inside.length >= 3 && Math.max(...inside) > 1.5 * Math.min(...inside)) { this.spoke = true; this.heard = true; this.silent = 0; } else this.silent++;
+    if (on || inside.length >= 3 && Math.max(...inside) > 1.5 * Math.min(...inside)) { this.spoke = true; this.heard = true; this.silent = 0; this.voiced++; } else this.silent++;
     this.sound.push(f); this.power.push(p); const n = this.sound.length;
     if (this.spoke && this.silent >= 40 && n >= 250) this.cut(n - 20);
     else if (n >= 1200) { let best = n - 250; for (let k = n - 250; k < n - 5; k++) if (this.around(k) < this.around(best)) best = k; this.cut(best); }
@@ -75,14 +77,17 @@ export class Cutter {
     const piece = this.sound.slice(0, at), power = this.power.slice(0, at); this.sound = this.sound.slice(at); this.power = this.power.slice(at); this.spoke = false;
     this.give(piece, power);
   }
-  private give(frames: Float32Array[], power: number[]): void {
+  /** What would go out if he were done now. */
+  peek(): Int16Array | null { return this.packed(this.sound, this.power); }
+  private give(frames: Float32Array[], power: number[]): void { const pcm = this.packed(frames, power); if (pcm) { this.given++; this.onPiece(pcm); } }
+  private packed(frames: Float32Array[], power: number[]): Int16Array | null {
     const over = Math.max(QUIET / 2, this.room() * 1.6), maybe = power.flatMap((p, k) => p > over ? [k] : []);
     // Less than a tenth of a second that is not the room: nobody can say a word in that.
-    if (maybe.length < 5) return;
+    if (maybe.length < 5) return null;
     frames = frames.slice(Math.max(0, maybe[0]! - 16), maybe.at(-1)! + 17);
     const pcm = new Int16Array(frames.length * FRAME);
     frames.forEach((f, i) => { for (let k = 0; k < FRAME; k++) pcm[i * FRAME + k] = Math.max(-32768, Math.min(32767, Math.round(f[k]! * 32767))); });
-    this.given++; this.onPiece(pcm);
+    return pcm;
   }
   /** How many pieces went out. */
   given = 0;
@@ -96,6 +101,7 @@ export class Cutter {
 const QUIET = 0.0002;
 
 export type Tongue = 'auto' | 'en' | 'ms' | 'ta';
+interface Piece { pcm: Int16Array; early?: Promise<Said | null> }
 export interface Said { text: string; language: string | null; sure: number }
 /** asking: for the microphone. busy: he is done, and the last words are being written down. away: the PC could not be reached, and what he said is kept. */
 export interface Hearing { state: 'asking' | 'listening' | 'busy' | 'away'; level: number; text: string; seconds: number; left: number | null }
@@ -113,8 +119,14 @@ const DONE = 200, NOTHING = 600, LONGEST = 5 * 60;
 
 export class Voice {
   private stream: MediaStream | null = null; private audio: AudioContext | null = null; private node: AudioNode | null = null; private lock: { release(): Promise<void> } | null = null;
-  private readonly cutter = new Cutter((p) => { this.pieces.push(p); void this.work(); });
-  private readonly pieces: Int16Array[] = []; private readonly texts: Said[] = [];
+  private readonly cutter = new Cutter((pcm) => {
+    // Nothing was said since the PC began with it: then it is that very sound, and it is not sent a second time.
+    const same = this.early?.voiced === this.cutter.voiced ? this.early.said : undefined; if (same) this.early = null;
+    this.pieces.push(same ? { pcm, early: same } : { pcm }); void this.work();
+  });
+  private readonly pieces: Piece[] = [];
+  /** He has paused for a second and may be done. The PC writes it down already, and if he says no more, those words count. */
+  private early: { voiced: number; said: Promise<Said | null>; back: boolean } | null = null; private readonly texts: Said[] = [];
   private over = false; private ended = false; private working = false; private away = false; private began = 0; private timer = 0; private language: Tongue;
   constructor(
     private readonly hear: (pcm: Int16Array, language: Tongue) => Promise<Said>, tongue: Tongue,
@@ -154,6 +166,10 @@ export class Voice {
     // The PC listens to it once more before he is told that there was nothing.
     if (!this.cutter.heard && this.cutter.silent > NOTHING) return this.finish();
     if (this.cutter.heard && this.cutter.silent > DONE || Date.now() - this.began > LONGEST * 1000) return this.finish();
+    if (this.cutter.heard && this.cutter.silent > 50 && (!this.early || this.early.back && this.early.voiced !== this.cutter.voiced) && this.pieces.length === 0 && !this.working) {
+      const pcm = this.cutter.peek();
+      if (pcm) { const e = { voiced: this.cutter.voiced, said: this.hear(pcm, this.language).catch(() => null), back: false }; this.early = e; void e.said.then(() => { e.back = true; }); }
+    }
     this.tell('listening');
   }
   private tell(state: Hearing['state']): void {
@@ -176,9 +192,10 @@ export class Voice {
     this.working = true;
     try {
       while (this.pieces.length > 0 && !this.over) {
-        const piece = this.pieces[0]!; let said: Said | null = null;
+        const piece = this.pieces[0]!; let said: Said | null = piece.early ? await piece.early : null;
+        if (this.over) return;
         for (let tries = 1; !said; tries++) {
-          try { said = await this.hear(piece, this.language); }
+          try { said = await this.hear(piece.pcm, this.language); }
           catch (e) {
             if (this.over) return;
             if (!(e instanceof Error && 'kind' in e && e.kind === 'away')) return this.fail(e instanceof Error ? e : new Error('That did not work.'));

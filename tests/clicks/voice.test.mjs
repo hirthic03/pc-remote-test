@@ -46,6 +46,17 @@ on('he taps, speaks, and it is done without typing', async (s) => {
   const m = await s.page.evaluate(() => ({ opened: window.pcrMic.opened, stopped: window.pcrMic.stopped })); assert.deepEqual(m, { opened: 1, stopped: 1 });
 });
 
+on('a pause in the middle: what the PC began too early does not count, and nothing is there twice', async (s) => {
+  await mic(s); await s.addPhone('chat'); s.ears(says('Email Azlan.', 'Email Azlan that we come at three.')); s.ai([{ if: '.', say: 'All right.' }]);
+  await talk(s); await speak(s, 1000); await sleep(1700); await speak(s, 1200); await s.see(/Sending in/, 20_000); assert.equal(await field(s).inputValue(), 'Email Azlan that we come at three.');
+  assert.equal(s.heard.length, 2); assert.ok(s.heard[1].seconds > s.heard[0].seconds + 2, JSON.stringify(s.heard));
+});
+
+on('the PC begins to write in his first pause, so he waits less', async (s) => {
+  await mic(s); await s.addPhone('chat'); s.ears({ mood: 'slow', says: [{ text: 'What is two and two?', language: 'en', sure: 0.9 }] }); s.ai([{ if: '.', say: 'Four.' }]);
+  await talk(s); await speak(s, 1200); const t = Date.now(); await s.see(/Sending in/, 20_000); const waited = Date.now() - t; assert.ok(waited < 7000, `he waited ${waited} ms`); assert.equal(s.heard.length, 1);
+});
+
 on('he can stop the sending and change a word', async (s) => {
   await mic(s); await s.addPhone('chat'); s.ears(says('Delete report fifty')); s.ai([{ if: '.', say: 'All right.' }]);
   await talk(s); await speak(s, 900); await s.tap('Done'); await s.see(/Sending in/, 12_000); await s.tap('Wait, let me change it'); await sleep(4000);

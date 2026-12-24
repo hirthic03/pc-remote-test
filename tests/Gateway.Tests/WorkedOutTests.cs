@@ -172,4 +172,12 @@ public sealed class WorkedOutTests
         Assert.Contains("\"lesen\"", Agent.Unsearched(ToolBook.Check("find_text", new JsonObject { ["words"] = "business licence" }), seen, "When does the business licence end?", nothing: true), StringComparison.Ordinal);
         Assert.Null(Agent.Unsearched(ToolBook.Check("find_text", new JsonObject { ["words"] = "lesen perniagaan" }), seen, "When does the business licence end?", nothing: true));
     }
+
+    [Fact]
+    public void What_was_worked_out_is_not_read_as_a_paper()
+    {
+        (string, string)[] paper = [("a.docx", "The agreement starts on 1 March 2026 and runs for 12 months.")];
+        var one = Assert.Single(Terms.Facts(paper));
+        Assert.Equal(one, Assert.Single(Terms.Facts([.. paper, (Proof.WorkedOut, one)])));
+    }
 }

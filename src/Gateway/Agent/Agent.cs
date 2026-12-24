@@ -113,6 +113,8 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             var talked = await talker.WorkAsync(turn, lines, stop, mayLook: true);
             // It says that it has done it, and it has no hands here. So it is done now.
             if (talked && Moves(lines[^1].Text) && Deeds.None.Boasts(turn.Answer.ToString())) { turn.Clear(); await new Run(this, turn, lines, "change", limits, trouble).GoAsync(stop); return "change"; }
+            // "When does the boat come?" "I do not know." It had looked nowhere. It may say so when his files hold nothing, and not before.
+            if (talked && KnowsNothing().IsMatch(turn.Answer.ToString()) && turn.Answer.Length < 400) { talked = false; turn.Clear(); }
             if (talked)
             {
                 await new Checker(turn, lines, time, Reckoned.Nothing, (words, warmth, s) => WordsAsync(turn, Talker.Fixed, b => Talker.Rest(lines, b, time, turn.Answer.ToString(), words), warmth, s),
@@ -124,6 +126,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         await new Run(this, turn, lines, box, limits, trouble).GoAsync(stop);
         return box;
     }
+    [GeneratedRegex(@"\b(?:i\s+(?:do\s+not|don['’]?t|cannot|can['’]?t)\s+(?:know|say|tell|have\s+(?:any\s+|that\s+|this\s+|the\s+)?(?:information|details?|data|record))|i\s+have\s+no\s+(?:information|idea|details?|record|data)|i['’]?m\s+not\s+(?:sure|aware)|(?:saya\s+)?(?:tidak|tak)\s+(?:tahu|pasti|mempunyai\s+maklumat)|tiada\s+maklumat)\b|தெரியவில்லை|தெரியாது", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex KnowsNothing();
     private void Log(string what) => log?.Write("watch", what);
 
     /// <summary>Asks for something in a forced shape. If the server goes away in the middle, it is asked again, perhaps by the other brain.</summary>

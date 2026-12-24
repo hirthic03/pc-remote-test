@@ -105,6 +105,16 @@ public sealed class AgentTests : IDisposable
         Assert.Contains(brain.Asked, q => q.Rest.Contains("This paper is OLDER than", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task It_may_only_say_that_it_does_not_know_after_it_has_looked()
+    {
+        var (_, tools, _, answer) = await AskAsync("When does the boat come?", [Box("talk"), "I do not know.", Act("find_text", """{"words":"boat"}"""), Act("answer"), "The boat comes on 12 January 2027."], _ => "minutes.docx: The boat comes on 12 January 2027.");
+        Assert.Contains("find_text", tools.Did); Assert.Equal("The boat comes on 12 January 2027.", answer);
+        // What it knows by itself needs no files.
+        (_, tools, _, answer) = await AskAsync("What is the capital of Malaysia?", [Box("talk"), "Kuala Lumpur."]);
+        Assert.Empty(tools.Did); Assert.Equal("Kuala Lumpur.", answer);
+    }
+
     private static string Box(string b) => $$"""{"box":"{{b}}"}""";
     private static string Act(string tool, string args = "{}") => $$"""{"tool":"{{tool}}","args":{{args}}}""";
 
