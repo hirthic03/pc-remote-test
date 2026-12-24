@@ -178,6 +178,9 @@ public sealed class OrdersTests
     [Fact]
     public void What_is_to_be_left_alone_holds_for_all_the_rest() => Assert.Equal(["Leave report 5 alone"], Orders.Of("Leave report 5 alone and delete the rest").Limits);
 
+    [Theory] [InlineData("Translate to Malay: is the offer still valid?", true)] [InlineData("Reply to Tan: is the offer still valid?", true)] [InlineData("pls check: is the bill overdue? then move it", false)] [InlineData("Check: does the bond cover lot 14?", false)] [InlineData("Check my mail: Dear Mr Tan, we accept.", true)]
+    public void Check_with_a_question_behind_it_dictates_nothing(string message, bool dictated) => Assert.Equal(dictated, Cut(message)[0].Contains('\n', StringComparison.Ordinal));
+
     [Theory] [InlineData("Add these to my list: 1) call the bank 2) buy milk")] [InlineData("Reply to Tan: 1. ok 2. no")]
     public void What_he_dictates_is_no_list_of_orders(string message) => Assert.Single(Cut(message));
 

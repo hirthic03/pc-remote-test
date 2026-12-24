@@ -18,6 +18,13 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
 
     /// <summary>His words speak of a deed, whatever tools the question was handed to. The small model once wrote "report-30.txt has been deleted" where it could only look.</summary>
     public bool Asked { get; init; }
+    /// <summary>He asked for something to be moved, copied, deleted or closed. When that was not done, he is told, whichever tools the AI had in its hands.</summary>
+    public bool Meant { get; init; }
+    /// <summary>In the whole chat nothing was ever done. Then "I have moved the file" is untrue, whatever he asked.</summary>
+    public bool Never { get; init; }
+    private bool Claimed(string answer) => Wanted || Asked || Never && Sentence().Split(answer).Any(s => Boast(s) && Myself().IsMatch(Plain(s)));
+    [GeneratedRegex(@"\b(?:I|I['’]ve|saya)\s+(?:have\s+|telah\s+|sudah\s+|dah\s+|just\s+|now\s+|also\s+|successfully\s+)*(?:moved|renamed|deleted|removed|copied|created|saved|written|changed|updated|added|closed|opened|restarted|memindahkan|memadam|menyalin|mencipta|menyimpan|menulis|menukar|menambah|menutup|membuka)\b", How)] private static partial Regex Myself();
+    internal static bool Ever(IReadOnlyList<ChatLine> lines) => lines.Any(l => l.Who == "did" && l.Data is not null && JsonNode.Parse(l.Data) is JsonObject d && ToolBook.Find(d["tool"]?.GetValue<string>()) is { Level: > 0 } && d["result"]?.GetValue<string>().StartsWith("Not done", StringComparison.Ordinal) == false);
     /// <summary>The words that were written into files for this question.</summary>
     public string Written { get; init; } = "";
     /// <summary>"RM 2,459.55 has been written into october.txt", and in the file stands 2589.</summary>
@@ -86,7 +93,7 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
 
     /// <summary>What an answer claims too much, said to the model. Null when it fits.</summary>
     public string? Fault(string answer) => OtherWords(answer) ?? Fault_(answer);
-    private string? Fault_(string answer) => Boasts(answer) && (Wanted || Asked) ? $"Nothing was changed on the PC, and your answer says that something was. Say that it was not done, and why.{Because}"
+    private string? Fault_(string answer) => Boasts(answer) && Claimed(answer) ? $"Nothing was changed on the PC, and your answer says that something was. Say that it was not done, and why.{Because}"
         : Claims(answer) is not { } much ? null
         : Wanted && False(answer) is { } lie ? $"Your answer says that something was {lie}. That is not true.{Hint}"
         : much && Done.Count > 0 && Partly ? $"Your answer says that everything was done. That is not true.{Hint}" : null;
@@ -94,7 +101,7 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
     /// <summary>The answer without the sentences that say something was done which was not. The small model was told so and wrote it once more: "I have deleted them all. Nothing was changed."</summary>
     public string Honest(string answer)
     {
-        if (Done.Count == 0 ? !(Wanted || Asked) || !Boasts(answer) : !Wanted || False(answer) is null) return answer;
+        if (Done.Count == 0 ? !Boasts(answer) || !Claimed(answer) : !Wanted || False(answer) is null) return answer;
         bool Lie(string s) => Done.Count == 0 ? Boast(s) : False(s) is not null;
         var kept = string.Join('\n', answer.Split('\n').Select(l => string.Join(' ', Sentence().Split(l).Where(s => !Lie(s))))).Trim();
         return kept.Any(char.IsLetter) ? kept : Done.Count == 0 ? "That was not done." : $"This is all that was done: {string.Join("; ", Done.Take(8))}.";
@@ -124,7 +131,7 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
     [GeneratedRegex(@"^(Installing|Running)", RegexOptions.Multiline)] private static partial Regex Installing();
 
     /// <summary>Said to the owner in any case, when not all of it was done. It is counted and not written by the model.</summary>
-    public string? Told => Done.Count == 0 ? Wanted || Refused.Count > 0 ? "Nothing was changed on the PC." : null
+    public string? Told => Done.Count == 0 ? Wanted || Meant || Refused.Count > 0 ? "Nothing was changed on the PC." : null
         : Left.Count > 0 ? $"Not done: {string.Join(", ", Left.Take(20))}.{(Cut ? " That was the most for one message." : "")}"
         : Partly ? $"{Done.Count} done, {(Refused.Count > 0 ? $"{Refused.Count} not done" : "")}{(Refused.Count > 0 && Cut ? ", and " : "")}{(Cut ? "not finished: that was the most for one message" : "")}." : null;
 

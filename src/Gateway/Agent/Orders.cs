@@ -261,6 +261,7 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
     }
 
     [GeneratedRegex("""^(?:"[^"\n]+"|“[^”\n]+”|«[^»\n]+»)(?=[\s.!?,;]|$)""")] private static partial Regex Opened();
+    [GeneratedRegex(@"^\s*(?:(?:hi|hey|hello|ok(?:ay)?|pls|plz|please|can you|could you|just|quick(?:ly)?|one|a|my|tolong|sila|boleh)[\s,]+)*(?:check|tell me|let me know|look|answer|question|semak|beritahu(?: saya)?|soalan)(?:\s+(?:up|for me|please|pls|quickly|first|now|dulu))*\s*$", How)] private static partial Regex JustAsks();
     /// <summary>Where the dictated text begins in this line, or null.</summary>
     private static int? Dictates(string line)
     {
@@ -270,6 +271,8 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
         {
             var before = free[..m.Index];
             // "Do the following:" is a heading, "Write to Mr Tan:" is a dictation.
+            // "Pls check: is the bill overdue? Then move it to Finance." He asks, and he dictates nothing.
+            if (JustAsks().IsMatch(before) && (Question().IsMatch(free[(m.Index + 1)..].TrimStart()) || StartsWithVerb(free[(m.Index + 1)..].TrimStart()))) return null;
             if (Heading().IsMatch(before) || SortThese().IsMatch(free[..(m.Index + 1)])) return null;
             if (Texts().IsMatch(before)) return m.Index + 1;
         }

@@ -158,6 +158,9 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
     /// <summary>"Is there a lease?" is a question and nothing else, whatever he wanted before. "Can you do the same with the other one?" is an order.</summary>
     private bool OnlyAsks => _asked == Wish.None && !IsOrder(order);
     /// <summary>"Can you delete it?" is an order, and "what happens if I delete it?" is none.</summary>
+    /// <summary>Is there an order in it, in one of its sentences? "Is the bill overdue? Then move it to Finance." has one, whatever the question before it is.</summary>
+    internal static bool HasOrder(string text, Wish of) => (Wishes.Of(text) & of) != 0 && (IsOrder(text) || SentenceEnd().Split(text).Any(s => (Wishes.Of(s) & of) != 0 && IsOrder(s)));
+    [GeneratedRegex(@"(?<=[.!?;])\s+|\n")] private static partial Regex SentenceEnd();
     internal static bool IsOrder(string text) => !(Orders.Mask(text).Contains('?', StringComparison.Ordinal) || Asking().IsMatch(text)) || Asked().IsMatch(text);
 
     /// <summary>A yes, or an order without a word of doing, such as "the July one too": then it means what was spoken of just before.</summary>
@@ -619,14 +622,18 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
     }
 
     /// <summary>Is there a deed for every kind of thing he asked for, and is nothing left that he named or that belongs to "all of them"?</summary>
-    public bool Whole(IReadOnlyList<ChatLine> now, IReadOnlyCollection<string> known)
+    public bool Whole(IReadOnlyList<ChatLine> now, IReadOnlyCollection<string> known) => _asked != Wish.None && (_asked & (Wish.Click | Wish.Windows | Wish.Script)) == 0 && Undone(now) == Wish.None && Missing(now, known) is null
+        // Only when code can count it: things that he names, or a folder that was looked into as a whole.
+        && (_numbered.Count > 0 || Must.Count > 0 || Names(order).Any(n => Path.HasExtension(n) && !Spared(n)) || Others(now, known).Counted);
+
+    /// <summary>The kinds of things he asked for of which not a single one was done yet.</summary>
+    public Wish Undone(IReadOnlyList<ChatLine> now)
     {
         var good = now.Where(l => l.Data is not null).Select(l => JsonNode.Parse(l.Data!) as JsonObject).OfType<JsonObject>()
             .Where(d => d["call"] is not null && d["result"]?.GetValue<string>().StartsWith("Not done", StringComparison.Ordinal) == false).Aggregate(Wish.None, (all, d) => all | Of(d["tool"]?.GetValue<string>() ?? "").Is);
-        var wanted = _asked & (Wish.Change & ~(Wish.Click | Wish.Windows | Wish.Script));
-        return wanted != Wish.None && (_asked & (Wish.Click | Wish.Windows | Wish.Script)) == 0 && (wanted & ~good) == 0 && Missing(now, known) is null
-            // Only when code can count it: things that he names, or a folder that was looked into as a whole.
-            && (_numbered.Count > 0 || Must.Count > 0 || Names(order).Any(n => Path.HasExtension(n) && !Spared(n)) || Others(now, known).Counted);
+        // Writing and changing the words of a file are done with the same tools.
+        if ((good & (Wish.Write | Wish.Edit)) != 0) good |= Wish.Write | Wish.Edit;
+        return _asked & Wish.Change & ~(Wish.Click | Wish.Windows | Wish.Script) & ~good;
     }
 
     /// <summary>What he asked for and what is still missing when the AI wants to stop. Null when nothing is. The AI is told once.</summary>

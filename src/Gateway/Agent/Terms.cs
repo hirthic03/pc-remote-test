@@ -38,6 +38,35 @@ internal static partial class Terms
         return null;
     }
 
+    /// <summary>"Valid for 60 days from 1 December 2026" in a list of dates: code puts the day behind it, (30 January 2027). Told to do it itself, the small model wrote the same once more.</summary>
+    public static string Filled(string text)
+    {
+        foreach (var m in Span().Matches(text).Reverse())
+        {
+            var rest = m.Groups["rest"];
+            if (FactReader.Of(rest.Value).FirstOrDefault(f => f.Whole is not null) is not { Whole: { } start } date || rest.Value.IndexOf(date.Said, StringComparison.Ordinal) is not (>= 0 and <= 4 and var at)) continue;
+            var n = int.Parse(m.Groups["n"].Value, CultureInfo.InvariantCulture);
+            if (n is 0 or > 3700 || End(start, n, m.Groups["u"].Value) is not { } end) continue;
+            var behind = rest.Index + at + date.Said.Length;
+            // Whoever has written the day already, on that line, needs no second one.
+            var line = text[(text.LastIndexOf('\n', m.Index) + 1)..].Split('\n')[0];
+            if (FactReader.Of(line).Any(d => d.Whole == end)) continue;
+            text = text.Insert(behind, $" ({end.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)})");
+        }
+        return text;
+    }
+
+    /// <summary>He wants the days written into a file. "Valid until 31 January 2027" was written there, and 60 days from 1 December end on the 30th.</summary>
+    /// <param name="files">The facts, each with the paper it comes from in brackets.</param>
+    public static string? Unwritten(IReadOnlyList<string> files, string text)
+    {
+        foreach (var f in files)
+            if (Counted().Match(f) is { Success: true } m && FactReader.Of(m.Groups["end"].Value).FirstOrDefault(d => d.Whole is not null) is { Whole: { } end } && !FactReader.Of(text).Any(d => d.Whole == end)
+                && (Regex.IsMatch(text, $@"(?<!\d){m.Groups["n"].Value}\s*(?:-\s*)?(?:days?|weeks?|months?|years?|hari|minggu|bulan|tahun)", How, TimeSpan.FromSeconds(1)) || PaperNames.Speaks(text, f[(f.LastIndexOf('(') + 1)..].TrimEnd(')'))))
+                return $"The PC has worked out by the calendar: {f}. Write exactly that date, and no other one. Use the same tool again with the whole text.";
+        return null;
+    }
+
     private static string Unit(string u) => u.ToLowerInvariant()[0] switch { 'd' or 'h' => "day", 'w' => "week", 'b' => "month", 't' or 'y' => "year", _ => u.StartsWith("mi", StringComparison.OrdinalIgnoreCase) ? "week" : "month" };
     private static DateOnly? End(DateOnly start, int n, string u)
     {

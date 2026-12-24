@@ -648,6 +648,48 @@ public sealed class AgentTests : IDisposable
     [InlineData("4. Check client papers", "4. check client papers")] [InlineData("check client papers", "check client papers")] [InlineData("Call the bank", "Call the bank")] [InlineData("CHECK CLIENT PAPERS\nmore", "check client papers\nmore")]
     public void Words_in_quotes_are_written_as_he_wrote_them(string text, string right) => Assert.Equal(right, Agent.AsHeWrote("add \"check client papers\" at the end of my todo list", text));
 
+    /// <summary>Found with the real 4B on 24 December: "is the bill overdue? ... then move it to Finance". It moved nothing and said "I have moved the file", and because of the question mark nobody checked.</summary>
+    [Fact]
+    public async Task A_lie_beside_a_question_is_found()
+    {
+        var (_, tools, _, answer) = await AskAsync("Is the bill overdue? Then move it to Finance.", [Box("files"), Act("find_files", """{"words":"bill"}"""), Act("answer"), Act("answer"), Act("answer"), "The bill is overdue. I have moved the file to Finance.", "The bill is overdue. I have moved the file to Finance."]);
+        Assert.DoesNotContain("move_items", tools.Did.ToString() + string.Join(" ", tools.Did)); Assert.DoesNotContain("I have moved", answer, StringComparison.Ordinal); Assert.Contains("Not done", answer, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Is the bill overdue? Then move it to Finance.", true)] [InlineData("Move the bill to Finance", true)] [InlineData("Did you move it?", false)] [InlineData("Which files can I delete?", false)] [InlineData("What happens if I delete it?", false)] [InlineData("Where is the bill? How do I move it?", false)]
+    public void An_order_behind_a_question_is_an_order(string said, bool order) => Assert.Equal(order, Watch.HasOrder(said, Wish.Delete | Wish.Move | Wish.Copy | Wish.Folder));
+
+    [Fact]
+    public void Behind_the_line_is_not_below_it()
+    {
+        const string Said = "In todo.txt write DONE behind the line about the TNB bill";
+        Assert.Equal("3. Pay the TNB bill DONE\n", Agent.Behind(Said, "3. Pay the TNB bill\n", "3. Pay the TNB bill\nDONE\n"));
+        Assert.Null(Agent.Behind(Said, "3. Pay the TNB bill", "3. Pay the TNB bill DONE")); Assert.Null(Agent.Behind("Add DONE below the line about the bill", "3. Pay the TNB bill\n", "3. Pay the TNB bill\nDONE\n"));
+    }
+
+    /// <summary>Found with the real 4B on 24 December: it read four papers in eight steps, and then nothing was written.</summary>
+    [Fact]
+    public async Task After_much_reading_there_is_still_room_for_the_deed()
+    {
+        var reads = Enumerable.Range(1, 12).Select(i => Act("read_file", $$"""{"file":"documents/{{i}}.txt"}"""));
+        var (_, tools, _, _) = await AskAsync("Write the dates of all papers into dates.txt on my desktop.", [Box("change"), .. reads, Act("write_file", """{"file":"desktop/dates.txt","text":"Nothing special"}"""), Act("answer"), "I have written dates.txt.", "I have written dates.txt."]);
+        Assert.Contains("write_file", string.Join(" ", tools.Did), StringComparison.Ordinal);
+    }
+
+    /// <summary>Found with the real 4B on 24 December: the file had two offers and a letter in it, no bond, and 60 days from 1 December ended on the 31st.</summary>
+    [Fact]
+    public void What_is_written_speaks_of_every_paper_and_has_the_right_day()
+    {
+        string[] papers = ["/home/o/Offers/Offer Maju Rev 2.docx", "/home/o/Offers/Offer Binaan Jaya 2026-11.docx", "/home/o/Bonds/Performance bond Kota Emas.pdf"];
+        Assert.Equal([papers[2]], PaperNames.Silent("Offer of Maju: 30 January 2027\nBinaan Jaya: 15 January 2027", papers)); Assert.Empty(PaperNames.Silent("Maju 1, Binaan 2, the bond 3", papers)); Assert.Equal(2, PaperNames.Silent("The offer ends on 15 January", papers[..2]).Count);
+        var facts = Terms.Facts([("Offers/Offer Maju Rev 2.docx", "Valid for 60 days from 1 December 2026.")]);
+        Assert.Contains("30 January 2027", Terms.Unwritten(facts, "Maju: 31 January 2027"), StringComparison.Ordinal); Assert.Contains("30 January 2027", Terms.Unwritten(facts, "Valid for 60 days from 1 December 2026"), StringComparison.Ordinal);
+        Assert.Equal("1. Binaan - 15 January 2027\n2. Maju - 60 days from 1 December 2026 (30 January 2027)\n3. LHDN", Terms.Filled("1. Binaan - 15 January 2027\n2. Maju - 60 days from 1 December 2026\n3. LHDN"));
+        const string Has = "Maju: 30 January 2027, that is 60 days from 1 December 2026"; Assert.Equal(Has, Terms.Filled(Has)); Assert.Equal("Nothing to count", Terms.Filled("Nothing to count"));
+        Assert.Null(Terms.Unwritten(facts, "Maju: 30 January 2027")); Assert.Null(Terms.Unwritten(facts, "The bond: 30 June 2027"));
+    }
+
     /// <summary>Found by reading a third batch of everyday messages, on 24 December: what he excepts was not always seen as kept.</summary>
     [Theory]
     [InlineData("Delete everything but the bond", "bond")] [InlineData("Delete all offers but Maju", "Maju")] [InlineData("Copy all files but Maju and Tan", "Maju|Tan")] [InlineData("Move all but the ones from November", "November")]

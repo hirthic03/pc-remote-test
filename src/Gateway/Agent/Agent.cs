@@ -181,7 +181,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
     [GeneratedRegex(@"\b(?:to|into|onto|in|from|on|off|ke|dalam|daripada|dari)\s+(?:(?:my|the|our|that|this)\s+)?(?:[\p{L}-]+\s+){0,2}?(?:to-?do(?:\s+list)?|list|notes?|file|document|sheet|workbook|table|senarai|nota|fail)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex IntoFile();
 
     /// <summary>He orders something to be done to his files. "What happens if I delete it?" does not.</summary>
-    private static bool Moves(string order) => (Wishes.Of(order) & (Wish.Delete | Wish.Move | Wish.Copy | Wish.Folder)) != 0 && (Wishes.Of(order) & (Wish.Click | Wish.Windows | Wish.Script | Wish.Close)) == 0 && Watch.IsOrder(order);
+    private static bool Moves(string order) => (Wishes.Of(order) & (Wish.Delete | Wish.Move | Wish.Copy | Wish.Folder)) != 0 && (Wishes.Of(order) & (Wish.Click | Wish.Windows | Wish.Script | Wish.Close)) == 0 && Watch.HasOrder(order, Wish.Delete | Wish.Move | Wish.Copy | Wish.Folder);
 
     [GeneratedRegex(@"(?:^|[.;,:\n]|\b(?:and|then|also|please|dan|kemudian|lalu|tolong))\s*(?:(?:and|then|also|please|after that|dan|kemudian|lepas itu|tolong),?\s+)*(?:write|create|make|save|copy|move|rename|delete|add|append|put|replace|change|update|edit|tulis|buat|simpan|salin|pindah\w*|padam|tambah|tukar|ubah)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex DoesIt();
 
@@ -259,10 +259,19 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         public async Task GoAsync(CancellationToken stop)
         {
             await PrepareAsync(stop);
+            var more = 0;
             for (var step = 0; ; step++)
             {
-                if (step >= (turn.OnMain ? 12 : 8))
+                if (step >= (turn.OnMain ? 12 : 8) + more)
                 {
+                    // It read all four papers, and then it had no step left for writing the file. Reading is over, and for the deed itself there is room.
+                    if (more == 0 && !_onlyLooks && _refusedChange < 3 && _watch.Undone(_lines.Skip(lines.Count).ToList()) is not Wish.None && _watch.Missing(_lines.Skip(lines.Count).ToList(), _items.Values) is { } open)
+                    {
+                        (more, step) = (4, step - 1);
+                        Note("answer", [], "You have read enough. Now do what he asked for with the tools that change something. " + open);
+                        continue;
+                    }
+                    await FinishAsync(stop);
                     // Out of steps, but all that he asked for is done: then nothing is said about work that is left.
                     if (!_watch.Whole(_lines.Skip(lines.Count).ToList(), _items.Values)) Note("answer", [], Deeds.Enough);
                     break;
@@ -275,6 +284,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
                     if (await LookAgainAsync(stop)) continue;
                     // It wants to stop although something he asked for is still missing. It is told so, and never twice the same.
                     if (_reminded.Count < 5 && !_onlyLooks && (_watch.Missing(_lines.Skip(lines.Count).ToList(), _items.Values) ?? Sums.NotWritten(Question, WrittenNow(), _lines)) is { } missing && _reminded.Add(missing)) { Note("answer", [], missing); await FindPaperAsync(stop); continue; }
+                    await FinishAsync(stop);
                     break;
                 }
                 // Handed over to the other tools, at most twice, so that a question cannot be passed round for ever.
@@ -296,10 +306,44 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         }
 
         /// <summary>
+        /// It deleted 26 of the 27 reports, was told that one is missing, and was content. When code knows exactly which files are left, and the same was done with the others, code does it with them as well: past the same watcher, the same rules and the same tap.
+        /// </summary>
+        private async Task FinishAsync(CancellationToken stop)
+        {
+            if (_onlyLooks || _refusedChange >= 3) return;
+            var now = _lines.Skip(lines.Count).ToList();
+            var tool = (Wishes.Of(Question) & (Wish.Delete | Wish.Move | Wish.Copy)) switch { Wish.Delete => "delete_items", Wish.Move => "move_items", Wish.Copy => "copy_items", _ => null };
+            var deeds = now.Where(l => l.Data is not null).Select(l => JsonNode.Parse(l.Data!) as JsonObject).OfType<JsonObject>().Where(d => d["call"] is not null).ToList();
+            if (tool is null || deeds.Any(d => d["result"]?.GetValue<string>() is { } r && (r.Contains("The owner said no", StringComparison.Ordinal) || r.Contains("closed to the AI", StringComparison.Ordinal)))) return;
+            if (deeds.LastOrDefault(d => d["tool"]?.GetValue<string>() == tool && d["result"]?.GetValue<string>().StartsWith("Not done", StringComparison.Ordinal) == false) is not { } last) return;
+            // With a new name for each, code cannot know which one it is to be.
+            if (tool != "delete_items" && (last["call"]!["to"]?.GetValue<string>() is not { } to || Path.HasExtension(to))) return;
+            var known = _items.Values.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            static string Leaf(string p) => p.TrimEnd('/', '\\').Split('/', '\\')[^1];
+            var left = _watch.Left(now, known).Select(n => known.Where(k => Leaf(k).Equals(n, StringComparison.OrdinalIgnoreCase)).ToList()).Where(k => k.Count == 1).Select(k => k[0]).Take(60).ToList();
+            if (left.Count == 0) return;
+            var args = last["call"]!.DeepClone().AsObject();
+            args["items"] = new JsonArray([.. left.Select(p => (JsonNode)p)]);
+            await ActAsync(new JsonObject { ["tool"] = tool, ["args"] = args }, 2400, stop);
+        }
+
+        /// <summary>
         /// "Move the reports 20 to 22 and rename them": the small model looked into seven folders one after the other, and then had no steps left for the new names. Things that he calls by number code finds at once, and lays them out before the first step.
         /// </summary>
         private async Task PrepareAsync(CancellationToken stop)
         {
+            // "Write until when both offers and the bond are valid, and the LHDN deadline, into deadlines.txt": it searched for them one after the other, and forgot one.
+            if (_box == "change" && (Wishes.Of(Question) & (Wish.Write | Wish.Delete | Wish.Move | Wish.Copy)) == Wish.Write && Lists_().IsMatch(Question))
+            {
+                var (papers, called) = (new List<string>(), new List<string>());
+                foreach (var w in Telling(Aim().Replace(Orders.Mask(Question), " ")).Where(w => w.Length > 3 && !OfForm().IsMatch(w) && !Greets().IsMatch(w) && !w.All(c => c is 'x' or 'X')).Take(8))
+                {
+                    if (await agent.Doing.LikeAsync(w.Length > 4 && w.EndsWith('s') && !w.EndsWith("ss", StringComparison.Ordinal) ? w[..^1] : w, stop) is not { } hits) break;
+                    if (hits.Except(papers).ToList() is { Count: > 0 and <= 4 } more_ && hits.Count <= 4) { papers.AddRange(more_); called.Add(w); }
+                }
+                // One word alone may be chance. Several papers in one breath are what he wants to have in it.
+                if (called.Count > 1) { LayOut(string.Join(", ", called), papers, "the papers that he names"); _wanted.AddRange(papers); }
+            }
             if (_box != "change" || (Wishes.Of(Question) & (Wish.Delete | Wish.Move | Wish.Copy | Wish.Edit)) == 0) return;
             // "Move everything from Downloads, but not the supplier message": it searched for the one thing that is to stay, over and over. What lies there, code lays out.
             if (WholeOf().Match(Question) is { Success: true } whole) await ActAsync(new JsonObject { ["tool"] = "list_folder", ["args"] = new JsonObject { ["folder"] = whole.Groups["f"].Value.ToLowerInvariant() } }, 2400, stop);
@@ -310,6 +354,13 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
                 if (near.Count == 0 && InEnglish.TryGetValue(by.Noun, out var english) && await agent.Doing.NumberedAsync(english, null, stop) is { } too) (meant, near) = (by with { Noun = english }, too);
                 if (Exactly(meant, near) is not { Count: > 0 } exactly) continue;
                 LayOut($"{by.Noun} {string.Join(", ", by.Numbers.Take(12))}{(by.Numbers.Count > 12 ? " …" : "")}", exactly, "exactly those that he calls by number");
+            }
+            // "Delete all reports except 1, 15 and 30. Rename the ones that stay ...": which ones those are, he said one sentence before.
+            if (Staying().IsMatch(Question) && lines.SkipLast(1).Where(l => l.Who == "you").Select(l => l.Text).LastOrDefault(t => Watch.Kept(t).Numbers.Count > 0) is { } said_ && AllThose().Match(said_) is { Success: true } those
+                && await agent.Doing.NumberedAsync(those.Groups["n"].Value.TrimEnd('s'), null, stop) is { Count: > 0 } lie && Exactly(new Watch.Numbered(those.Groups["n"].Value.TrimEnd('s'), Watch.Kept(said_).Numbers), lie) is { Count: > 0 } stay)
+            {
+                LayOut($"{those.Groups["n"].Value} {string.Join(", ", Watch.Kept(said_).Numbers.Take(12))}", stay, "exactly those that stay");
+                _watch.Must.AddRange(stay);
             }
             // And the files that he names himself: "todo.txt", "my todo list". It wrote "Documents/todo.txt", and the file lies on the desktop.
             var (there, said) = (new List<string>(), new List<string>());
@@ -369,7 +420,9 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             return [.. _items.Values.TakeLast(12).Select(p => p.TrimEnd('/', '\\').Split('/', '\\')[^1]).Distinct(StringComparer.OrdinalIgnoreCase).Take(5)];
         }
 
-        private bool _again;
+        private bool _again, _toldSilent, _toldTerm;
+        // Papers that he names as what is to stand in the file.
+        private readonly List<string> _wanted = [];
         private string? _compared;
 
         /// <summary>
@@ -462,9 +515,15 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
                 if (Signed().Replace(call.Text("text") ?? "", "") is { Length: > 0 } unsigned && unsigned.TrimEnd() != (call.Text("text") ?? "").TrimEnd() && !Question.Contains('[', StringComparison.Ordinal)) { call.Args["text"] = unsigned.TrimEnd(); _unsigned = true; }
                 // He quoted the words. "Check client papers" is nearly what he wrote, and nearly is not good enough.
                 if (call.Text("text") is { Length: > 0 } theirs && AsHeWrote(Question, theirs) is var his && his != theirs) call.Args["text"] = his;
+                // "Write until when both offers and the bond are valid": the file had the offers only, and one of the days was counted wrongly.
+                if (!_toldSilent && name == "write_file" && PaperNames.Silent(call.Text("text") ?? "", _wanted) is { Count: > 0 } silent) { _toldSilent = true; Note(name, args, $"Your text says nothing about {string.Join(" and ", silent.Select(s => $"\"{s.TrimEnd('/', '\\').Split('/', '\\')[^1]}\""))}, and he named that too. Read it if you have not, and then use {name} again with the whole text."); return; }
+                if (Terms.Wanted(Question) && call.Text("text") is { Length: > 0 } open && Terms.Filled(open) is var filled && filled != open) call.Args["text"] = filled;
+                if (!_toldTerm && Terms.Wanted(Question) && Terms.Unwritten(Terms.Facts(Checker.Reads(_lines, deeds: false).Where(r => r.Shown).Select(r => (r.From, r.Text))), call.Text("text") ?? "") is { } term) { _toldTerm = true; Note(name, args, term); return; }
                 if (!_toldMissing && Rows.Missing(Question, call.Text("text") ?? "", _lines) is { } rows) { _toldMissing = true; Note(name, args, rows); return; }
                 if (Rows.Sorted(Question, call.Text("text") ?? "") is { } sorted) call.Args["text"] = sorted;
             }
+            // "Write DONE behind the line about the bill": behind it, and not below it.
+            if (name == "edit_file" && Behind(Question, call.Text("find") ?? "", call.Text("replace") ?? "") is { } behind) call.Args["replace"] = behind;
             // What it is about to write is compared before the owner is asked, so that he sees at the card what stands nowhere.
             var doubt = Checker.Invented(Checker.Written(name, call.Args), _lines, agent.Time);
             var fewer = _watch.Without(call);
@@ -701,7 +760,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         {
             // "Show me the file again" may have come to the tools for changing. That nothing was changed is then no news.
             var looks = (Wishes.Of(Question) & Wish.Change) == 0 && ((Wishes.Of(Question) & Wish.Look) != 0 || !Watch.IsOrder(Question));
-            var deeds = Deeds.Of(_lines, wanted: _box is "change" or "click" or "admin" && !looks) with { Asked = (Wishes.Of(Question) & Wish.Change & ~Wish.Script) != 0 && Watch.IsOrder(Question), Stopped = [.. turn.Stopped.Skip(_stops)], Written = WrittenNow() };
+            var deeds = Deeds.Of(_lines, wanted: _box is "change" or "click" or "admin" && !looks) with { Asked = Watch.HasOrder(Question, Wish.Change & ~Wish.Script), Meant = Watch.HasOrder(Question, Wish.Delete | Wish.Move | Wish.Copy | Wish.Folder | Wish.Close), Never = !Deeds.Ever(_lines), Stopped = [.. turn.Stopped.Skip(_stops)], Written = WrittenNow() };
             // Only when something was done at all. Otherwise it says already that nothing was.
             if (deeds.Done.Count > 0) deeds = deeds with { Left = _watch.Left(_lines.Skip(lines.Count).ToList(), _items.Values) };
             if (!_onlyLooks && _box != "pc" || !_lines.Any(l => l.Data is not null)) return Reckoned.Nothing with { Deeds = deeds };
@@ -838,6 +897,19 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
     /// <summary>"Hey can you put the two offers ...": it looked for a file called "hey offers".</summary>
     [GeneratedRegex(@"^(?:hey|hi|hello|yo|bro|boss|pls|plz|please|thanks?|thx|cheers|good|morning|evening|afternoon|quickly|quick|asap|kindly|cop(?:y|ies)|originals?|leave|sila|hai|salam|selamat|pagi|petang|terima|kasih|salinan)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Greets();
 
+    /// <returns>The new text with the word on the same line, or null when nothing is to be mended.</returns>
+    internal static string? Behind(string question, string find, string replace)
+    {
+        var (old, now) = (find.TrimEnd('\n', '\r'), replace.TrimEnd('\n', '\r'));
+        if (old.Length == 0 || old.Contains('\n', StringComparison.Ordinal) || !BehindLine().IsMatch(question) || !now.StartsWith(old + "\n", StringComparison.Ordinal)) return null;
+        var more = now[(old.Length + 1)..].Trim();
+        return more.Length is 0 or > 60 || more.Contains('\n', StringComparison.Ordinal) ? null : old + " " + more + find[old.Length..];
+    }
+    [GeneratedRegex(@"\b(?:behind|next\s+to|beside|at\s+the\s+end\s+of|di\s+belakang|di\s+hujung)\s+(?:(?:the|that|this|it)\s+)*(?:line|row|entry|item|point|task|one|baris|it)\b|\b(?:behind|next\s+to)\s+(?:it|that|the)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex BehindLine();
+
+    [GeneratedRegex(@"\b(?:(?:the\s+)?(?:ones?|those|files?|reports?|three|two|four|five)\s+(?:that|which|who)\s+(?:stay|remain|are\s+left|i\s+keep|are\s+kept)|the\s+(?:remaining|kept)\s+(?:ones|files|two|three|four|five|reports?)|yang\s+(?:tinggal|kekal))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Staying();
+    [GeneratedRegex(@"\b(?:all|every|semua)\s+(?:(?:of|the|my)\s+)*(?<n>\p{L}{3,})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex AllThose();
+    [GeneratedRegex(@"\b(?:and|both|all|each|dan|kedua-dua|semua)\b|,", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Lists_();
     private const string Places = @"\s+(?:(?:the|my)\s+)?(?<f>desktop|documents|downloads|pictures|music|videos)\b(?!\s*[/\\])";
     /// <summary>"Everything from Downloads", "all files on my desktop", "empty the Downloads folder".</summary>
     [GeneratedRegex(@"\b(?:everything|all\s+(?:of\s+)?(?:(?:the|my)\s+)?(?:files|documents|things|stuff)|every\s+file|semua(?:nya)?(?:\s+fail)?)\b(?:(?!\b(?:to|into|onto|ke)\b)[^.;\n]){0,40}?\b(?:from|in|on|out\s+of|inside|dari|daripada|di|dalam)" + Places + @"|\b(?:empty|clear(?:\s+out)?|clean\s+(?:up|out)|kosongkan)" + Places + @"|\b(?:everything|semua(?:nya)?)\s+(?:on|in|di)\s+(?:it|there|situ)\b.*\(It is about this: (?<f>desktop|documents|downloads|pictures|music|videos)\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] internal static partial Regex WholeOf();
