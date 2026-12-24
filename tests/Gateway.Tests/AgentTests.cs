@@ -631,6 +631,23 @@ public sealed class AgentTests : IDisposable
         Assert.False(new Watch("Tell me the price of the bond", [], [], []).Whole([List(Bill)], [Bill]));
     }
 
+    [Theory]
+    [InlineData("Move everything from Downloads to a new folder called \"Sorted\" in Documents", "Downloads")] [InlineData("Delete all files on my desktop except todo.txt", "desktop")] [InlineData("Please empty the Downloads folder", "Downloads")] [InlineData("Move everything on it to a folder called Old Desktop in Documents (It is about this: desktop)", "desktop")]
+    [InlineData("Move the bond to Documents", "")] [InlineData("Copy all offers to Documents", "")] [InlineData("Padam semua fail di desktop", "desktop")]
+    public void A_whole_folder_is_laid_out_by_code(string said, string folder) => Assert.Equal(folder, Agent.WholeOf().Match(said).Groups["f"].Value);
+
+    [Fact]
+    public void A_new_name_is_not_to_be_searched_for()
+    {
+        var call = ToolBook.Check("find_files", new JsonObject { ["words"] = "supplier message" });
+        Assert.Null(Agent.Unsearched(call, new System.Text.StringBuilder(), "Move everything from Downloads to a new folder called \"Sorted\", but not the supplier message."));
+        Assert.Contains("Maju", Agent.Unsearched(call, new System.Text.StringBuilder(), "Find the offer of Maju and the supplier message."), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("4. Check client papers", "4. check client papers")] [InlineData("check client papers", "check client papers")] [InlineData("Call the bank", "Call the bank")] [InlineData("CHECK CLIENT PAPERS\nmore", "check client papers\nmore")]
+    public void Words_in_quotes_are_written_as_he_wrote_them(string text, string right) => Assert.Equal(right, Agent.AsHeWrote("add \"check client papers\" at the end of my todo list", text));
+
     /// <summary>Found by reading a third batch of everyday messages, on 24 December: what he excepts was not always seen as kept.</summary>
     [Theory]
     [InlineData("Delete everything but the bond", "bond")] [InlineData("Delete all offers but Maju", "Maju")] [InlineData("Copy all files but Maju and Tan", "Maju|Tan")] [InlineData("Move all but the ones from November", "November")]

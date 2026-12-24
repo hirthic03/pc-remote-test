@@ -301,6 +301,8 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         private async Task PrepareAsync(CancellationToken stop)
         {
             if (_box != "change" || (Wishes.Of(Question) & (Wish.Delete | Wish.Move | Wish.Copy | Wish.Edit)) == 0) return;
+            // "Move everything from Downloads, but not the supplier message": it searched for the one thing that is to stay, over and over. What lies there, code lays out.
+            if (WholeOf().Match(Question) is { Success: true } whole) await ActAsync(new JsonObject { ["tool"] = "list_folder", ["args"] = new JsonObject { ["folder"] = whole.Groups["f"].Value.ToLowerInvariant() } }, 2400, stop);
             foreach (var by in Watch.ByNumber(Question).Where(b => b.Numbers.Count <= 60).Take(4))
             {
                 if (await agent.Doing.NumberedAsync(by.Noun, null, stop) is not { } near) return;
@@ -317,7 +319,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             if (there.Count == 0 && (Wishes.Of(Question) & (Wish.Delete | Wish.Move | Wish.Copy)) != 0 && Watch.ByNumber(Question).Count == 0 && !AllOf().IsMatch(Orders.Mask(Question)))
                 foreach (var part in Aim().Replace(Orders.Mask(Question), " ").Split([',', ';', '&'], StringSplitOptions.RemoveEmptyEntries).SelectMany(p => Joins().Split(p)).Take(5))
                 {
-                    var words = Telling(part).Where(w => !OfForm().IsMatch(w) && (Wishes.Of(w) & Wish.Change) == 0 && !w.All(c => c == 'x')).Take(4).ToList();
+                    var words = Telling(part).Where(w => !OfForm().IsMatch(w) && !Greets().IsMatch(w) && (Wishes.Of(w) & Wish.Change) == 0 && !w.All(c => c == 'x')).Take(4).ToList();
                     if (words.Count == 0) continue;
                     foreach (var called in new[] { string.Join(' ', words), string.Join(' ', words.Select(w => w.Length > 4 && w.EndsWith('s') ? w[..^1] : w)) }.Distinct())
                     {
@@ -458,6 +460,8 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             {
                 // "Best regards, [Your Name]": nobody knows it, so the line goes, and he is told.
                 if (Signed().Replace(call.Text("text") ?? "", "") is { Length: > 0 } unsigned && unsigned.TrimEnd() != (call.Text("text") ?? "").TrimEnd() && !Question.Contains('[', StringComparison.Ordinal)) { call.Args["text"] = unsigned.TrimEnd(); _unsigned = true; }
+                // He quoted the words. "Check client papers" is nearly what he wrote, and nearly is not good enough.
+                if (call.Text("text") is { Length: > 0 } theirs && AsHeWrote(Question, theirs) is var his && his != theirs) call.Args["text"] = his;
                 if (!_toldMissing && Rows.Missing(Question, call.Text("text") ?? "", _lines) is { } rows) { _toldMissing = true; Note(name, args, rows); return; }
                 if (Rows.Sorted(Question, call.Text("text") ?? "") is { } sorted) call.Args["text"] = sorted;
             }
@@ -823,6 +827,21 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         | கோப்பை(?:க்)?\s+(?:முழுவதும்\s+|மீண்டும்\s+)*காட்டு
         """, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.IgnorePatternWhitespace)] internal static partial Regex Shows();
 
+    /// <summary>Words that he put in quotes stand in the file letter by letter as he wrote them.</summary>
+    internal static string AsHeWrote(string question, string text)
+    {
+        foreach (Match m in InQuotes().Matches(question))
+            if (m.Groups["t"].Value is var exact && !text.Contains(exact, StringComparison.Ordinal) && text.IndexOf(exact, StringComparison.OrdinalIgnoreCase) is >= 0 and var at) text = string.Concat(text.AsSpan(0, at), exact, text.AsSpan(at + exact.Length));
+        return text;
+    }
+    [GeneratedRegex("""["“](?<t>[^"“”\n]{4,300})["”]""")] private static partial Regex InQuotes();
+    /// <summary>"Hey can you put the two offers ...": it looked for a file called "hey offers".</summary>
+    [GeneratedRegex(@"^(?:hey|hi|hello|yo|bro|boss|pls|plz|please|thanks?|thx|cheers|good|morning|evening|afternoon|quickly|quick|asap|kindly|cop(?:y|ies)|originals?|leave|sila|hai|salam|selamat|pagi|petang|terima|kasih|salinan)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Greets();
+
+    private const string Places = @"\s+(?:(?:the|my)\s+)?(?<f>desktop|documents|downloads|pictures|music|videos)\b(?!\s*[/\\])";
+    /// <summary>"Everything from Downloads", "all files on my desktop", "empty the Downloads folder".</summary>
+    [GeneratedRegex(@"\b(?:everything|all\s+(?:of\s+)?(?:(?:the|my)\s+)?(?:files|documents|things|stuff)|every\s+file|semua(?:nya)?(?:\s+fail)?)\b(?:(?!\b(?:to|into|onto|ke)\b)[^.;\n]){0,40}?\b(?:from|in|on|out\s+of|inside|dari|daripada|di|dalam)" + Places + @"|\b(?:empty|clear(?:\s+out)?|clean\s+(?:up|out)|kosongkan)" + Places + @"|\b(?:everything|semua(?:nya)?)\s+(?:on|in|di)\s+(?:it|there|situ)\b.*\(It is about this: (?<f>desktop|documents|downloads|pictures|music|videos)\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] internal static partial Regex WholeOf();
+
     /// <summary>
     /// The small model likes to search for the month and to forget the name. After a search it is told which names of the question it has not looked for yet.
     /// </summary>
@@ -832,7 +851,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         if (call.Tool.Name is not ("find_text" or "find_files")) return null;
         searched.Append(' ').Append(call.Text("words"));
         var done = searched.ToString();
-        var names = Names(question).Where(n => !done.Contains(n, StringComparison.OrdinalIgnoreCase)).Take(3).ToList();
+        var names = Names(question).Where(n => !done.Contains(n, StringComparison.OrdinalIgnoreCase) && !Regex.IsMatch(question, $"""\b(?:called|named|name\s+it|call\s+it|bernama|namakan(?:\s+ia)?|dengan\s+nama)\s+["“]?{Regex.Escape(n)}""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))).Take(3).ToList();
         if (nothing && AgentPrompts.Language(question) is { } language && language != "English")
             names.AddRange(Telling(question).Select(w => Glossary.English(w, language)).OfType<string>().Where(w => !done.Contains(w, StringComparison.OrdinalIgnoreCase)).Take(3));
         return names.Count == 0 ? null : $"Not searched for yet: {string.Join(", ", names.Distinct(StringComparer.OrdinalIgnoreCase).Select(n => $"\"{n}\""))}. If the result above does not answer the question, search for that next.";
