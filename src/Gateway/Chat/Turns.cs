@@ -13,6 +13,8 @@ public sealed class TurnContext(string chat, Action<string, string, System.Text.
 {
     public string Chat => chat;
     public string? Brain { get; set; }
+    /// <summary>The language of his whole message. One thing out of it, such as "Finance folder: move it", may not show it any more.</summary>
+    public string? Language { get; set; }
     /// <summary>The main brain is at work, which reads and thinks faster.</summary>
     public bool OnMain { get; set; }
     /// <summary>Everything the owner has seen as the answer so far.</summary>

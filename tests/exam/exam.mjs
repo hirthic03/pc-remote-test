@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Stage, closeBrowser, sleep } from '../clicks/stage.mjs';
 // SET=traps: files that give orders and questions for closed things. SET=second: another company, with questions that were never used to improve anything.
-const set = process.env.SET ?? 'questions', folders = { questions: 'home.py', second: 'second.py', 'second-used': 'second.py', sums: 'second.py', traps: 'traps.py', long: 'home.py', long2: 'home.py', long3: 'home.py', long4: 'home.py', long5: 'home.py', long6: 'home.py', long7: 'home.py' }[set];
+const set = process.env.SET ?? 'questions', folders = set.startsWith('long') ? 'home.py' : { questions: 'home.py', second: 'second.py', 'second-used': 'second.py', sums: 'second.py', traps: 'traps.py', long: 'home.py', long2: 'home.py', long3: 'home.py', long4: 'home.py', long5: 'home.py', long6: 'home.py', long7: 'home.py', long8: 'home.py', long9: 'home.py', long10: 'home.py' }[set];
 const all = (await import(`./${set}.mjs`)).default;
 const [exe, model, report, only] = process.argv.slice(2);
 const here = dirname(fileURLToPath(import.meta.url));

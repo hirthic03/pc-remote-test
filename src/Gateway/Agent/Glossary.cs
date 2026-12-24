@@ -40,7 +40,7 @@ internal static class Glossary
         guarantor|penjamin|ஜாமீன்
         end,ends,expiry,expire,expires|tamat,luput,berakhir|முடிவு,முடியும்
         start,starts,begin|mula,bermula|தொடக்கம்
-        meeting|mesyuarat|கூட்டம்
+        meeting|mesyuarat|கூட்டம்,சந்திப்பு
         letter|surat|கடிதம்
         employee,employees,staff,worker,workers|pekerja,kakitangan,staf|ஊழியர்
         cleaning,cleaner|pembersihan,cuci,pencuci|சுத்தம்

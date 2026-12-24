@@ -217,6 +217,8 @@ public sealed class ToolTests : IDisposable
         Put("Desktop/TNB bill.txt", "RM 412.60 to pay");
         Assert.Contains("Nothing in documents, but elsewhere", Eyes().Find("tnb", "documents", 1, 2400, default).Text, StringComparison.Ordinal);
         Assert.Single((await Eyes().FindTextAsync("412.60", "documents", 1, 2400, default)).Items);
+        File.WriteAllText(Path.Combine(_root, "home", "Documents", "one.pdf"), "x"); File.WriteAllText(Path.Combine(_root, "home", "Documents", "two.xlsx"), "x");
+        var both = Eyes().Find(".pdf, .xlsx", null, 1, 2400, default).Text; Assert.Contains("one.pdf", both, StringComparison.Ordinal); Assert.Contains("two.xlsx", both, StringComparison.Ordinal);
         Assert.Contains("Nothing has", Eyes().Find("zebra", null, 1, 2400, default).Text, StringComparison.Ordinal); Assert.DoesNotContain("closed to the AI", Eyes().Find("zebra", null, 1, 2400, default).Text, StringComparison.Ordinal);
         // The AI cannot see such files, so it must not say that there are none.
         foreach (var w in new[] { "passwords", "passwords.txt", "seed phrase", "id_rsa", "bank password" }) Assert.Contains("Do not say that there is none", Eyes().Find(w, null, 1, 2400, default).Text, StringComparison.Ordinal);

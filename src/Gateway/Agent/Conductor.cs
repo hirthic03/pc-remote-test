@@ -41,7 +41,8 @@ public sealed partial class Agent
             p.State = Now;
             Show();
             var one = turn.Part();
-            (one.Brain, one.OnMain) = (turn.Brain, turn.OnMain);
+            (one.Brain, one.OnMain, one.Language) = (turn.Brain, turn.OnMain, language);
+            var stops = turn.Stopped.Count;
             talk.Add(new ChatLine(0, "you", p.Order.Text, lines[^1].At, null));
             var box = "";
             try
@@ -55,7 +56,7 @@ public sealed partial class Agent
                     changed = 0;
                 }
                 box = await OneAsync(one, talk, orders.Limits, trouble, stop);
-                (p.State, p.Why) = Result(p.Order, one, box, language);
+                (p.State, p.Why) = Result(p.Order, one, box, language, stops);
                 lost = 0;
             }
             catch (Exception e) when (e is ModelException or PipeException && !stop.IsCancellationRequested) { (p.State, p.Why) = (one.Steps.Any(Changed) ? Half : Bad, e.Message); lost++; }
@@ -97,7 +98,7 @@ public sealed partial class Agent
     private static bool Changed((string Text, JsonObject Data) s) => ToolBook.Find(s.Data["tool"]?.GetValue<string>()) is { } t && (t.Level > 0 || t.Name == "undo") && s.Data["result"]?.GetValue<string>() is { } r && !r.StartsWith("Not done", StringComparison.Ordinal) && !r.StartsWith("It is not known", StringComparison.Ordinal);
 
     /// <summary>What became of one thing. Counted out of what really happened on the PC, never taken from the words of the AI.</summary>
-    private static (string State, string Why) Result(Order order, TurnContext one, string box, string? language)
+    private static (string State, string Why) Result(Order order, TurnContext one, string box, string? language, int stops)
     {
         var tried = one.Steps.Where(s => ToolBook.Find(s.Data["tool"]?.GetValue<string>()) is { } t && (t.Level > 0 || t.Name == "undo")).ToList();
         if (tried.Count > 0 && tried.All(s => Deeds.ThereAlready(s.Data))) return (Good, "That folder was there already.");
@@ -111,10 +112,12 @@ public sealed partial class Agent
         if (good.Count > 0) return left.Count > 0 ? (Half, left[^1].Text) : (Good, "");
         if (left.Count > 0) return (Bad, left[^1].Text);
         // He wanted something done, and nothing was. A question that sounds like a deed ("make a sum") was answered all the same.
-        if (box is "change" or "click" or "admin" && asked != Wish.None) return (Bad, one.Stopped.Count > 0 ? one.Stopped[^1] : language switch { "Malay" => "Tiada apa yang diubah di PC untuk ini.", "Tamil" => "இதற்காகக் கணினியில் எதுவும் மாற்றப்படவில்லை.", _ => "Nothing was changed on the PC for this." });
+        if (box is "change" or "click" or "admin" && asked != Wish.None) return (Bad, one.Stopped.Count > stops ? one.Stopped[^1] : language switch { "Malay" => "Tiada apa yang diubah di PC untuk ini.", "Tamil" => "இதற்காகக் கணினியில் எதுவும் மாற்றப்படவில்லை.", _ => "Nothing was changed on the PC for this." });
         // "I cannot give you that" is no thing done.
         if (box == Shut || Cannot().IsMatch(said)) return (Bad, "");
-        return NotFound().IsMatch(said) ? (Empty_, "") : (Good, "");
+        // "Nothing is left in Downloads" is an answer: the folder was looked into.
+        var looked = one.Steps.Any(s => s.Data["tool"]?.GetValue<string>() == "list_folder" && s.Data["result"]?.GetValue<string>().StartsWith("Folder ", StringComparison.Ordinal) == true);
+        return NotFound().IsMatch(said) && !looked ? (Empty_, "") : (Good, "");
     }
 
     /// <summary>The file that a step was about, by its name alone. "Write notes.txt anew" was refused and "add to notes.txt" was done: then notes.txt has what he wanted.</summary>

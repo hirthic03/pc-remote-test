@@ -27,6 +27,18 @@ internal static partial class Sums
             {
                 var list = same.ToList();
                 var what = list[0].Name.Length > 0 ? $"column {list[0].Name}" : "the numbers";
+                // "How much in November, not counting the rent?" Then only that is given, or the small model takes the sum with the rent in it.
+                if (Without(list, asked) is { Count: > 0 } left)
+                {
+                    var wide = Excluding().Replace(asked, " ");
+                    var some = list.Where(c => !left.Any(w => Named(c.Of.Name, w))).ToList();
+                    if (some.Where(c => Named(c.Of.Name, wide)).ToList() is { Count: > 0 } those) some = those;
+                    var sums = some.Select(c => (c, Sum: c.Cells.Where(x => !left.Any(w => Has(x.Row, w))).Sum(x => x.Amount))).ToList();
+                    var tail = $"{what}, without {string.Join(" and ", left.Select(w => $"\"{w}\""))}";
+                    foreach (var (c, sum) in sums.Take(14)) all.Add($"{Place(c.Of, name)}, {tail}: {Say(sum)}");
+                    if (sums.Count > 1) all.Add($"{(sums.Count == 2 ? $"{sums[0].c.Of.Name} and {sums[1].c.Of.Name}" : $"All {sums.Count} sheets")} together, {tail}: {Say(sums.Sum(s => s.Sum))}");
+                    continue;
+                }
                 foreach (var c in list.Take(14)) all.Add($"{Place(c.Of, name)}, {what}: all {c.Cells.Count} rows together are {Say(c.Sum)}");
                 if (list.Count > 1)
                 {
@@ -35,17 +47,31 @@ internal static partial class Sums
                     all.Add($"{(list.Count == 2 ? $"{list[0].Of.Name} and {list[1].Of.Name}" : $"All {list.Count} sheets")} together, {what}: {Say(list.Sum(c => c.Sum))}");
                     if (Average().IsMatch(asked)) all.Add($"The average of the {list.Count} sheets, {what}: {Say(Math.Round(list.Average(c => c.Sum), 2))}");
                 }
+                // "What was the biggest single one that is not rent?"
+                if (Biggest().IsMatch(asked) || Smallest().IsMatch(asked))
+                {
+                    var rows = list.SelectMany(c => c.Cells.Select(x => (x.Amount, Text: string.Join(", ", new[] { string.Join(" ", x.Row.Split(" | ").Where(w => w.Any(char.IsLetter))), c.Of.Name }.Where(w => w.Length > 0))))).ToList();
+                    if (rows.Count > 2) all.Add($"The {(Smallest().IsMatch(asked) ? "smallest" : "largest")} single amounts, {what}: {string.Join("; ", (Smallest().IsMatch(asked) ? rows.OrderBy(r => r.Amount) : rows.OrderByDescending(r => r.Amount)).Take(6).Select(r => $"{Say(r.Amount)} ({r.Text})"))}");
+                }
                 // The things that he names: "how much of that was rent?"
                 foreach (var thing in Things(list, asked).Take(6))
                 {
                     var hits = list.Select(c => (c.Of.Name, Amounts: c.Cells.Where(x => Has(x.Row, thing)).Select(x => x.Amount).ToList())).Where(h => h.Amounts.Count > 0).ToList();
+                    // "The internet for a whole year": the table holds single months.
+                    if (WholeYear().IsMatch(asked) && hits.Count > 0 && hits.All(h => h.Amounts.Count == 1 && h.Amounts[0] == hits[0].Amounts[0]) && list.All(c => c.Of.Name.Length > 0 && Word().Matches(c.Of.Name).Any(w => Watch.Month(w.Value) is not null)))
+                        all.Add($"\"{thing}\" for a whole year, 12 months at {Say(hits[0].Amounts[0])} a month: {Say(hits[0].Amounts[0] * 12)}");
                     if (hits.Sum(h => h.Amounts.Count) < 2) continue;
                     var sum = hits.Sum(h => h.Amounts.Sum());
                     all.Add($"Only the rows with \"{thing}\", {what}: {string.Join(", ", hits.Take(14).Select(h => $"{(h.Name.Length > 0 ? h.Name + " " : "")}{Say(h.Amounts.Sum())}"))}{(hits.Count > 1 ? $", together {Say(sum)}" : "")}");
                 }
             }
         }
-        return all.Count > 30 ? all[..30] : all;
+        // "Take off 5%": the percent of each of these sums.
+        if (all.Count is > 0 and <= 30 && Reckoner.Way_(asked) is { } way)
+            foreach (var f in all.Where(f => Sum().IsMatch(f)).Take(8).ToList())
+                if (Sum().Match(f) is var m && decimal.TryParse(m.Groups["n"].Value, NumberStyles.AllowThousands | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var d) && d > 0)
+                    all.Add($"{way.Percent.ToString("0.##", CultureInfo.InvariantCulture)}% {(way.Way < 0 ? "less than" : way.Way > 0 ? "more than" : "of")} the {Say(d)} of {f.Split(',')[0]} is {Say(Math.Round(way.Way == 0 ? d * way.Percent / 100 : d * (100 + way.Way * way.Percent) / 100, 2, MidpointRounding.AwayFromZero))}");
+        return all.Count > 40 ? all[..40] : all;
     }
 
     /// <summary>The same for the files that were read to their end in this chat.</summary>
@@ -72,12 +98,45 @@ internal static partial class Sums
     /// <summary>Does he ask for something that a sum may answer?</summary>
     public static bool Wanted(string question) => Asks().IsMatch(question);
     /// <summary>Does it need more than adding up?</summary>
-    public static bool More(string question) => Other().IsMatch(question);
+    public static bool More(string question) => Other().IsMatch(Excluding().Replace(question, " "));
+    /// <summary>What he does not want to be counted, as far as it stands in the table: "excluding rent and internet", "except October", "tidak termasuk sewa".</summary>
+    private static List<string> Without(List<Column> columns, string asked)
+    {
+        if (Excluding().Match(asked) is not { Success: true } m) return [];
+        var language = AgentPrompts.Language(asked);
+        return [.. Letters().Matches(m.Groups["w"].Value).Select(x => x.Value).Where(w => w.Length > 2 && !AgentPrompts.IsSmallWord(w)).Select(w => new[] { w, Glossary.English(w, language) ?? w }.FirstOrDefault(v => columns.Any(c => c.Of.Name.Length > 0 && Named(c.Of.Name, v) || c.Cells.Any(x => Has(x.Row, v))))).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+    [GeneratedRegex(@"[\p{L}\p{M}]+")] private static partial Regex Letters();
+    [GeneratedRegex(@"\b(?:without|exclud(?:ing|e|ed)|except(?:\s+for)?|not\s+(?:including|counting)|(?:do\s+not|don['’]?t)\s+(?:include|count)|other\s+than|apart\s+from|besides|leaving\s+out|(?:tidak|tak)\s+(?:termasuk|kira)|kecuali|tanpa|selain)\s+(?:(?:the|my|dari|daripada)\s+)?(?<w>[\p{L}\p{M}]+(?:(?:\s*,\s*|\s+(?:and|or|dan|atau)\s+)(?:(?:the|my)\s+)?[\p{L}\p{M}]+)*)", How)] private static partial Regex Excluding();
     [GeneratedRegex(@"\b(?:totals?|sum|how much|how many|spen[dt]\w*|expen[sc]\w*|costs?|paid|pay|altogether|together|combined|average|amount|budget|belanja\w*|perbelanjaan|jumlah\w*|berapa|kos|bayar\w*|purata|semua sekali)\b|மொத்த|எவ்வளவு|செலவு", How)] private static partial Regex Asks();
     [GeneratedRegex(@"\b(?:difference|per ?cent|half|double|twice|remain\w*|left over|more than|less than|cheaper|dearer|save[ds]?|beza|selisih|peratus|baki|minus|without|except|excluding|tanpa|kecuali)\b|%|\bhow much (?:more|less)\b", How)] private static partial Regex Other();
 
+    /// <summary>He wants a sum or a percent in a file, and what was written holds none of the results. Null when it fits, or when there is nothing to compare.</summary>
+    /// <param name="written">The words that were written for this order.</param>
+    public static string? NotWritten(string order, string written, IReadOnlyList<ChatLine> lines)
+    {
+        if (written.Length == 0 || (Wishes.Of(order) & (Wish.Write | Wish.Edit)) == 0) return null;
+        var numbers = FactReader.Of(written).Where(f => f.Amount is not null).ToList();
+        var percent = Reckoner.Percents(order, Checker.Reads(lines, deeds: false).Where(r => r.Shown).Select(r => (r.From, r.Text))).Concat(Wanted(order) ? Facts(lines, order).Where(f => f.Contains("% ", StringComparison.Ordinal)) : []).ToList();
+        var right = percent.Count > 0 ? percent : Wanted(order) ? Facts(lines, order) : [];
+        if (right.Count == 0) return null;
+        // Of a percent only the result counts, of a sum every number in it.
+        var good = right.SelectMany(f => FactReader.Of(percent.Count > 0 ? f[(f.LastIndexOf(" is ", StringComparison.Ordinal) + 4)..] : f)).ToList();
+        return numbers.Any(n => good.Any(g => n.StandsIn(g, rounded: true))) ? null
+            : $"You wrote \"{PathRules.Cut(written.ReplaceLineEndings(" "))}\", and that is not what he asked for. The PC has worked it out, and these are right: {string.Join(". ", right.Take(12))}. Write the right one into the same file with write_file.";
+    }
+
     /// <summary>Said to the model below what it has read.</summary>
     public static string Hint(IReadOnlyList<string> facts) => facts.Count == 0 ? "" : $"The PC has added up this table, and every one of these is right: {string.Join(". ", facts)}. Take the sum that he asks for from here and add up nothing yourself.";
+
+    /// <summary>He named what is not to be counted, and the answer gives another sum.</summary>
+    public static string? Fault(IReadOnlyList<string> facts, string answer)
+    {
+        var without = facts.Where(f => f.Contains(", without \"", StringComparison.Ordinal)).ToList();
+        if (without.Count == 0 || Deeds.Denies(answer) && !FactReader.Of(answer).Any(f => f.Amount is not null)) return null;
+        var right = without.SelectMany(f => FactReader.Of(f[(f.LastIndexOf(": ", StringComparison.Ordinal) + 2)..])).ToList();
+        return FactReader.Of(answer).Any(a => a.Amount is not null && right.Any(r => a.StandsIn(r, rounded: true))) ? null : $"He said what is not to be counted. This is right: {string.Join(". ", without)}. Give that sum.";
+    }
 
     private static string Say(decimal d) => Calculator.Number(d);
     private static string Place(Sheet s, string file) => s.Name.Length > 0 ? $"{s.Name}" : file;
@@ -169,5 +228,9 @@ internal static partial class Sums
     [GeneratedRegex(@"^\s*(?:no\.?|#|nr\.?|id|code|kod|year|tahun|month|bulan|day|hari|date|tarikh|phone|tel\w*|telefon|mobile|fax|postcode|poskod|ic|account|akaun|invoice(?: no\.?)?|ref\w*|rujukan|page|row|baris|lot|unit no\.?|serial\w*|percent|%|rate|price per .*|unit price|harga seunit)\s*$", How)] private static partial Regex NoSum();
     [GeneratedRegex(@"^\s*(?:grand |sub-?)?(?:total|sum|jumlah(?: besar)?)\b", How)] private static partial Regex TotalRow();
     [GeneratedRegex(@"\b(?:average|mean|purata|per month|a month|sebulan|monthly)\b", How)] private static partial Regex Average();
+    [GeneratedRegex(@"\b(?:whole|full|entire|per|a|one) year\b|\byearly\b|\bannual\w*|\b12 months\b|\bsetahun\b|\btahunan\b", How)] private static partial Regex WholeYear();
+    [GeneratedRegex(@"\b(?:big(?:ger|gest)|larg(?:er|est)|highest|most expensive|dearest|top|terbesar|paling (?:besar|mahal|tinggi)|tertinggi)\b", How)] private static partial Regex Biggest();
+    [GeneratedRegex(@"\b(?:small(?:er|est)|lowest|cheapest|terkecil|paling (?:kecil|murah|rendah)|terendah)\b", How)] private static partial Regex Smallest();
+    [GeneratedRegex(@"(?:together are|, column [^:]*:) (?<n>[\d,]+(?:\.\d+)?)$")] private static partial Regex Sum();
     [GeneratedRegex(@"\p{L}{3,}")] private static partial Regex Word();
 }

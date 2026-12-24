@@ -9,7 +9,7 @@ namespace PcRemote.Gateway;
 public sealed record Seen(string Text, IReadOnlyList<string> Items, string Brief);
 
 /// <summary>Looks at files and folders. Every path goes through the rules first, and nothing here can change anything.</summary>
-public sealed class FileEyes(PathRules rules, Func<string, CancellationToken, Task<string>>? pdfReader, TimeProvider time)
+public sealed partial class FileEyes(PathRules rules, Func<string, CancellationToken, Task<string>>? pdfReader, TimeProvider time)
 {
     public static readonly TimeSpan SearchLimit = TimeSpan.FromSeconds(25);
     private static readonly HashSet<string> Skip = new(StringComparer.OrdinalIgnoreCase) { "node_modules", "bin", "obj", "__pycache__", "venv", ".venv", "dist", "target", ".next", ".cache", "site-packages" };
@@ -89,9 +89,20 @@ public sealed class FileEyes(PathRules rules, Func<string, CancellationToken, Ta
         }
     }
 
+    /// <summary>Asked for all files on the PC, the small model wrote the folder "all", was told that there is none, and answered that no file speaks of Maju. A place that does not exist narrows nothing down.</summary>
+    private (string? Folder, string Note) There(string? folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder) || Everywhere().IsMatch(folder)) return (null, "");
+        try { return Path.Exists(rules.Look(folder)) ? (folder, "") : (null, $"There is no folder {PathRules.Cut(folder)}. Everywhere: "); }
+        catch (RefusedException e) when (e.NotThere) { return (null, $"There is no folder {PathRules.Cut(folder)}. Everywhere: "); }
+    }
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[\s""'./\\*]*(?:(?:the|my|this|whole|entire|all|any|every)\s+)*(?:all|any|every|everywhere|everything|anywhere|pc|computer|laptop|folders?|files|files and folders|semua|komputer|root|none|null)?[\s""'./\\*]*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)] private static partial System.Text.RegularExpressions.Regex Everywhere();
+
     /// <summary>A search in one folder that finds nothing goes on everywhere: people often do not know where a thing lies, and neither does the model.</summary>
     public Seen Find(string words, string? folder, int first, int room, CancellationToken stop)
     {
+        (folder, var note) = There(folder);
+        if (note.Length > 0) return FindIn(words, null, first, room, stop) is var all && all.Items.Count > 0 ? all with { Text = note + all.Text } : all;
         var there = FindIn(words, folder, first, room, stop);
         if (there.Items.Count > 0 || string.IsNullOrWhiteSpace(folder)) return there;
         var elsewhere = FindIn(words, null, first, room, stop);
@@ -107,8 +118,8 @@ public sealed class FileEyes(PathRules rules, Func<string, CancellationToken, Ta
         var need = string.Join(' ', words.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim('"');
         if (need.Length < 2) throw new RefusedException("Name the words to look for, at least two letters.");
         var each = need.Split([' ', ',', '.', ';', ':', '?', '!', '"', '(', ')'], StringSplitOptions.RemoveEmptyEntries).Where(w => w.Length > 1 && !Small.Contains(w)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        (folder, var where) = There(folder);
         var (hits, some, looked, whole) = await LookInsideAsync(need, each, folder, stop);
-        var where = "";
         if (hits.Count == 0 && !string.IsNullOrWhiteSpace(folder))
         {
             (hits, some, looked, whole) = await LookInsideAsync(need, each, null, stop);
@@ -157,27 +168,58 @@ public sealed class FileEyes(PathRules rules, Func<string, CancellationToken, Ta
         }
     }
 
+    /// <summary>Files whose name holds all of these words: "supplier message" is supplier message.txt, wherever it lies.</summary>
+    public (IReadOnlyList<string> Hits, bool Whole) Like(string words, CancellationToken stop)
+    {
+        var need = words.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => w.Length >= 3).ToArray();
+        if (need.Length == 0) return ([], true);
+        var hits = new List<string>();
+        var whole = Within(limit => { foreach (var f in Walk(null, limit)) if (hits.Count < 50 && f is FileInfo && need.All(w => f.Name.Contains(w, StringComparison.OrdinalIgnoreCase))) hits.Add(f.FullName); }, stop);
+        return ([.. hits.Distinct()], whole);
+    }
+
+    /// <summary>Everything whose name begins with that word and has a number behind it. For "the reports 1 to 15": code then takes exactly these fifteen, or none when it is not clear.</summary>
+    public (IReadOnlyList<string> Hits, bool Whole) Numbered(string noun, string? folder, CancellationToken stop)
+    {
+        var word = noun.Trim();
+        if (word.Length < 3 || !word.All(char.IsLetter)) return ([], true);
+        var hits = new List<string>();
+        var whole = Within(limit => { foreach (var f in Walk(folder, limit)) if (hits.Count <= 5000 && f.Name.StartsWith(word, StringComparison.OrdinalIgnoreCase) && f.Name.AsSpan(word.Length).IndexOfAnyInRange('0', '9') >= 0) hits.Add(f.FullName); }, stop);
+        return ([.. hits.Distinct()], whole && hits.Count <= 5000);
+    }
+
     private static readonly HashSet<string> Small = new(StringComparer.OrdinalIgnoreCase) { "the", "of", "for", "and", "an", "in", "on", "to", "is", "are", "was", "did", "does", "do", "what", "how", "much", "many", "when", "who", "which", "my", "our", "his", "with", "from", "at", "by", "dan", "yang", "di", "ke", "dari", "untuk", "dengan", "berapa", "bila", "siapa", "apa" };
+
+    /// <summary>"The excel" and "the word file" say what kind of file it is. Hardly any is called so.</summary>
+    private static readonly Dictionary<string, string[]> Kinds = new Func<Dictionary<string, string[]>>(() =>
+    {
+        var all = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (names, ends) in new[] { ("excel,spreadsheet,spreadsheets,workbook,workbooks", ".xlsx,.xlsm,.xls,.csv"), ("word", ".docx,.doc,.dotx"), ("powerpoint,presentation,presentations,slides,pembentangan", ".pptx,.ppt"), ("photo,photos,picture,pictures,image,images,gambar,foto", ".jpg,.jpeg,.png,.heic,.webp,.gif"), ("video,videos", ".mp4,.mov,.avi,.mkv,.webm") })
+            foreach (var n in names.Split(',')) all[n] = ends.Split(',');
+        return all;
+    })();
 
     private Seen FindIn(string words, string? folder, int first, int room, CancellationToken stop)
     {
         // "*.pdf" and "offer*" are what people type. The stars say nothing that the words do not.
         var need = words.Replace('*', ' ').Split([' ', '"', ','], StringSplitOptions.RemoveEmptyEntries);
         if (need.Length == 0) throw new RefusedException("Name at least one word.");
+        var ends = need.Length > 1 && need.All(w => w.Length is > 1 and < 7 && w[0] == '.');
         var found = new List<FileSystemInfo>();
         var some = new List<(FileSystemInfo File, int Count)>();
         var whole = Within(limit =>
         {
             foreach (var f in Walk(folder, limit))
             {
-                var count = need.Count(w => f.Name.Contains(w, StringComparison.OrdinalIgnoreCase));
-                if (count == need.Length) found.Add(f); else if (count * 2 >= need.Length) some.Add((f, count));
+                var count = need.Count(w => f.Name.Contains(w, StringComparison.OrdinalIgnoreCase) || f is FileInfo && Kinds.TryGetValue(w, out var kinds) && kinds.Contains(f.Extension, StringComparer.OrdinalIgnoreCase));
+                // ".pdf, .docx, .xlsx" means one of them.
+                if (count == need.Length || ends && need.Any(w => f.Name.EndsWith(w, StringComparison.OrdinalIgnoreCase))) found.Add(f); else if (count * 2 >= need.Length) some.Add((f, count));
             }
         }, stop);
         var list = found.DistinctBy(f => f.FullName).OrderByDescending(f => f.LastWriteTimeUtc).ToList();
         if (list.Count == 0 && folder is null && some.Count > 0)
             return Rows([.. some.DistinctBy(f => f.File.FullName).OrderByDescending(f => f.Count).ThenByDescending(f => f.File.LastWriteTimeUtc).Take(12).Select(f => f.File)], new StringBuilder($"No name has all these words. {(some.Count > 12 ? $"{some.Count} have some of them, and these are only the first 12. Search with fewer words, or use list_folder, to see all" : "These have some of them")}, the best first:\n"), first, room, $"some of the words in {Math.Min(12, some.Count)} names");
-        if (list.Count == 0) return new Seen($"Nothing has \"{string.Join(' ', need)}\" in its name{(folder is null ? "" : " there")}.{Part(whole)} Try fewer or other words, or find_text to look inside files.{Shut(string.Join(' ', need))}", [], "nothing found");
+        if (list.Count == 0) return new Seen($"Nothing has \"{string.Join(' ', need)}\" in its name{(folder is null ? "" : " there")}.{Part(whole)} Try fewer or other words, or find_text to look inside files.{(folder is null ? "" : " To see everything in that folder use list_folder.")}{Shut(string.Join(' ', need))}", [], "nothing found");
         var text = new StringBuilder($"{list.Count} found, newest first.{Part(whole)}\n");
         return Rows(list, text, first, room, $"{list.Count} found");
     }

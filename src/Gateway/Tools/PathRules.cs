@@ -22,7 +22,11 @@ public sealed record FolderRules
 }
 
 /// <summary>A reason why something is not done, in words for the owner and the model.</summary>
-public sealed class RefusedException(string message) : Exception(message);
+public sealed class RefusedException(string message) : Exception(message)
+{
+    /// <summary>What was named is not there at all. Nothing is closed.</summary>
+    public bool NotThere { get; init; }
+}
 
 /// <summary>
 /// Decides about every path before it is touched. The question is always where a path really leads: links, short names and ".." are followed first.
@@ -95,7 +99,7 @@ public sealed partial class PathRules
             var parts = text.Split('\\', '/');
             text = _rules.Names.TryGetValue(parts[0].ToLowerInvariant(), out var root) ? Path.Combine([root, .. parts[1..]])
                 : _look.Select(r => Path.Combine(r, text)).Concat(_rules.Names.Values.Select(r => Path.Combine(r, text))).Select(p => OperatingSystem.IsWindows() ? p : InHisLetters(p)).FirstOrDefault(p => File.Exists(p) || Directory.Exists(p))
-                ?? throw new RefusedException($"\"{Cut(said)}\" was not found. Use find_files to look for it.");
+                ?? throw new RefusedException($"\"{Cut(said)}\" was not found. Use find_files to look for it.") { NotThere = true };
         }
         if (OperatingSystem.IsWindows())
         {

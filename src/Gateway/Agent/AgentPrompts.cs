@@ -66,6 +66,9 @@ internal static partial class AgentPrompts
     /// <summary>Does he speak of something that can be seen on the screen? "When does the crane arrive? It is in the minutes." does not, so nobody has to look into his windows for it.</summary>
     public static bool SpeaksOfScreen(string question) => Screen().IsMatch(question);
     /// <summary>Does he speak of the PC itself? "How much is invoice 8841?" does not. The small model had the invoice in its hands and still went on to look at the PC.</summary>
+    /// <summary>It may be about the machine without a word for it: "is everything fine?", "why is it so loud?"</summary>
+    public static bool MayMeanPc(string question) => SpeaksOfPc(question) || Perhaps().IsMatch(question);
+    [GeneratedRegex(@"\b(?:power|using|uses|noisy|noise|loud|drivers?|bluetooth|printers?|sound|volume|background|start-?up|antivirus|defender|firewall|ip|ports?|signed in|logged in|healthy|health|ok(?:ay)?|fine|alright|on|off|alive|awake|semua ok|baik)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Perhaps();
     public static bool SpeaksOfPc(string question) => Machine().IsMatch(question) || Screen().IsMatch(question);
     [GeneratedRegex(@"\b(?:pc|computers?|laptops?|machines?|cards?|gpu|cpu|processors?|memory|ram|disks?|disc|drives?|space|storage|free|full|temperatures?|hot|heat|cool|cooler|warm|fans?|process(?:es)?|slow|fast|hangs?|frozen|crash(?:ed|es)?|worker|night|exam|papers?|services?|restart(?:ed)?|updates?|updated|installed|internet|network|wifi|battery|uptime|status|komputer|kad|memori|cakera|ruang|suhu|panas|perlahan|lambat|ralat|perkhidmatan)\b|கணினி|நினைவக|வெப்ப|சூடு|வட்டு|இடம்", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Machine();
     [GeneratedRegex(@"\b(?:screens?|screenshots?|windows?|tabs?|browsers?|chrome|edge|firefox|brave|opera|whatsapp|telegram|teams|zoom|slack|discord|outlook|gmail|zoho|notepad|word|excel|powerpoint|acrobat|explorer|e-?mails?|mails?|inbox|pop-?ups?|dialogu?e?s?|box|buttons?|programs?|programmes?|apps?|applications?|running|visible|display(?:ed|s)?|showing|shows|on (?:the|my) (?:pc|computer|laptop|monitor|desktop)|open(?:ed)?|see|looks? like|cursor|errors?|pictures?|skrin|tetingkap|butang|paparan|terbuka|dibuka|buka|aplikasi|pelayar|emel|gambar|nampak)\b|திரை|சாளர|ஜன்னல்|செயலி|உலாவி|மின்னஞ்சல்|படம்|திறந்", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Screen();
@@ -137,7 +140,7 @@ internal static partial class AgentPrompts
     };
 
     /// <summary>The small model answers a Malay question in English when the files are in English. So code recognises the language, and says it by name.</summary>
-    public static string AnswerIn(string question) => Answer.Replace("{{LANGUAGE}}", Language(question) ?? "the language he used", StringComparison.Ordinal);
+    public static string AnswerIn(string question, string? language = null) => Answer.Replace("{{LANGUAGE}}", language ?? Language(question) ?? "the language he used", StringComparison.Ordinal);
 
     /// <returns>Null when it is mixed or not clear, or when he names a language himself.</returns>
     internal static string? Language(string question)

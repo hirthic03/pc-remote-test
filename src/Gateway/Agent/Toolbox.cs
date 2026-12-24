@@ -17,6 +17,10 @@ public interface IToolbox
     Task<Seen> RunAsync(ToolCall call, int first, int room, CancellationToken stop);
     /// <summary>What is called exactly so. Null when that could not be found out for certain.</summary>
     Task<IReadOnlyList<(string Path, bool Folder)>?> ExactAsync(string name, string? folder, CancellationToken stop) => Task.FromResult<IReadOnlyList<(string, bool)>?>(null);
+    /// <summary>Everything whose name begins with that word and has a number in it: report-01.txt, report 2 final.docx. Null when that could not be found out for certain.</summary>
+    Task<IReadOnlyList<string>?> NumberedAsync(string noun, string? folder, CancellationToken stop) => Task.FromResult<IReadOnlyList<string>?>(null);
+    /// <summary>Files whose name holds all these words, at most fifty. Null when that could not be found out for certain.</summary>
+    Task<IReadOnlyList<string>?> LikeAsync(string words, CancellationToken stop) => Task.FromResult<IReadOnlyList<string>?>(null);
     Task<Planned> PlanAsync(ToolCall call, CancellationToken stop);
     Task<Carried> CarryOutAsync(ToolCall call, Planned plan, JsonObject? proof, CancellationToken stop);
     Task<string> UndoAsync(string id, CancellationToken stop);
@@ -56,6 +60,18 @@ public sealed class Toolbox(AppPaths paths, Telemetry telemetry) : IToolbox
         {
             var r = await Pipe.AskAsync(paths.Pipe("hands"), "exact", new JsonObject { ["name"] = name, ["folder"] = folder }, TimeSpan.FromSeconds(60), Absent, stop);
             return r!["whole"]!.GetValue<bool>() ? [.. r["hits"]!.AsArray().Select(h => (h!["path"]!.GetValue<string>(), h["folder"]!.GetValue<bool>()))] : null;
+        }
+        catch (PipeException) { return null; }
+    }
+
+    public Task<IReadOnlyList<string>?> LikeAsync(string words, CancellationToken stop) => NamesAsync("like", words, null, stop);
+    public Task<IReadOnlyList<string>?> NumberedAsync(string noun, string? folder, CancellationToken stop) => NamesAsync("numbered", noun, folder, stop);
+    private async Task<IReadOnlyList<string>?> NamesAsync(string what, string name, string? folder, CancellationToken stop)
+    {
+        try
+        {
+            var r = await Pipe.AskAsync(paths.Pipe("hands"), what, new JsonObject { ["name"] = name, ["folder"] = folder }, TimeSpan.FromSeconds(60), Absent, stop);
+            return r!["whole"]!.GetValue<bool>() ? [.. r["hits"]!.AsArray().Select(h => h!.GetValue<string>())] : null;
         }
         catch (PipeException) { return null; }
     }

@@ -27,17 +27,21 @@ public sealed partial class Agent
         if (Closed(order) is { } shut)
         {
             (turn.Brain, turn.OnMain) = (Itself, false);
-            turn.Write(Secret(shut)[AgentPrompts.Language(order) switch { "Malay" => 1, "Tamil" => 2, _ => 0 }]);
+            turn.Write(Secret(shut)[(turn.Language ?? AgentPrompts.Language(order)) switch { "Malay" => 1, "Tamil" => 2, _ => 0 }]);
             return Shut;
         }
+        // "Show me the file": the one that was spoken of last, as it is now.
+        if (Shows().IsMatch(order) && await new Run(this, turn, lines, "files", limits, trouble).ShowAsync(stop)) return "files";
         if (PlainOrder.Of(order) is not { Count: > 0 } readings) return null;
+        // "Do not touch report 5" beside "delete the reports 1 to 10": what stays out, the AI and the watcher sort out together.
+        if (readings.Any(r => r.By is not null) && Watch.Kept(string.Join(". ", limits.Append(lines[^1].Text))) is { } keep && keep.Names.Count + keep.Numbers.Count + keep.Words.Count > 0) return null;
         turn.State("Looking for the names on the disk");
         var found = new List<object>();
         foreach (var r in readings.Take(4)) if (await ResolveAsync(r, order, lines, stop) is { } one) found.Add(one);
         // Two readings that both fit are none.
         var one_ = found.OfType<Way>().ToList() is { Count: 1 } single ? single[0] : found.Count == 1 ? found[0] : null;
         if (one_ is null) return null;
-        var language = AgentPrompts.Language(order) switch { "Malay" => 1, "Tamil" => 2, _ => 0 };
+        var language = (turn.Language ?? AgentPrompts.Language(order)) switch { "Malay" => 1, "Tamil" => 2, _ => 0 };
         var box = one_ is Way { Tool: "give_file" } ? "files" : "change";
         (turn.Brain, turn.OnMain) = (Itself, false);
         var run = new Run(this, turn, lines, box, limits, trouble);
@@ -76,7 +80,13 @@ public sealed partial class Agent
         if (!sure) return null;
         var home = in_ ?? "documents";
         string Under(string place, string name) => place.TrimEnd('/', '\\') + "/" + name;
-        string Names() => string.Join(", ", p.Names);
+        var paths = new List<string>();
+        string Names(int language = 0)
+        {
+            if (p.By is null && p.Names is not [PlainOrder.Originals]) return string.Join(", ", p.Names);
+            var leaves = paths.Select(x => Path.GetFileName(x)!).ToList();
+            return leaves.Count <= 4 ? string.Join(", ", leaves) : $"{leaves.Count} {(language switch { 1 => "fail", 2 => "கோப்புகள்", _ => "files" })} ({leaves[0]} … {leaves[^1]})";
+        }
 
         if (p.Deed == Deed.Folder)
         {
@@ -97,9 +107,23 @@ public sealed partial class Agent
         }
 
         // Everything else is done to things that are there. Each name has to be exactly one thing.
-        var paths = new List<string>();
+        if (p.By is { } by)
+        {
+            if (await doer.NumberedAsync(by.Noun, in_, stop) is not { } near) return null;
+            // "Laporan 7 dan 9" are called report-07.txt and report-09.txt.
+            if (near.Count == 0 && InEnglish.TryGetValue(by.Noun, out var english) && await doer.NumberedAsync(english, in_, stop) is { } too) (by, near) = (by with { Noun = english }, too);
+            if (Exactly(by, near) is not { } exactly) return null;
+            paths.AddRange(exactly);
+        }
         foreach (var name in p.Names)
         {
+            // "Copy both to my desktop, then delete the originals": those that were copied, and never the copies.
+            if (name == PlainOrder.Originals)
+            {
+                if (Sources(lines) is not { Count: > 0 } sources) return null;
+                paths.AddRange(sources);
+                continue;
+            }
             // "There is none" would not be the truth: code does not even look for these.
             if (PathRules.SoundsClosed(name)) return new NoWay(Secret(name));
             if (await doer.ExactAsync(name, in_, stop) is not { } hits) return null;
@@ -121,8 +145,8 @@ public sealed partial class Agent
                 if (!known || to is null) return null;
                 // The stroke at the end says that a folder is meant, also when it has to be made first.
                 var args = new JsonObject { ["items"] = All(), ["to"] = to.TrimEnd('/', '\\') + "/" };
-                return p.Deed == Deed.Copy ? new Way("copy_items", args, [$"Copied {Names()} to {Shown(to)}.", $"{Names()} sudah disalin ke {Shown(to)}.", $"{Names()} {Shown(to)} க்கு நகலெடுக்கப்பட்டது."])
-                    : new Way("move_items", args, [$"Moved {Names()} to {Shown(to)}.", $"{Names()} sudah dipindahkan ke {Shown(to)}.", $"{Names()} {Shown(to)} க்கு நகர்த்தப்பட்டது."]);
+                return p.Deed == Deed.Copy ? new Way("copy_items", args, [$"Copied {Names()} to {Shown(to)}.", $"{Names(1)} sudah disalin ke {Shown(to)}.", $"{Names(2)} {Shown(to)} க்கு நகலெடுக்கப்பட்டது."])
+                    : new Way("move_items", args, [$"Moved {Names()} to {Shown(to)}.", $"{Names(1)} sudah dipindahkan ke {Shown(to)}.", $"{Names(2)} {Shown(to)} க்கு நகர்த்தப்பட்டது."]);
             case Deed.Rename:
                 // "Rename notes.txt to meeting notes": the ending stays what it was.
                 var name = p.To! + (Path.HasExtension(paths[0]) && !Path.HasExtension(p.To) ? Path.GetExtension(paths[0]) : "");
@@ -131,7 +155,7 @@ public sealed partial class Agent
                 if (taken.Any(h => Path.GetFileName(h.Path).Equals(name, StringComparison.OrdinalIgnoreCase) && Path.GetDirectoryName(h.Path) == place && !h.Path.Equals(paths[0], StringComparison.OrdinalIgnoreCase))) return new NoWay([$"There is something called “{name}” in that place already, so nothing was renamed.", $"Sudah ada “{name}” di situ, jadi nama tidak ditukar.", $"“{name}” ஏற்கனவே அங்கே உள்ளது, எனவே பெயர் மாற்றப்படவில்லை."]);
                 return new Way("move_items", new JsonObject { ["items"] = All(), ["to"] = Path.Combine(place, name) }, [$"“{p.Names[0]}” is now called “{name}”.", $"“{p.Names[0]}” kini bernama “{name}”.", $"“{p.Names[0]}” இன் பெயர் இப்போது “{name}”."]);
             case Deed.Delete:
-                return new Way("delete_items", new JsonObject { ["items"] = All() }, [$"Deleted {Names()}. It can be brought back.", $"{Names()} sudah dipadam. Ia boleh dikembalikan.", $"{Names()} நீக்கப்பட்டது. அதை மீட்டெடுக்க முடியும்."]);
+                return new Way("delete_items", new JsonObject { ["items"] = All() }, [$"Deleted {Names()}. It can be brought back.", $"{Names(1)} sudah dipadam. Ia boleh dikembalikan.", $"{Names(2)} நீக்கப்பட்டது. அதை மீட்டெடுக்க முடியும்."]);
             case Deed.Add:
                 var more = new JsonObject { ["file"] = paths[0], ["text"] = p.Text };
                 if (p.Start) more["where"] = "start";
@@ -142,6 +166,30 @@ public sealed partial class Agent
                 return new Way("give_file", new JsonObject { ["file"] = paths[0] }, [$"Here is {p.Names[0]}. Tap it to put it on your phone.", $"Ini {p.Names[0]}. Tekan untuk simpan di telefon.", $"இதோ {p.Names[0]}. உங்கள் தொலைபேசியில் சேமிக்க தட்டவும்."]);
             default: return null;
         }
+    }
+
+    /// <summary>What the last copy in this chat was made of.</summary>
+    internal static List<string> Sources(IReadOnlyList<ChatLine> lines)
+    {
+        foreach (var l in lines.Reverse().Where(l => l.Data is not null))
+            if (JsonNode.Parse(l.Data!) is JsonObject d && d["tool"]?.GetValue<string>() == "copy_items" && d["result"]?.GetValue<string>().StartsWith("Not done", StringComparison.Ordinal) == false)
+                return d["call"]?["items"] switch { JsonArray a => [.. a.Select(i => i!.ToString())], null => [], var one => [one.ToString()] };
+        return [];
+    }
+
+    /// <summary>For every number exactly one thing, called so and not otherwise. Null when one is missing, or when "report 5 final" lies beside "report 5": then the AI looks at it, and he is asked.</summary>
+    internal static List<string>? Exactly(Watch.Numbered by, IReadOnlyList<string> near)
+    {
+        var all = new List<string>();
+        var plain = new System.Text.RegularExpressions.Regex($@"^{System.Text.RegularExpressions.Regex.Escape(by.Noun)}(?:s|es)?[\s_.-]*(?:no\.?\s*|#)?0*(?<n>\d{{1,9}})$", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        var named = near.Select(p => (Path: p, Bare: Path.HasExtension(p) ? Path.GetFileNameWithoutExtension(p) : Path.GetFileName(p))).Select(x => (x.Path, x.Bare, Number: plain.Match(x.Bare) is { Success: true } m ? long.Parse(m.Groups["n"].Value, System.Globalization.CultureInfo.InvariantCulture) : (long?)null)).ToList();
+        foreach (var n in by.Numbers.Distinct())
+        {
+            var hits = named.Where(x => x.Number == n || x.Number is null && System.Text.RegularExpressions.Regex.IsMatch(x.Bare[by.Noun.Length..], $@"(?<!\d)0*{n}(?!\d)")).ToList();
+            if (hits.Count != 1 || hits[0].Number is null) return null;
+            all.Add(hits[0].Path);
+        }
+        return all;
     }
 
     /// <returns>Sure is false when code cannot tell which place he means. Then the AI looks for it.</returns>
@@ -155,11 +203,30 @@ public sealed partial class Agent
                     if (d["tool"]?.GetValue<string>() switch { "make_folder" => c["folder"], "copy_items" or "move_items" => c["to"], _ => null } is JsonValue v && v.TryGetValue<string>(out var at)) return (at, true);
             return (null, false);
         }
+        if (said.StartsWith(PlainOrder.Nth, StringComparison.Ordinal))
+        {
+            var made = MadeTogether(lines);
+            var n = int.Parse(said[PlainOrder.Nth.Length..], System.Globalization.CultureInfo.InvariantCulture);
+            return made.Count >= 2 && n <= made.Count ? (made[n == 0 ? ^1 : n - 1], true) : (null, false);
+        }
         var parts = said.Split('/', '\\');
         if (Named.Contains(parts[0])) return (said, true);
         if (parts.Length > 1) return (null, false);
         return await doer.ExactAsync(said, null, stop) is { } hits && hits.Where(h => h.Folder).ToList() is { Count: 1 } one ? (one[0].Path, true) : (null, false);
     }
+    /// <summary>The folders that were made one after the other, the last time any were made.</summary>
+    private static List<string> MadeTogether(IReadOnlyList<ChatLine> lines)
+    {
+        var made = new List<string>();
+        foreach (var l in lines.Reverse().Where(l => l.Who == "did" && l.Data is not null))
+        {
+            if (JsonNode.Parse(l.Data!) is not JsonObject d) continue;
+            if (d["tool"]?.GetValue<string>() == "make_folder" && d["result"]?.GetValue<string>().StartsWith("Not done", StringComparison.Ordinal) == false && d["call"]?["folder"] is JsonValue v && v.TryGetValue<string>(out var f)) made.Insert(0, f);
+            else if (made.Count > 0) break;
+        }
+        return made;
+    }
+    private static readonly Dictionary<string, string> InEnglish = new(StringComparer.OrdinalIgnoreCase) { ["laporan"] = "report", ["surat"] = "letter", ["invois"] = "invoice", ["tawaran"] = "offer", ["gambar"] = "photo", ["resit"] = "receipt", ["bil"] = "bill", ["nota"] = "note", ["kontrak"] = "contract", ["senarai"] = "list", ["projek"] = "project" };
     private static readonly HashSet<string> Named = ["documents", "desktop", "downloads", "pictures", "videos", "music"];
     private static string Brief(string s) { var one = s.ReplaceLineEndings(" ").Trim(); return one.Length > 200 ? one[..199] + "…" : one; }
     /// <summary>"C:\Users\Omar\Documents\Archive" is "Documents/Archive" for him.</summary>

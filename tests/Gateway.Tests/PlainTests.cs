@@ -6,7 +6,7 @@ namespace PcRemote.Gateway.Tests;
 /// <summary>Orders that code understands to the last word. What is not understood to the last word must go to the AI, or something would be done that he did not say.</summary>
 public sealed class PlainTests
 {
-    private static string Say(PlainOrder p) => $"{p.Deed}{(p.Start ? "^" : "")} [{string.Join('|', p.Names)}]{(p.In is null ? "" : $" in {(p.In == PlainOrder.Last ? "LAST" : p.In)}")}{(p.To is null ? "" : $" to {(p.To == PlainOrder.Last ? "LAST" : p.To)}")}{(p.Text is null ? "" : $" text {p.Text.ReplaceLineEndings("/")}")}";
+    private static string Say(PlainOrder p) => $"{p.Deed}{(p.Start ? "^" : "")} [{(p.By is { } by ? $"{by.Noun} {string.Join(',', by.Numbers)}" : string.Join('|', p.Names))}]{(p.In is null ? "" : $" in {(p.In == PlainOrder.Last ? "LAST" : p.In)}")}{(p.To is null ? "" : $" to {(p.To == PlainOrder.Last ? "LAST" : p.To.Replace(PlainOrder.Nth, "NTH ", StringComparison.Ordinal))}")}{(p.Text is null ? "" : $" text {p.Text.ReplaceLineEndings("/")}")}";
     private static string Read(string order) => string.Join(" OR ", PlainOrder.Of(order).Select(Say));
 
     [Theory]
@@ -41,10 +41,18 @@ public sealed class PlainTests
     [InlineData("Open report.docx on the PC", "Open [report.docx]")]
     [InlineData("send me the file lease.pdf", "Give [lease.pdf]")]
     [InlineData("Send lease.pdf from Documents to my phone", "Give [lease.pdf] in documents")]
-    [InlineData("undo that", "Undo []")]
+    [InlineData("undo that", "Undo []")] [InlineData("Copy report 3 in the third one", "Copy [report 3] to NTH 3")] [InlineData("Put a.txt in the first", "Move [a.txt] to NTH 1")] [InlineData("put notes.txt in my Documents", "Move [notes.txt] to documents")] [InlineData("Move a.txt to the last folder", "Move [a.txt] to NTH 0")]
+    [InlineData("Move all reports from 1 to 5 into a folder \"2026 H1\" in Documents", "Move [report 1,2,3,4,5] to documents/2026 H1")]
+    [InlineData("copy the reports 7 and 9 to my desktop", "Copy [report 7,9] to desktop")]
+    [InlineData("Delete reports 3, 5 and 8 to 10 in the Archive folder.", "Delete [report 3,5,8,9,10] in Archive")]
+    [InlineData("padam laporan 7 dan 9", "Delete [laporan 7,9]")]
+    [InlineData("Move offer 2 to a new folder called Won on my desktop", "Move [offer 2] to desktop/Won")]
+    [InlineData("Copy notes.txt into a new folder \"Old\" in Documents", "Copy [notes.txt] to documents/Old")]
     public void Plain_orders_are_read_to_the_last_word(string order, string read) => Assert.Equal(read, Read(order));
 
     [Theory]
+    [InlineData("Move reports 20 to 22 to Documents/Finance and rename them to q-20.txt, q-21.txt and q-22.txt.")] [InlineData("Copy a.txt to Documents/Old, then open it")]
+    [InlineData("Delete reports 1 to 10 except 5")] [InlineData("Delete the 3 oldest reports")] [InlineData("Delete reports older than 5 days")] [InlineData("Move the first 5 reports to Documents")] [InlineData("Delete reports 1 to 5 and the notes")] [InlineData("Move page 3 of the lease to Documents")]
     [InlineData("Delete the old drafts")] [InlineData("Delete all files in Downloads")] [InlineData("Delete everything except a.txt")] [InlineData("Delete a.txt if it is older than b.txt")]
     [InlineData("Create a folder for the offers and put them in it")] [InlineData("Create a folder called Offers and move all offers into it")] [InlineData("Make a folder with today's date")]
     [InlineData("Copy the lease to my desktop")] [InlineData("Copy a.txt to Tan")] [InlineData("Copy the prices from a.xlsx into b.docx")] [InlineData("Move all PDFs to the Archive folder")] [InlineData("Move a.txt and the other ones to Documents")]
@@ -54,6 +62,18 @@ public sealed class PlainTests
     [InlineData("Open the lease and tell me the rent")] [InlineData("Send Mr Tan the lease.pdf")] [InlineData("What is in a.txt?")] [InlineData("Do not delete a.txt")] [InlineData("Don't copy a.txt to my desktop")] [InlineData("Instead of a.txt delete b.txt")]
     [InlineData("Copy a.txt to my desktop without changing it")] [InlineData("Copy a.txt to my desktop, but only the first page")] [InlineData("Undo everything since yesterday")] [InlineData("")] [InlineData("delete")] [InlineData("Copy ../../x.txt to Documents")] [InlineData("Write a file a.txt with this text: \"A\". Then copy it to my desktop")] [InlineData("add to a.txt: \"A\" and delete b.txt")]
     public void What_is_not_understood_to_the_last_word_goes_to_the_AI(string order) => Assert.Equal("", Read(order));
+
+    /// <summary>"The reports 1 to 3" are exactly three files, or it is not done by code.</summary>
+    [Theory]
+    [InlineData("1,2,3", "a/report-01.txt|a/report-02.txt|a/report-03.txt|a/report-10.txt|a/reports.txt", "a/report-01.txt|a/report-02.txt|a/report-03.txt")]
+    [InlineData("1,2", "a/Report 1.docx|a/reports_2.docx|a/report 12.docx", "a/Report 1.docx|a/reports_2.docx")]
+    [InlineData("1,2,3", "a/report-01.txt|a/report-02.txt", null)]                                  // one is missing
+    [InlineData("1,2", "a/report-01.txt|a/report-02.txt|b/report-02.txt", null)]                    // one is there twice
+    [InlineData("1,2", "a/report-01.txt|a/report-02.txt|a/report 2 final.txt", null)]               // which 2 does he mean?
+    [InlineData("1", "a/report-01.txt|a/report 2026.txt|a/report 21.txt|a/report 10-1x.txt", null)]
+    [InlineData("1", "a/report-01.txt|a/report 2026.txt|a/report 21.txt", "a/report-01.txt")]
+    [InlineData("26", "a/report 26.txt|a/report 2026.txt", "a/report 26.txt")]
+    public void Things_by_number_are_exactly_these(string numbers, string there, string? taken) => Assert.Equal(taken?.Split('|'), Agent.Exactly(new Watch.Numbered("report", [.. numbers.Split(',').Select(long.Parse)]), there.Split('|')));
 
     // ---------------------------------------------------------------- adding, and names on the disk
 
@@ -107,6 +127,20 @@ public sealed class PlainTests
     public void Who_names_a_closed_file_gets_his_answer_from_code(string order, string? file) => Assert.Equal(file, Agent.Closed(order));
 
     [Fact]
+    public void The_excel_is_a_kind_of_file_and_no_name()
+    {
+        var (_, e, home, t) = Disk(); using var _t = t;
+        foreach (var p in new[] { "Documents/Expenses 2026.xlsx", "Documents/a.docx", "Documents/b.pdf", "Desktop/IMG_1.jpg" }) { var f = Path.Combine(home, p); Directory.CreateDirectory(Path.GetDirectoryName(f)!); File.WriteAllText(f, "x"); }
+        string Finds(string words, string? folder = null) => string.Join('|', e.Find(words, folder, 1, 2400, default).Items.Select(i => Path.GetFileName(i)).Order(StringComparer.Ordinal));
+        Assert.Equal("Expenses 2026.xlsx", Finds("excel")); Assert.Equal("Expenses 2026.xlsx", Finds("excel", "desktop")); Assert.Equal("Expenses 2026.xlsx", Finds("expenses excel")); Assert.Equal("a.docx", Finds("word")); Assert.Equal("IMG_1.jpg", Finds("photo")); Assert.Equal("b.pdf", Finds("pdf")); Assert.Equal("", Finds("powerpoint"));
+        Assert.Equal("Expenses 2026.xlsx", Finds("October excel"));
+        Assert.Equal(["Expenses 2026.xlsx"], e.Like("expenses 2026", default).Hits.Select(h => Path.GetFileName(h)!)); Assert.Empty(e.Like("expenses 2025", default).Hits); Assert.Empty(e.Like("a b", default).Hits);
+        // A place that does not exist narrows nothing down. A closed one stays closed.
+        foreach (var all in new[] { "all", "All files", "my PC", "*", "/", "Projekte 2019", "documents/Gibt es nicht" }) Assert.Equal("Expenses 2026.xlsx", Finds("expenses", all));
+        Assert.Contains("There is no folder Projekte 2019", e.Find("expenses", "Projekte 2019", 1, 2400, default).Text, StringComparison.Ordinal); Assert.Throws<RefusedException>(() => Finds("expenses", @"\\server\share"));
+    }
+
+    [Fact]
     public void A_name_is_exactly_that_name()
     {
         var (_, e, home, t) = Disk(); using var _t = t;
@@ -118,6 +152,8 @@ public sealed class PlainTests
         Assert.Equal(["Documents/offer 1.docx"], Hits("offer 1.docx", "documents")); Assert.Equal(["Documents/Archive/Old/offer 1.docx"], Hits("offer 1.docx", "documents/Archive"));
         Assert.Equal(["Documents/offer 1.docx", "Documents/offer 1.pdf"], Hits("offer 1", "documents"));
         Assert.Equal(["Desktop/notes.txt"], Hits("notes")); Assert.Equal(["[]Documents/Reports"], Hits("Reports")); Assert.Equal(["Documents/Reports.txt"], Hits("Reports.txt"));
+        List<string> Numbered(string noun, string? folder = null) { var (hits, whole) = e.Numbered(noun, folder, default); Assert.True(whole); return [.. hits.Select(h => Path.GetRelativePath(home, h).Replace('\\', '/')).Order(StringComparer.Ordinal)]; }
+        Assert.Equal(["Documents/Archive/Old/offer 1.docx", "Documents/offer 1.docx", "Documents/offer 1.pdf", "Documents/offer 10.docx"], Numbered("Offer")); Assert.Equal(["Documents/Archive/Old/offer 1.docx"], Numbered("offer", "documents/Archive")); Assert.Empty(Numbered("report")); Assert.Empty(Numbered("*")); Assert.Empty(Numbered("password"));
         Assert.Empty(Hits("offer")); Assert.Empty(Hits("passwords.txt")); Assert.Empty(Hits("*")); Assert.Empty(Hits("../x")); Assert.Empty(Hits(""));
     }
 }

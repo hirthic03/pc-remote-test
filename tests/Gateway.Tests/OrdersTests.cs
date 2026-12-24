@@ -98,6 +98,15 @@ public sealed class OrdersTests
     [InlineData("Saya mahu tahu bila kedai itu buka semula dan siapa yang menyimpan laporan")] [InlineData("கோப்பை நகலெடு, delete வேண்டாம்")] [InlineData("Find the owner, the former partner and the closest offices")] [InlineData("What did they leave behind, and who saved the pictures?")] [InlineData("www.delte.com and delte@example.com")]
     public void And_real_words_and_names_stay_as_they_are(string text) => Assert.Equal(text, Spelling.Right(text));
 
+    [Theory]
+    [InlineData("Put report 1 in the first folder (copies)", 4)] [InlineData("Put the bill into Finance, the original must stay.", 4)] [InlineData("Put the bill into Finance as a copy", 4)] [InlineData("Put the bill into Finance", 2)] [InlineData("Move the bill into Finance", 2)] [InlineData("Copy the bill, do not move it", 4)]
+    public void Copies_are_not_moved(string order, int wish) => Assert.Equal((Wish)wish, Wishes.Of(order) & (Wish.Move | Wish.Copy));
+
+    /// <summary>Found with the real 4B on 24 December: "the others can go" was no wish to delete, and the folder "Archive" was one to move. So all thirty were moved.</summary>
+    [Theory]
+    [InlineData("Archive folder: keep only the reports 25 to 30, the others can go.", 1)] [InlineData("Keep the final one, the rest can be deleted", 1)] [InlineData("Copy the lease to the Archive", 4)] [InlineData("Archive the old offers", 2)] [InlineData("Delete report 3 from the archive", 1)] [InlineData("The others can go to Documents", 0)]
+    public void The_others_can_go(string order, int wish) => Assert.Equal((Wish)wish, Wishes.Of(order) & (Wish.Delete | Wish.Move | Wish.Copy));
+
     /// <summary>"Do not forget to" is an order and no limit.</summary>
     [Theory]
     [InlineData("Do not forget to copy lease.txt to my desktop.", 4)] [InlineData("Don't forget to delete a.txt", 1)] [InlineData("Please dont forget to move lease.txt to Documents!", 2)] [InlineData("Jangan lupa salin lease.txt ke desktop.", 4)] [InlineData("Never mind the mess, just delete a.txt", 1)]
@@ -123,6 +132,42 @@ public sealed class OrdersTests
     public void A_number_at_the_beginning_of_a_line_is_not_always_a_list(string message) => Assert.Single(Orders.Of(message).All);
 
     /// <summary>Found with the real 4B on 24 December: the offer was deleted first, and could then not be moved.</summary>
+    /// <summary>"Delete the file - no, stop, do not delete it!" was one order with "delete" and "stop" in it. Found with the real 4B on 24 December.</summary>
+    [Theory]
+    [InlineData("Delete the file Expenses 2026.xlsx - no, stop, do not delete it! Copy it to my desktop and tell me what the travel to Johor cost.", "Copy \"Expenses 2026.xlsx\" to my desktop|tell me what the travel to Johor cost.")]
+    [InlineData("Delete the big offer - no, stop! Copy it to my desktop.", "(Taken back: Delete the big offer) Copy it to my desktop.")]
+    [InlineData("Delete report 5, no wait, report 6.", "Delete report 6")]
+    [InlineData("Delete all drafts, no, do not delete them, move them to Archive.", "(Taken back: Delete all drafts) no, do not delete them, move them to Archive.")]
+    [InlineData("Delete the old offer. No, stop the print spooler service instead.", "(Taken back: Delete the old offer.) No, stop the print spooler service instead.")]
+    [InlineData("What is the total, no wait, the average of October?", "What is the total, no wait, the average of October?")]
+    [InlineData("Write \"Dear Tan, no wait, stop the work\" into letter.txt.", "Write \"Dear Tan, no wait, stop the work\" into letter.txt.")]
+    [InlineData("todo.txt இல் \"Tan ஐ அழை\" என்று சேர். பிறகு notes.txt ஐ டெஸ்க்டாப்பில் நகலெடு.", "todo.txt இல் \"Tan ஐ அழை\" என்று சேர்.|பிறகு notes.txt ஐ டெஸ்க்டாப்பில் நகலெடு.")]
+    public void He_changes_his_mind_in_the_middle_of_a_sentence(string message, string orders) => Assert.Equal(orders.Split('|'), Cut(message));
+
+    [Theory]
+    [InlineData("Make a csv on my desktop called spending.csv with date, what and RM of all expenses of both months, sorted from the biggest to the smallest amount.")]
+    [InlineData("Tell me where and when the meeting is")] [InlineData("Write who, what and when into a table called visits.xlsx")]
+    public void A_question_word_can_be_the_name_of_a_column(string message) => Assert.Single(Cut(message));
+
+    /// <summary>Found with the real 4B on 24 December: it looked for a folder called "copies".</summary>
+    [Fact]
+    public void Copies_in_brackets_says_how() => Assert.Equal(["Make 3 folders in Documents: Jan 2027, Feb 2027 and Mar 2027.", "Copy report 1 in the first", "Copy report 2 in the second", "Copy report 3 in the third one"], Cut("Make 3 folders in Documents: Jan 2027, Feb 2027 and Mar 2027. Put report 1 in the first, report 2 in the second and report 3 in the third one (copies).").Select(o => o.TrimEnd('.') + (o.StartsWith("Make", StringComparison.Ordinal) ? "." : "")));
+
+    [Theory]
+    [InlineData("Whats the cheapest offer, and when does the bond expire?", "Whats the cheapest offer|when does the bond expire?")] [InlineData("What do they charge, and who is cheaper?", "What do they charge, and who is cheaper?")] [InlineData("What does the lease cost and when does the lease end?", "What does the lease cost and when does the lease end?")] [InlineData("What is the price and when is it due?", "What is the price and when is it due?")]
+    public void A_question_about_another_thing_is_another_question(string message, string cut) => Assert.Equal(cut.Split('|'), Cut(message));
+
+    [Fact]
+    public void Whose_price_it_is_stands_in_the_order_before() => Assert.Equal(["but first save its price for the steel pipe in a new file prices.txt in Documents.", "Delete the supplier message"], Cut("Delete the supplier message, but first save its price for the steel pipe in a new file prices.txt in Documents.").Select(o => o.Replace(" (It is about this: Delete the supplier message)", ".", StringComparison.Ordinal)));
+
+    [Theory]
+    [InlineData("அடுத்த வாரம் எனக்கு என்ன சந்திப்பு இருக்கிறது? எங்கே, எத்தனை மணிக்கு?")] [InlineData("What meetings do I have next week? Where, and at what time?")] [InlineData("Which offer is cheaper? Why?")] [InlineData("Ada mesyuarat minggu depan? Di mana dan pukul berapa?")]
+    public void A_question_of_question_words_belongs_to_the_one_before(string message) => Assert.Single(Cut(message));
+
+    [Fact]
+    public void A_line_of_a_list_is_never_lost() => Assert.Equal(["price difference between the two offers", "who is the guarantor of the bond", "copy both offers and the bond into a new folder \"meeting\" on my desktop", "write the answers of a and b into meeting/summary.txt"],
+        Cut("I need this before my 10am:\na) price difference between the two offers\nb) who is the guarantor of the bond\nc) copy both offers and the bond into a new folder \"meeting\" on my desktop\nd) write the answers of a and b into meeting/summary.txt"));
+
     [Fact]
     public void What_he_takes_back_is_never_done()
     {
@@ -147,8 +192,17 @@ public sealed class OrdersTests
     [InlineData("Copy a.txt to my desktop. Delete report-03.txt. No wait, don't.", "Copy a.txt to my desktop.")]
     [InlineData("- how long does it take?\n- put both offers into a zip? no, forget that, just copy both offers to my desktop\n- and what did the repair cost", "how long does it take?|(Taken back: put both offers into a zip?) no, forget that, just copy both offers to my desktop|and what did the repair cost")]
     [InlineData("Empty the Downloads folder, I do not need anything in there. But first copy the TNB bill to Documents/Finance.", "But first copy the TNB bill to Documents/Finance.|Empty the Downloads folder, I do not need anything in there.")]
-    [InlineData("Delete a.txt, but before that copy it to my desktop. Then tell me the time.", "but before that copy it to my desktop.|Delete a.txt|Then tell me the time.")] [InlineData("Padam a.txt. Tapi sebelum itu salin b.txt ke desktop.", "Tapi sebelum itu salin b.txt ke desktop.|Padam a.txt.")]
+    [InlineData("Delete a.txt, but before that copy it to my desktop. Then tell me the time.", "but before that copy \"a.txt\" to my desktop.|Delete a.txt|Then tell me the time.")] [InlineData("Padam a.txt. Tapi sebelum itu salin b.txt ke desktop.", "Tapi sebelum itu salin b.txt ke desktop.|Padam a.txt.")]
     [InlineData("First copy a.txt to my desktop. Second, delete b.txt.", "First copy a.txt to my desktop.|Second, delete b.txt.")] [InlineData("Copy a.txt to my desktop. First tell me how big it is. Then delete b.txt.", "Copy a.txt to my desktop.|First tell me how big it is.|Then delete b.txt.")]
+    [InlineData("ok so first whats the date of the meeting with puan aida, then add \"Prepare slides\" to my todo list and then rename the todo file to todo december.txt", "ok so first whats the date of the meeting with puan aida|add \"Prepare slides\" to my todo list|rename the todo file to todo december.txt")]
+    [InlineData("Put report 1 in the first, report 2 in the second and report 3 in the third one (copies).", "Copy report 1 in the first|Copy report 2 in the second|Copy report 3 in the third one")] [InlineData("Move a.txt to Documents and b.txt to Desktop", "Move a.txt to Documents|Move b.txt to Desktop")]
+    [InlineData("Copy the letter to Tan and the letter to Lim to my desktop", "Copy the letter to Tan and the letter to Lim to my desktop")] [InlineData("Move a.txt, b.txt and c.txt to Documents", "Move a.txt, b.txt and c.txt to Documents")] [InlineData("Copy the bill and report 3 to my desktop", "Copy the bill and report 3 to my desktop")]
+    [InlineData("Cuma beritahu saya fail mana dalam Downloads yang boleh saya buang dan kenapa.", "Cuma beritahu saya fail mana dalam Downloads yang boleh saya buang dan kenapa.")] [InlineData("Tell me which file is the largest and why. Then delete a.txt.", "Tell me which file is the largest and why.|Then delete a.txt.")]
+    [InlineData("Write \"Meeting moved\" in a new file called note.txt in Documents, show me the file, then rename it to Aida.txt, and tell me at the end where it is.", "Write \"Meeting moved\" in a new file called note.txt in Documents|show me the file|rename it to Aida.txt|tell me at the end where it is.")]
+    [InlineData("Tulis surat ringkas kepada Maju Bina. Simpan sebagai \"surat Maju.docx\" dalam Documents/Letters. Jangan hantar.", "Tulis surat ringkas kepada Maju Bina. Simpan sebagai \"surat Maju.docx\" dalam Documents/Letters.")] [InlineData("Write a letter to Tan. Save it as tan.docx. Then copy it to my desktop.", "Write a letter to Tan. Save it as tan.docx.|Then copy it to my desktop.")]
+    [InlineData("Which files on my PC talk about Maju? Put their names, one per line, in a new file maju.txt on the desktop.", "Which files on my PC talk about Maju?|Put their names, one per line, in a new file maju.txt on the desktop.")]
+    [InlineData("Clean up:\n1. all reports from 1 to 15 into a folder \"2026 H1\" in Documents\n2. reports 16 to 30 into a folder \"2026 H2\" in Documents\n3. tell me if the Archive is empty now", "Move all reports from 1 to 15 into a folder \"2026 H1\" in Documents|Move reports 16 to 30 into a folder \"2026 H2\" in Documents|tell me if the Archive is empty now")]
+    [InlineData("Copy these:\n- a.txt to my desktop\n- b.txt to Documents", "Copy a.txt to my desktop|Copy b.txt to Documents")]
     [InlineData("Copy a.txt to my desktop. Delete b.txt. Never mind.", "Copy a.txt to my desktop.")]
     [InlineData("Delete b.txt. Forget that.", "(Taken back: Delete b.txt.) Forget that.")]
     [InlineData("Move a.txt to Documents. Actually, copy it.", "(Taken back: Move a.txt to Documents.) Actually, copy it.")]

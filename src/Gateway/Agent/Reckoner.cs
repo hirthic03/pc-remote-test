@@ -6,12 +6,14 @@ namespace PcRemote.Gateway;
 /// <summary>What code has worked out for a question before the answer is written: who is first, what a sum gives, how far a day is from today.</summary>
 /// <param name="Sum">The calculation with its result, as it is shown.</param>
 /// <param name="Deeds">What was really done.</param>
-internal sealed record Reckoned(Ranking? Order, string? Sum, decimal? Result, IReadOnlyList<string> Calendar, Deeds Deeds)
+internal sealed partial record Reckoned(Ranking? Order, string? Sum, decimal? Result, IReadOnlyList<string> Calendar, Deeds Deeds)
 {
     /// <summary>"10% cheaper than in their offer": the same percent of every price that was read, worked out by code. The small model once made 160,050 of 184,500.</summary>
     public IReadOnlyList<string> Shares { get; init; } = [];
     /// <summary>"Which reports between 1 and 12 are still there?": counted by code out of the names. The small model named the 7 and the 12 and forgot the 11.</summary>
     public Counted? Range { get; init; }
+    /// <summary>"60 days from 1 December 2026 end on 30 January 2027".</summary>
+    public IReadOnlyList<string> Ends { get; init; } = [];
     /// <summary>What the tables that were read give, added up by code.</summary>
     public IReadOnlyList<string> Tables { get; init; } = [];
     /// <summary>He asks for two things at once. Then one sum is not the whole answer, and nobody knows to which of the two it belongs.</summary>
@@ -22,14 +24,63 @@ internal sealed record Reckoned(Ranking? Order, string? Sum, decimal? Result, IR
     /// <summary>Said to the model before it answers.</summary>
     public string Hint => (Order is null ? "" : $" The PC has compared the values, and this is right: {Order.Text}.") + (Sum is null ? "" : Several ? $" The PC has worked this out: {Sum}. Say exactly what it is the result of." : $" The PC has worked it out, and this is right: {Sum}. Give that result.")
         + (Tables.Count == 0 ? "" : " " + Sums.Hint(Tables))
-        + (Range is null ? "" : $" {Range.Text} Name exactly these.") + SharesHint + (Calendar.Count == 0 ? "" : " The calendar says: " + string.Join(' ', Calendar)) + Deeds.Hint;
+        + (Range is null ? "" : $" {Range.Text} Name exactly these.") + SharesHint + Terms.Hint(Ends) + (Calendar.Count == 0 ? "" : " The calendar says: " + string.Join(' ', Calendar)) + Deeds.Hint;
     /// <summary>What proves an answer beside the files. A sum may be rounded in an answer.</summary>
-    public IEnumerable<Quote> Proofs => [.. Order is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Order.Text)], .. Sum is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Sum, Rounded: true, Result: true)], .. Shares.Select(s => new Quote(Proof.WorkedOut, s, Rounded: true, Result: true)), .. Calendar.Select(c => new Quote(Proof.WorkedOut, c, Result: true))];
+    public IEnumerable<Quote> Proofs => [.. Order is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Order.Text)], .. Sum is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Sum, Rounded: true, Result: true)], .. Shares.Select(s => new Quote(Proof.WorkedOut, s, Rounded: true, Result: true)), .. Range is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Range.Text, Result: true)], .. Ends.Select(e => new Quote(Proof.WorkedOut, e, Result: true)), .. Calendar.Select(c => new Quote(Proof.WorkedOut, c, Result: true))];
+
+    /// <summary>He asks whether a day is over: "is the bill overdue?"</summary>
+    public bool IfOver { get; init; }
+    [GeneratedRegex(@"\b(?:not|isn['’]?t|never)\s+(?:yet\s+|already\s+)?(?:overdue|late|expired|past(?:\s+due)?|over)\b|\bstill valid\b|\b(?:belum|tidak|tak)\s+(?:lagi\s+)?(?:lewat|tamat|tertunggak|luput)\b|\bmasih sah\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex NotOver();
+    [GeneratedRegex(@"\b(?:overdue|late|expired|past due|no longer valid|not valid any ?more|sudah (?:lewat|tamat|luput)|tertunggak)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex IsOver();
+    /// <summary>He asks how many days it is.</summary>
+    public bool HowLong { get; init; }
+    /// <summary>"6 days left", when the calendar says that the day was 6 days ago. And "5 January left" is no number of days.</summary>
+    private string? Turned(string answer)
+    {
+        if (Calendar.Count == 0) return null;
+        // "It is not overdue; it was due 6 days ago." Only when it is clear which day is meant.
+        if (IfOver && (Calendar.Count == 1 ? Calendar : [.. Calendar.Where(c => OfDays().Match(c) is { Success: true } m && Regex.IsMatch(answer, $@"(?<!\d){m.Groups["n"].Value}(?!\d)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))]) is [var day])
+        {
+            var (ago, no, yes) = (day.Contains(" ago", StringComparison.Ordinal), NotOver().IsMatch(answer), IsOver().IsMatch(NotOver().Replace(answer, "")));
+            if (ago && no && !yes || !ago && yes && !no) return $"The answer turns the time round. The calendar says: {day}";
+        }
+        if (!HowLong) return null;
+        if (!SomeDays().IsMatch(answer) && !Deeds.Denies(answer)) return $"He asks how many days it is. The calendar says: {string.Join(' ', Calendar)} Give that number of days.";
+        foreach (var c in Calendar)
+            if (OfDays().Match(c) is { Success: true } m && Regex.IsMatch(answer, $@"(?<!\d){m.Groups["n"].Value}(?!\d)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
+            {
+                var (over, left) = (Over().IsMatch(answer), Left().IsMatch(answer));
+                if (m.Groups["ago"].Success ? left && !over : over && !left) return $"The answer turns the time round. The calendar says: {c}";
+            }
+        return null;
+    }
+    [GeneratedRegex(@"(?:was|is)(?: tomorrow,)? (?<n>\d+) days? (?:(?<ago>ago)|from)", RegexOptions.CultureInvariant)] private static partial Regex OfDays();
+    [GeneratedRegex(@"\d+\s*(?:-\s*)?(?:days?|weeks?|months?|years?|hari|minggu|bulan|tahun|நாள்|நாட்கள்|வார|மாத)|\b(?:today|tomorrow|yesterday|over|expired|overdue|hari ini|esok|semalam|tamat|lewat|one day|a day|a week)\b|இன்று|நாளை", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex SomeDays();
+    [GeneratedRegex(@"\b(?:ago|over(?!\s+\d)|late|overdue|past|passed|expired|lepas|lewat|lalu|tamat)\b|முன்|தாமத", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Over();
+    [GeneratedRegex(@"\b(?:left|to go|remain\w*|until|till|more|lagi|baki|tinggal|sebelum)\b|மீதம்|இன்னும்", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Left();
+
+    /// <summary>
+    /// Told what the calendar says, it still wrote "not overdue today; it was due 6 days ago". Then code gives the answer itself. English, Malay, Tamil.
+    /// </summary>
+    public string? Instead(string answer, string? language)
+    {
+        if (Turned(answer) is null || Calendar.Where(c => Calendar.Count == 1 || OfDays().Match(c) is { Success: true } m && Regex.IsMatch(answer, $@"(?<!\d){m.Groups["n"].Value}(?!\d)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))).ToList() is not [var day] || OfDays().Match(day) is not { Success: true } d) return null;
+        var (n, date) = (int.Parse(d.Groups["n"].Value, CultureInfo.InvariantCulture), day[..d.Index].Trim().TrimEnd(',') is var s && s.Contains(", ", StringComparison.Ordinal) ? s[(s.IndexOf(", ", StringComparison.Ordinal) + 2)..] : s);
+        return (d.Groups["ago"].Success, language) switch
+        {
+            (true, "Malay") => $"{date} sudah {n} hari lepas, jadi tarikh itu sudah lewat.",
+            (true, "Tamil") => $"{date} {n} நாட்களுக்கு முன்பே முடிந்துவிட்டது.",
+            (true, _) => $"{date} was {n} {(n == 1 ? "day" : "days")} ago, so that day is over.",
+            (_, "Malay") => $"{date} ialah {n} hari lagi, jadi tarikh itu belum lewat.",
+            (_, "Tamil") => $"{date} வர இன்னும் {n} நாட்கள் உள்ளன, எனவே அது இன்னும் முடியவில்லை.",
+            _ => $"{date} is {n} {(n == 1 ? "day" : "days")} from today, so that day is not over yet.",
+        };
+    }
 
     /// <summary>What an answer has wrong, said to the model. Null when it fits what code found.</summary>
-    public string? Fault(string answer) => Deeds.Fault(answer) ?? Order?.Fault(answer) ?? (Range is { } r && !r.Told(answer) ? $"The answer does not name them all. {r.Text}" : null) ?? (GivesResult(answer) ? null : $"The PC has worked it out: {Sum}. The answer has to give that result.");
+    public string? Fault(string answer) => Deeds.Fault(answer) ?? Turned(answer) ?? Terms.Fault(Ends, answer) ?? Sums.Fault(Tables, answer) ?? Order?.Fault(answer) ?? (Range is { } r && !r.Told(answer) ? $"The answer does not name them all. {r.Text}" : null) ?? (GivesResult(answer) ? null : $"The PC has worked it out: {Sum}. The answer has to give that result.");
     /// <summary>The same, said to the owner.</summary>
-    public string? Told(string answer) => Order?.Fault(answer) is not null ? $"the PC compared the values, {Order.Text}" : Range is { } r && !r.Told(answer) ? $"the PC counted the names. {r.Text}" : GivesResult(answer) ? null : $"the PC worked it out, {Sum}";
+    public string? Told(string answer) => Turned(answer) is not null ? $"the calendar says, {string.Join(' ', Calendar)}" : Terms.Fault(Ends, answer) is not null ? $"by the calendar, {string.Join("; ", Ends)}" : Sums.Fault(Tables, answer) is not null ? $"the PC added it up, {string.Join("; ", Tables.Where(t => t.Contains(", without \"", StringComparison.Ordinal)))}" : Order?.Fault(answer) is not null ? $"the PC compared the values, {Order.Text}" : Range is { } r && !r.Told(answer) ? $"the PC counted the names. {r.Text}" : GivesResult(answer) ? null : $"the PC worked it out, {Sum}";
 
     private bool GivesResult(string answer) => Several || Result is not { } r || FactReader.Of(answer).Any(f => f.StandsIn(Fact.Number(r.ToString("0.############", CultureInfo.InvariantCulture), ""), rounded: true));
 }
@@ -45,6 +96,9 @@ internal sealed partial record Counted(long From, long To, IReadOnlyList<(long N
         var (said, spans) = (Watch.NumbersIn(answer).ToHashSet(), Spans().Matches(answer).Select(m => (A: long.Parse(m.Groups["a"].Value, CultureInfo.InvariantCulture), B: long.Parse(m.Groups["b"].Value, CultureInfo.InvariantCulture))).Where(s => s != (From, To)).ToList());
         return There.All(t => said.Contains(t.N) || spans.Any(s => t.N >= s.A && t.N <= s.B));
     }
+
+    /// <summary>The word he uses for them, when he asks what is there between two numbers.</summary>
+    public static string? Noun(string question) => Between().Match(question) is { Success: true } m && (Wishes.Of(question) & Wish.Change) == 0 ? m.Groups["noun"].Value is { Length: > 3 } n && n.EndsWith('s') ? n[..^1] : m.Groups["noun"].Value : null;
 
     /// <summary>What he asked about and what is there, out of the last list of a folder that was shown as a whole.</summary>
     /// <param name="listed">The names of that list.</param>
@@ -64,9 +118,28 @@ internal sealed partial record Counted(long From, long To, IReadOnlyList<(long N
 internal static partial class Reckoner
 {
     public static bool AsksForSum(string question) => Sum().IsMatch(question);
+    public static bool IfOver(string question) => Overdue().IsMatch(question);
+    [GeneratedRegex(@"\b(?:overdue|late|expired?|past due|still valid|too late|lewat|tamat|luput|tertunggak|masih sah)\b", How)] private static partial Regex Overdue();
+    /// <summary>The difference between two prices is how far they are apart, and never less than nothing: 184,500 - 171,200 and not the other way round.</summary>
+    public static (string Text, decimal Result) Apart(string question, string text, decimal result) =>
+        Between().IsMatch(question) && TurnedRound().Match(text) is { Success: true } m ? ($"{m.Groups["b"].Value} - {m.Groups["a"].Value} = {m.Groups["r"].Value}", -result) : (text, result);
+    [GeneratedRegex(@"\b(?:differ\w*|gap|apart|how much (?:more|less|cheaper|dearer|bigger|smaller)|beza|selisih)\b|வித்தியாச", How)] private static partial Regex Between();
+    [GeneratedRegex(@"^\s*(?<a>[\d.,]+)\s*-\s*(?<b>[\d.,]+)\s*=\s*[-−](?<r>[\d.,]+)\s*$", RegexOptions.CultureInvariant)] private static partial Regex TurnedRound();
+    public static bool InPercent(string question) => HowManyPercent().IsMatch(question);
+    [GeneratedRegex(@"\b(?:how (?:many|much|big)|what|which|berapa)\b[^.?!\n]{0,30}(?:per ?cent|%|percentage|peratus)|\b(?:in|as a|by what) (?:per ?cent|percentage)\b|எத்தனை சதவீத", How)] private static partial Regex HowManyPercent();
+    public static bool HowLong(string question) => Count().IsMatch(question);
+    [GeneratedRegex(@"\bhow (?:many (?:more )?(?:days|weeks|months)|long (?:until|till|before|is it (?:until|till)|do i have))\b|\bdays? (?:left|to go)\b|\bberapa hari\b|எத்தனை நாள்", How)] private static partial Regex Count();
     public static bool AsksSeveral(string question) => Asking().Count(question) > 1;
     [GeneratedRegex(@"\b(?:how much|how many|what|which|when|berapa|apa|bila|mana)\b|(?:,|\band\b)\s*(?:the\s+)?(?:total|sum|average|difference)\b|எவ்வளவு|எத்தனை", How)] private static partial Regex Asking();
     public static bool AsksForDays(string question) => Days().IsMatch(question);
+
+    /// <summary>The one percent in his words, and whether it comes off, on top, or is a part.</summary>
+    internal static (decimal Percent, int Way)? Way_(string question)
+    {
+        if (Percent().Matches(question) is not [var m] || !decimal.TryParse(m.Groups["p"].Value.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var p) || p is <= 0 or > 1000) return null;
+        var near = question[Math.Max(0, m.Index - 45)..Math.Min(question.Length, m.Index + m.Length + 30)];
+        return Off().IsMatch(near) ? (p, -1) : On().IsMatch(near) ? (p, 1) : m.Groups["of"].Success ? (p, 0) : null;
+    }
 
     /// <summary>More than one price goes into it: "the total of both with 6% tax".</summary>
     public static bool Joins(string question) => Several().IsMatch(question);

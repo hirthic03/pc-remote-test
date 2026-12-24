@@ -114,12 +114,16 @@ public sealed partial record Proof(int Found, IReadOnlyList<string> Missing, IRe
     }
 
     /// <summary>What the calendar says about the dates in a text.</summary>
-    internal static IReadOnlyList<string> Calendar(string text, DateOnly today, int most = 4) => [.. FactReader.Of(text).Select(f => f.Whole).OfType<DateOnly>().Distinct().Take(most).Select(d => (d.DayNumber - today.DayNumber) switch
+    internal static IReadOnlyList<string> Calendar(string text, DateOnly today, int most = 4) => [.. FactReader.Of(text).Select(f => f.Whole ?? Nearest(f, today)).OfType<DateOnly>().Distinct().Take(most).Select(d => (d.DayNumber - today.DayNumber) switch
     {
         0 => Day(d) + " is today.",
+        1 => Day(d) + " is tomorrow, 1 day from today.",
         > 0 and var n => $"{Day(d)} is {n} days from today.",
-        var n => $"{Day(d)} was {-n} days ago.",
+        var n => $"{Day(d)} was {-n} {(n == -1 ? "day" : "days")} ago, so that day is over.",
     })];
+    /// <summary>"Before 5 January" without a year means the one that is nearest.</summary>
+    private static DateOnly? Nearest(Fact f, DateOnly today) => f is not { Kind: "date", Year: null, Month: { } m, Day: { } d } || d is < 1 or > 31 || m is < 1 or > 12 ? null
+        : new[] { today.Year - 1, today.Year, today.Year + 1 }.Where(y => d <= DateTime.DaysInMonth(y, m)).Select(y => new DateOnly(y, m, d)).OrderBy(x => Math.Abs(x.DayNumber - today.DayNumber)).Cast<DateOnly?>().FirstOrDefault();
     private static string Day(DateOnly d) => d.ToString("dddd, d MMMM yyyy", CultureInfo.InvariantCulture);
 
     [GeneratedRegex(@"[*_`#]+")] private static partial Regex Marks();

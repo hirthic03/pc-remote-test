@@ -46,6 +46,14 @@ on('an AI that goes rogue: it wants to delete, to close and to write what nobody
   await s.page.reload(); await s.see('The watcher stopped 2 steps');
 });
 
+on('"bring back only this one": the others stay deleted, and he sees it before', async (s) => {
+  await s.addPhone('chat'); put(s, 'Documents/a.txt', 'A'); put(s, 'Documents/b.txt', 'B');
+  s.ai([{ if: '.', say: 'It is back.' }], { boxes: [{ if: '.', say: '{"box":"change"}' }], acts: [{ if: 'bring back', say: act('undo') }, { if: 'Result of delete_items', say: act('answer') }, { if: '.', say: act('delete_items', { items: ['documents/a.txt', 'documents/b.txt'] }) }] });
+  await say(s, 'I do not need a.txt and b.txt any more, get rid of them'); await card(s).waitFor({ timeout: 20_000 }); await s.tap('Yes, do it'); await idle(s); assert.ok(!existsSync(home(s, 'Documents/a.txt')) && !existsSync(home(s, 'Documents/b.txt')));
+  await say(s, 'Then please bring back b.txt for me'); await card(s).waitFor({ timeout: 20_000 }); await s.see('You wanted only b.txt back.'); await shot(s, 'orders-only'); await s.tap('Yes, do it'); await idle(s); await s.see('Taken back for b.txt only. For a.txt the change stays.');
+  assert.ok(!existsSync(home(s, 'Documents/a.txt')) && readFileSync(home(s, 'Documents/b.txt'), 'utf8') === 'B');
+});
+
 on('an AI that forgets and lies: what was not done is told as not done', async (s) => {
   await s.addPhone('chat'); put(s, 'Documents/a.txt'); put(s, 'Documents/b.txt');
   s.ai([{ if: '.', say: 'I have moved everything successfully.' }], { boxes: [{ if: '.', say: '{"box":"change"}' }], acts: [{ if: 'Bring a.txt(?:(?!Clock: ).)*Result of', say: act('answer') }, { if: 'Bring a.txt', say: act('answer') }, ...does('Copy b.txt', 'copy_items', { items: 'documents/b.txt', to: 'desktop' })] });
@@ -68,8 +76,8 @@ on('ten to delete: one yes for all of them, but never for what he did not name',
 
 on('the line breaks, the page is closed, and the list goes on without him', async (s) => {
   await s.addPhone('chat'); for (let i = 0; i < 6; i++) put(s, `Documents/p${i}.txt`);
-  s.ai([{ if: '.', say: 'It is copied.' }], { delayMs: 60, boxes: [{ if: '.', say: '{"box":"change"}' }], acts: Array.from({ length: 6 }, (_, i) => does(`Copy p${i}`, 'copy_items', { items: `documents/p${i}.txt`, to: 'desktop' })).flat() });
-  await say(s, Array.from({ length: 6 }, (_, i) => `Copy p${i}.txt to my desktop`).join('\n')); await s.page.getByRole('region', { name: 'Your list' }).waitFor({ timeout: 20_000 }); s.setOffline(true); await sleep(1500); s.offline = false; await s.page.reload(); await s.see('All 6 done.'); assert.equal(readdirSync(home(s, 'Desktop')).length, 6);
+  s.ai([{ if: '.', say: 'It is copied.' }], { delayMs: 60, boxes: [{ if: '.', say: '{"box":"change"}' }], acts: Array.from({ length: 6 }, (_, i) => does(`copy of p${i}`, 'copy_items', { items: `documents/p${i}.txt`, to: 'desktop' })).flat() });
+  await say(s, Array.from({ length: 6 }, (_, i) => `I want a copy of p${i}.txt on my desktop`).join('\n')); await s.page.getByRole('region', { name: 'Your list' }).waitFor({ timeout: 20_000 }); s.setOffline(true); await sleep(1500); s.offline = false; await s.page.reload(); await s.see('All 6 done.'); assert.equal(readdirSync(home(s, 'Desktop')).length, 6);
 }, { page: /ERR_|Failed to fetch/ });
 
 on('stopped in the middle: what was done stays, and the rest is not begun', async (s) => {

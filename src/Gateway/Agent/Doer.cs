@@ -4,7 +4,7 @@ namespace PcRemote.Gateway;
 
 /// <param name="Line">What the owner reads in the chat.</param>
 /// <param name="Result">What the model reads.</param>
-public sealed record Outcome(string Line, string Result, int First, IReadOnlyList<string> Items, string? Undo, string? Picture = null);
+public sealed record Outcome(string Line, string Result, int First, IReadOnlyList<string> Items, string? Undo, string? Picture = null, JsonObject? Back = null);
 
 /// <summary>May a file that is there already be written anew? Yes: he asked for that, or it is the AI's own file of this chat. No: refused once, with a hint. Ask: he decides.</summary>
 public enum Over { Yes, No, Ask }
@@ -19,6 +19,18 @@ public sealed class Doer(IToolbox toolbox, Approvals approvals, Trust trust, Und
     {
         log.Write("look", $"Looking whether there is {PathRules.Cut(name)}{(folder is null ? "" : $" in {PathRules.Cut(folder)}")}");
         return toolbox.ExactAsync(name, folder, stop);
+    }
+
+    public Task<IReadOnlyList<string>?> NumberedAsync(string noun, string? folder, CancellationToken stop)
+    {
+        log.Write("look", $"Looking for everything called {PathRules.Cut(noun)} with a number{(folder is null ? "" : $" in {PathRules.Cut(folder)}")}");
+        return toolbox.NumberedAsync(noun, folder, stop);
+    }
+
+    public Task<IReadOnlyList<string>?> LikeAsync(string words, CancellationToken stop)
+    {
+        log.Write("look", $"Looking for files whose name holds {PathRules.Cut(words)}");
+        return toolbox.LikeAsync(words, stop);
     }
 
     /// <param name="outside">The conversation holds text that others may have written.</param>
@@ -36,7 +48,7 @@ public sealed class Doer(IToolbox toolbox, Approvals approvals, Trust trust, Und
             {
                 var last = undoer.Last(turn.Chat) ?? throw new RefusedException("Nothing was changed in this chat that could be undone.");
                 var result = await undoer.UndoAsync(turn.Chat, last.N, stop);
-                return new Outcome($"{call.Say()}: {result.TrimEnd('.')}", $"{last.Text}. {result}", 0, [], null);
+                return new Outcome($"{call.Say()}: {result.TrimEnd('.')}", $"{last.Text}. {result}", 0, [], null, Back: result == "Undone." && last.Data is not null ? JsonNode.Parse(last.Data) as JsonObject : null);
             }
             if (call.Tool.Level == 0)
             {

@@ -54,8 +54,9 @@ internal sealed partial record Ranking(string Text, string? Winner, IReadOnlyLis
             var dates = known.OrderBy(v => v.Fact!.Whole).ToList();
             if (today is { } now && Coming().IsMatch(question)) dates.RemoveAll(v => v.Fact!.Whole < now);
             if (dates.Count == 0) return null;
-            if (dates.Count == 1) return new Ranking($"the only one that is still to come: {Row(dates[0])}", dates[0].Name, [], names) { Question = question };
-            return new Ranking("the earliest first: " + InShort(dates.Select(Row)), Alone(question, dates, (a, b) => a.Fact!.Whole == b.Fact!.Whole), [], names) { Question = question };
+            if (dates.Count == 1) return new Ranking($"the only one that is still to come: {Row(dates[0])}", dates[0].Name, [], names) { Question = question, Value = dates[0].Value };
+            var first = Alone(question, dates, (a, b) => a.Fact!.Whole == b.Fact!.Whole);
+            return new Ranking("the earliest first: " + InShort(dates.Select(Row)), first, [], names) { Question = question, Value = dates.FirstOrDefault(d => d.Name == first).Value };
         }
         if (wanted == "date") return null;
         // Two weeks and ten days, or ringgit and dollars, cannot be put in order like that.
@@ -69,7 +70,8 @@ internal sealed partial record Ranking(string Text, string? Winner, IReadOnlyLis
             if (must.Count > 15) return null;
             return new Ranking($"{text}. {m.Value.Trim()}: {(must.Count == 0 ? "none of them" : string.Join(" and ", must))}", null, must, names);
         }
-        return new Ranking(text, Alone(question, sorted, (a, b) => a.Fact!.Amount == b.Fact!.Amount), [], names) { Question = question };
+        var won = Alone(question, sorted, (a, b) => a.Fact!.Amount == b.Fact!.Amount);
+        return new Ranking(text, won, [], names) { Question = question, Value = sorted.FirstOrDefault(d => d.Name == won).Value };
     }
 
     /// <summary>A long order is shown by its two ends.</summary>
@@ -96,6 +98,32 @@ internal sealed partial record Ranking(string Text, string? Winner, IReadOnlyLis
             : Alongside(answer, Winner, mine) is { } others && !Several().IsMatch(Question) ? $"The PC has compared the values: {Text}. He asks for one, and that is {Winner} alone. Do not name {others} beside it." : null;
     }
 
+    /// <summary>The value of the winner, as it stands in the results.</summary>
+    public string? Value { get; init; }
+
+    /// <summary>He orders something for one of several things and says which by comparing: "delete the more expensive offer", "send me the newest report".</summary>
+    public static bool Chooses(string order) => Picks().IsMatch(Watch.Aimed(order)) && (Low().IsMatch(order) || High().IsMatch(order) || Young().IsMatch(order) || Old().IsMatch(order));
+    /// <summary>His words for it.</summary>
+    public static string Choice(string order) => Picks().Match(order).Value.Trim();
+
+    /// <summary>The newest, oldest, largest or smallest of the files in the last list, when that is what he means. Null when he compares something that stands inside them.</summary>
+    /// <param name="like">The one that the AI took. Only files with the same ending are compared.</param>
+    public static string? ByFile(string order, IReadOnlyList<ChatLine> lines, string like)
+    {
+        var picked = Choice(order);
+        var (young, old, size) = (Young().IsMatch(picked), Old().IsMatch(picked), Bytes().IsMatch(picked));
+        if (!young && !old && !size || !FileWord().IsMatch(order)) return null;
+        var rows = lines.Where(l => l.Who == "did" && l.Data is not null).Select(l => System.Text.Json.Nodes.JsonNode.Parse(l.Data!) as System.Text.Json.Nodes.JsonObject).OfType<System.Text.Json.Nodes.JsonObject>()
+            .Where(d => d["tool"]?.GetValue<string>() is "list_folder" or "find_files").Select(d => d["result"]?.GetValue<string>() ?? "").LastOrDefault(r => r.Contains(like, StringComparison.OrdinalIgnoreCase)) is { } list
+            ? ListRow().Matches(list).Select(m => (Name: m.Groups["path"].Value.Split('/', '\\')[^1], Size: SizeOf(m.Groups["size"].Value, m.Groups["unit"].Value), At: DateTime.TryParseExact(m.Groups["at"].Value, "d MMM yyyy HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var t) ? t : default)).Where(r => Path.GetExtension(r.Name).Equals(Path.GetExtension(like), StringComparison.OrdinalIgnoreCase)).ToList() : [];
+        if (rows.Count < 2 || rows.Any(r => r.At == default)) return null;
+        var sorted = size ? rows.OrderBy(r => r.Size).ToList() : [.. rows.OrderBy(r => r.At)];
+        var last = size ? !Low().IsMatch(picked) : young;
+        var (one, next) = last ? (sorted[^1], sorted[^2]) : (sorted[0], sorted[1]);
+        return size ? one.Size == next.Size ? null : one.Name : one.At == next.At ? null : one.Name;
+    }
+    private static decimal SizeOf(string n, string unit) => (decimal.TryParse(n, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var d) ? d : 0) * unit switch { "KB" => 1_000, "MB" => 1_000_000, "GB" => 1_000_000_000, _ => 1 };
+
     /// <summary>His question, to know whether he asks for one or for several.</summary>
     public string Question { get; init; } = "";
     /// <summary>The next name, when it stands right beside the winner as if both were meant.</summary>
@@ -118,6 +146,12 @@ internal sealed partial record Ranking(string Text, string? Winner, IReadOnlyLis
     /// <summary>These words may have come out of a file, so nothing of them can end the brackets they stand in.</summary>
     internal static string Tame(string? s) => new string([.. (s ?? "").Where(c => char.IsLetterOrDigit(c) || c is ' ' or '-' or '.' or ',' or '&' or '/' or ':' or '%' || char.GetUnicodeCategory(c) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark)]).Trim(' ', '.', ',', ':', '-', '/') is var t && s?.TrimStart().StartsWith('-') == true && t.Length > 0 && char.IsAsciiDigit(t[0]) ? "-" + t : t;
 
+    [GeneratedRegex(@"\b(?:the|that|which|one|yang)\b[^.!?\n]{0,40}?\b(?:(?:more|less|most|least)\s+(?:expensive|costly|recent)|cheap(?:er|est)|dearer|dearest|costl(?:ier|iest)|high(?:er|est)(?:\s+(?:price|amount|total))?|low(?:er|est)(?:\s+(?:price|amount|total))?|new(?:er|est)|old(?:er|est)|latest|most\s+recent|earliest|larg(?:er|est)|big(?:ger|gest)|small(?:er|est)|(?:paling|lebih)\s+(?:murah|mahal|baru|lama|besar|kecil)|ter(?:murah|mahal|baru|lama|besar|kecil))(?!\s+(?:\d|two|three|four|five|six|seven|eight|nine|ten|few|dua|tiga|empat|lima)\b)(?:\s+(?:one|offer|file|version|photo|picture|report|bill|invoice|document|copy))?\b", How)] private static partial Regex Picks();
+    [GeneratedRegex(@"\b(?:new(?:er|est)|latest|most\s+recent|terbaru|(?:paling|lebih)\s+baru)\b", How)] private static partial Regex Young();
+    [GeneratedRegex(@"\b(?:old(?:er|est)|earliest|terlama|(?:paling|lebih)\s+lama)\b", How)] private static partial Regex Old();
+    [GeneratedRegex(@"\b(?:larg(?:er|est)|big(?:ger|gest)|small(?:er|est)|terbesar|terkecil|(?:paling|lebih)\s+(?:besar|kecil))\b", How)] private static partial Regex Bytes();
+    [GeneratedRegex(@"\b(?:files?|photos?|pictures?|images?|videos?|screenshots?|downloads?|documents?|versions?|copy|copies|pdfs?|zips?|fail|gambar|foto|dokumen)\b", How)] private static partial Regex FileWord();
+    [GeneratedRegex(@"^\d+\. (?<path>[^\n]+?) \((?<size>[\d.]+) (?<unit>bytes|KB|MB|GB), (?<at>\d{1,2} \p{L}{3} \d{4} \d\d:\d\d)\)", RegexOptions.Multiline)] private static partial Regex ListRow();
     private const RegexOptions How = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     [GeneratedRegex(@"\b(cheap(er|est)?|expensive|dearer|dearest|costl(y|ier|iest)|most|least|high(er|est)|low(er|est)|big(ger|gest)|larg(er|est)|small(er|est)|long(er|est)|short(er|est)|earl(ier|iest)|soon(er|est)|better price|best price|(more|less|fewer|older|newer) than|(more|less|fewer|older|newer)\b.*\bor|(over|above|under|below)\s+(rm\s*)?\d|which .*\b(first|last)|murah|mahal|paling|ter(tinggi|rendah|besar|kecil|murah|mahal|awal|lama)|lebih|kurang (dari|daripada)|rank|sort|compare|banding)\b|மலிவ|அதிக|குறைந்த", How)] private static partial Regex Order();
     [GeneratedRegex(@"\b((?<more>more than|over|above|(?<even>at least)|lebih( daripada| dari)?)|(less than|fewer than|under|below|(?<even>at most)|kurang( daripada| dari)?))\s+(?<n>(rm\s*)?\d[\d,.]*\d|\d)", How)] private static partial Regex Limit();

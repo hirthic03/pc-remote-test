@@ -10,12 +10,17 @@ internal enum Deed { Folder, Copy, Move, Rename, Delete, Add, Write, Open, Give,
 /// Whatever does not fit into these forms goes to the AI, with the watcher behind it.
 /// </summary>
 /// <param name="Names">The things he named, or the names of new folders.</param>
+/// <param name="By">Things that he calls by number: "the reports 1 to 15". Then there are no names.</param>
 /// <param name="In">Where they lie, or where something new is to go. In his words.</param>
 /// <param name="To">Where they go, or the new name.</param>
-internal sealed partial record PlainOrder(Deed Deed, IReadOnlyList<string> Names, string? In = null, string? To = null, string? Text = null, bool Start = false)
+internal sealed partial record PlainOrder(Deed Deed, IReadOnlyList<string> Names, string? In = null, string? To = null, string? Text = null, bool Start = false, Watch.Numbered? By = null)
 {
     /// <summary>"That folder": the one that was made or used just before in the same message.</summary>
     public const string Last = "\u0001last";
+    /// <summary>"The second": of the folders that were made just before, this one. The number stands behind it.</summary>
+    public const string Nth = "\u0001nth ";
+    /// <summary>"The originals", after a copy was made: the things that were copied.</summary>
+    public const string Originals = "\u0001originals";
 
     /// <summary>Several readings, when "to" stands in it more than once. The disk decides which one is right.</summary>
     public static IReadOnlyList<PlainOrder> Of(string order)
@@ -75,10 +80,12 @@ internal sealed partial record PlainOrder(Deed Deed, IReadOnlyList<string> Names
         var deed = m.Groups["copy"].Success ? Deed.Copy : Deed.Move;
         var rest = m.Groups["r"].Value;
         // The last word that points somewhere. What stands behind it has to be a place.
-        foreach (Match cut in Towards().Matches(Orders.Mask(rest)).Reverse())
+        // But "into a new folder "Old" in Documents" is one place, and not a thing that lies in "Old".
+        foreach (var cut in Towards().Matches(Orders.Mask(rest)).Reverse().OrderByDescending(c => FolderIn().IsMatch(rest[(c.Index + c.Length)..].Trim())))
         {
             if (Place(rest[(cut.Index + cut.Length)..]) is not { } to) continue;
             var (list, from) = Tail(rest[..cut.Index]);
+            if (Counted(list) is { } by) return [new PlainOrder(deed, [], from, to, By: by)];
             if (Items(list).Select(Known).ToList() is { Count: > 0 } names && names.All(n => n is not null)) return [new PlainOrder(deed, [.. names.Select(n => n!)], from, to)];
         }
         return null;
@@ -87,7 +94,9 @@ internal sealed partial record PlainOrder(Deed Deed, IReadOnlyList<string> Names
     private static List<PlainOrder>? Deletes(string s)
     {
         if (Delete().Match(s) is not { Success: true } m) return null;
+        if (OriginalsOnly().IsMatch(m.Groups["r"].Value.Trim())) return [new PlainOrder(Deed.Delete, [Originals])];
         var (list, from) = Tail(m.Groups["r"].Value);
+        if (Counted(list) is { } by) return [new PlainOrder(Deed.Delete, [], from, By: by)];
         var names = Items(list).Select(Known).ToList();
         // To delete something, he has to have written the name of a file, or put it in quotes. "Delete the drafts" means more than one can know.
         return names.Count > 0 && names.All(n => n is not null && (Path.HasExtension(n) || Quote().IsMatch(list))) ? [new PlainOrder(Deed.Delete, [.. names.Select(n => n!)], from)] : null;
@@ -115,6 +124,12 @@ internal sealed partial record PlainOrder(Deed Deed, IReadOnlyList<string> Names
         return null;
     }
 
+    /// <summary>"All reports from 1 to 15", and not one word more.</summary>
+    private static Watch.Numbered? Counted(string list) => ByNumber().IsMatch(list.Trim()) && Watch.ByNumber(list) is [{ Numbers.Count: > 0 and <= 1000 } one] ? one : null;
+    [GeneratedRegex(@"^(?:(?:all|the|my|only|just|both|of|these|semua)\s+)*\p{L}{3,30}\s+(?:(?:from|numbers?|nos?\.|between|with the numbers?|dari|nombor)\s+)*\d{1,6}(?:\s*(?:,\s*(?:and\s+|dan\s+|&\s*)?|\band\b|\bdan\b|&|\bto\b|\bup to\b|\bthrough\b|\buntil\b|\btill\b|\bhingga\b|\bsampai\b|-|–)\s*\d{1,6})*$", How)] private static partial Regex ByNumber();
+
+    [GeneratedRegex(@"^(?:(?:the|both|all|semua|kedua-dua)\s+)*(?:originals?|original\s+(?:files?|ones?|documents?)|old\s+ones|source\s+files?|(?:fail\s+|yang\s+)+(?:asal|asli)|asalnya)$", How)] private static partial Regex OriginalsOnly();
+
     // ------------------------------------------------------------------ names and places
 
     /// <summary>"offer.docx in the Archive folder": the thing, and where it lies.</summary>
@@ -130,6 +145,9 @@ internal sealed partial record PlainOrder(Deed Deed, IReadOnlyList<string> Names
     {
         var s = words.Trim().TrimEnd('.', ',', ':').Trim();
         if (There().IsMatch(s)) return Last;
+        if (TheNth().Match(s) is { Success: true } nth) return Nth + (nth.Groups["last"].Success ? "0" : nth.Groups["n"].Value.ToLowerInvariant() switch { "first" or "1st" or "pertama" => "1", "second" or "2nd" or "kedua" => "2", "third" or "3rd" or "ketiga" => "3", "fourth" or "4th" or "keempat" => "4", "fifth" or "5th" or "kelima" => "5", _ => "6" });
+        // "A new folder "2026 H1" in Documents"
+        if (FolderIn().Match(s) is { Success: true } within && Place(within.Groups["p"].Value) is { } above && above != Last && Fresh(within.Groups["n"].Value) is { } inner) return above + "/" + inner;
         s = Mine().Replace(s, "");
         var quoted = Quote().IsMatch(s);
         var folder = FolderWord().Match(s);
@@ -139,6 +157,8 @@ internal sealed partial record PlainOrder(Deed Deed, IReadOnlyList<string> Names
         var parts = s.Split('/', '\\');
         if (Home().Match(parts[0].Trim()) is { Success: true } h)
         {
+            // "Documents/Finance and rename them to q-20.txt": there more follows than a place.
+            if (parts.Length > 1 && !quoted && (Loose().IsMatch(s) || s.Contains(',', StringComparison.Ordinal))) return null;
             parts[0] = h.Groups["d"].Success ? "documents" : h.Groups["t"].Success ? "desktop" : h.Groups["l"].Success ? "downloads" : h.Groups["p"].Success ? "pictures" : h.Groups["v"].Success ? "videos" : "music";
             return string.Join('/', parts.Select(p => p.Trim()));
         }
@@ -201,7 +221,7 @@ internal sealed partial record PlainOrder(Deed Deed, IReadOnlyList<string> Names
     [GeneratedRegex($@"^{Make}\s+(?:me\s+)?(?:(?:the|these|following|two|three|four|five|six|seven|eight|nine|ten|\d+|some|new|empty|beberapa|baru)\s+)*(?:folders|directories|folder-folder)\b(?:\s+(?:in|inside|under|on|dalam|di|di dalam)\s+(?<p>[^:\n]+?)(?=\s*(?:called|named|:|\n)))?\s*(?:(?:called|named|bernama)\s*:?|:)?\s*(?<r>\S[\s\S]*)$", How)] private static partial Regex ManyFolders();
     [GeneratedRegex(@"^(?:rename|re-name|change the (?:file )?name of|(?:tukar|ubah|ganti)(?:kan)? nama|namakan semula)\s+(?<r>.+)$", How)] private static partial Regex Rename();
     [GeneratedRegex(@"\s+(?:to|as|into|kepada|menjadi|jadi|ke)\s+", How)] private static partial Regex Into();
-    [GeneratedRegex(@"^(?:(?<copy>copy|duplicate|salinkan|salin|(?:put|place|make|save|letak|letakkan|buat|simpan)\s+(?:a\s+|one\s+)?(?:copy|duplicate|salinan)\s+(?:of\s+|daripada\s+|bagi\s+)?)|move|pindahkan|pindah|alihkan|alih)\b\s*(?<r>\S.+)$", How)] private static partial Regex Carry();
+    [GeneratedRegex(@"^(?:(?<copy>copy|duplicate|salinkan|salin|(?:put|place|make|save|letak|letakkan|buat|simpan)\s+(?:a\s+|one\s+)?(?:copy|duplicate|salinan)\s+(?:of\s+|daripada\s+|bagi\s+)?)|move|put|place|pindahkan|pindah|alihkan|alih|letakkan|letak)\b\s*(?<r>\S.+)$", How)] private static partial Regex Carry();
     [GeneratedRegex(@"\s+(?:into|to|in|onto|on|inside|under|ke dalam|ke|di dalam|dalam|di)\s+", How)] private static partial Regex Towards();
     [GeneratedRegex(@"\s+(?:in|inside|into|under|within|on|from|at|di dalam|dalam|di|dari|daripada|pada)\s+", How)] private static partial Regex Where();
     [GeneratedRegex(@"^(?:delete|remove|trash|erase|padam|padamkan|buang|hapus|hapuskan)\s+(?<r>\S.+)$", How)] private static partial Regex Delete();
@@ -213,6 +233,8 @@ internal sealed partial record PlainOrder(Deed Deed, IReadOnlyList<string> Names
 
     [GeneratedRegex(@"^(?:the|my|our|your|a|an)\s+", How)] private static partial Regex Mine();
     [GeneratedRegex(@"^(?:files?|documents?|fail|dokumen)\s+(?=\S)", How)] private static partial Regex Kind();
+    [GeneratedRegex($@"^(?:(?:a|an|the|my|one|satu|sebuah)\s+)?(?:(?:new|baru)\s+)*(?:folder|directory)\s+(?:(?:called|named|bernama)\s+)?(?<n>{Q}|[\p{{L}}\p{{M}}\d_ -]{{1,60}}?)\s+(?:in|inside|under|on|dalam|di dalam|di)\s+(?<p>.+)$", How)] private static partial Regex FolderIn();
+    [GeneratedRegex(@"^(?:the\s+|yang\s+)?(?:(?<n>first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|pertama|kedua|ketiga|keempat|kelima)|(?<last>last))(?:\s+(?:one|folder|of (?:them|these|those)))?$", How)] private static partial Regex TheNth();
     [GeneratedRegex(@"^(?:folder|directory)\s+(?<a>.+)$|^(?<b>.+?)\s+(?:folder|directory|saya)$", How)] private static partial Regex FolderWord();
     [GeneratedRegex(@"^(?:(?:that|the new|the same|this) (?:new )?folder|there|folder (?:itu|tu|tadi|baru|tersebut|baru itu)|sana|situ)$", How)] private static partial Regex There();
     [GeneratedRegex(@"^(?:(?<d>(?:my )?documents?|dokumen)|(?<t>desktop|desk top|meja)|(?<l>downloads?|muat turun)|(?<p>pictures|gambar)|(?<v>videos?)|(?<m>music|muzik))$", How)] private static partial Regex Home();

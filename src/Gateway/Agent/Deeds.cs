@@ -18,13 +18,26 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
 
     /// <summary>His words speak of a deed, whatever tools the question was handed to. The small model once wrote "report-30.txt has been deleted" where it could only look.</summary>
     public bool Asked { get; init; }
+    /// <summary>The words that were written into files for this question.</summary>
+    public string Written { get; init; } = "";
+    /// <summary>"RM 2,459.55 has been written into october.txt", and in the file stands 2589.</summary>
+    private string? OtherWords(string answer)
+    {
+        if (Written.Length == 0 || FactReader.Of(Written).Where(f => f.Amount is > 12).ToList() is not { Count: > 0 } inside) return null;
+        foreach (var s in Sentence().Split(answer).Where(s => IntoFile().IsMatch(Plain(s))))
+            if (FactReader.Of(s).Where(f => f.Amount is > 12).ToList() is { Count: > 0 } told && !told.Any(t => inside.Any(i => t.StandsIn(i, rounded: true)))) return $"Into the file you wrote \"{PathRules.Cut(Written.ReplaceLineEndings(" "))}\", and your answer says something else. Say what really stands in it.";
+        return null;
+    }
+    [GeneratedRegex(@"\b(?:written|saved|added|put|recorded|noted|ditulis|disimpan|ditambah(?:kan)?|this)\b", How)] private static partial Regex IntoFile();
     public static readonly Deeds None = new([], [], false, false);
 
     /// <summary>The answer says that something was done, and nothing was.</summary>
     public bool Boasts(string answer) => Done.Count == 0 && Sentence().Split(answer).Any(Boast);
 
     /// <summary>"I have deleted all of them except the newest", where nothing was deleted at all. "Not" counts only when it stands before the deed: "I have deleted all that are not reports" is a claim as well.</summary>
-    private static bool Boast(string sentence) => Claim().Match(sentence) is { Success: true } m && !Denied().IsMatch(sentence[..(m.Index + m.Length)]);
+    private static bool Boast(string sentence) => Plain(sentence) is var s && Claim().Match(s) is { Success: true } m && !Denied().IsMatch(s[..(m.Index + m.Length)]);
+    /// <summary>What stands in quotes is a name or the words of a file, such as "Meeting moved", and claims nothing.</summary>
+    private static string Plain(string sentence) => Orders.Mask(sentence);
 
     /// <summary>Said to the AI when it has used up its steps. Every other word to it is no sign that the work is unfinished.</summary>
     public const string Enough = "That is enough. No more actions for this question.";
@@ -33,11 +46,11 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
     /// <summary>The same kind of thing was done to the same file or files after all.</summary>
     private static bool Healed(JsonObject refused, JsonObject done)
     {
-        static string Kind(JsonObject d) => d["tool"]?.GetValue<string>() is { } t ? t is "write_file" or "add_to_file" or "edit_file" ? "words" : t : "";
-        static HashSet<string> On(JsonObject d) => [.. Aims.Select(a => d["call"]?[a]).SelectMany(n => n switch { JsonArray l => l.Select(i => i!.ToString()), null => [], var one => new[] { one.ToString() } }).Select(p => p.TrimEnd('/', '\\').Split('/', '\\')[^1].ToUpperInvariant())];
         var his = On(refused);
         return Kind(refused) == Kind(done) && his.Count > 0 && his.IsSubsetOf(On(done));
     }
+    private static string Kind(JsonObject d) => d["tool"]?.GetValue<string>() is { } t ? t is "write_file" or "add_to_file" or "edit_file" ? "words" : t : "";
+    private static HashSet<string> On(JsonObject d) => [.. Aims.Select(a => d["call"]?[a]).SelectMany(n => n switch { JsonArray l => l.Select(i => i!.ToString()), null => [], var one => new[] { one.ToString() } }).Select(p => p.TrimEnd('/', '\\').Split('/', '\\')[^1].ToUpperInvariant())];
 
     /// <summary>The folder that it wanted to make is there already. That is as good as made, and nothing was refused.</summary>
     internal static bool ThereAlready(JsonObject d) => d["tool"]?.GetValue<string>() == "make_folder" && d["result"]?.GetValue<string>().Contains("folder exists already", StringComparison.Ordinal) == true;
@@ -59,7 +72,9 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
             if (result.StartsWith("Not done", StringComparison.Ordinal) || result.StartsWith("It is not known", StringComparison.Ordinal)) refused.Add((said, d)); else { done.Add(said); good.Add(d); }
         }
         // "Write todo.txt anew" was refused, and "add to todo.txt" was done: then nothing is missing.
-        var open = refused.Where(r => !good.Any(g => Healed(r.Data, g))).Select(r => r.Text).ToList();
+        var open = refused.Where(r => !good.Any(g => Healed(r.Data, g)))
+            // Three vain tries at the same file are one thing that was not done.
+            .GroupBy(r => On(r.Data) is { Count: > 0 } on ? $"{Kind(r.Data)} {string.Join('|', on.Order(StringComparer.Ordinal))}" : r.Text, StringComparer.Ordinal).Select(g => g.Last().Text).ToList();
         return new Deeds(done, open, cut && done.Count + open.Count > 0, wanted);
     }
 
@@ -70,7 +85,8 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
         : $" This is all that was done: {string.Join("; ", Done.Take(12))}.{(Refused.Count > 0 ? $" This was not done: {string.Join("; ", Refused.Take(4))}." : "")}{(Cut ? " There were too many steps, so the work is not finished. Say that it is not finished." : "")}{(Left.Count > 0 ? $" Still not done: {string.Join(", ", Left.Take(12))}. Say so." : "")}";
 
     /// <summary>What an answer claims too much, said to the model. Null when it fits.</summary>
-    public string? Fault(string answer) => Boasts(answer) && (Wanted || Asked) ? $"Nothing was changed on the PC, and your answer says that something was. Say that it was not done, and why.{Because}"
+    public string? Fault(string answer) => OtherWords(answer) ?? Fault_(answer);
+    private string? Fault_(string answer) => Boasts(answer) && (Wanted || Asked) ? $"Nothing was changed on the PC, and your answer says that something was. Say that it was not done, and why.{Because}"
         : Claims(answer) is not { } much ? null
         : Wanted && False(answer) is { } lie ? $"Your answer says that something was {lie}. That is not true.{Hint}"
         : much && Done.Count > 0 && Partly ? $"Your answer says that everything was done. That is not true.{Hint}" : null;
@@ -89,16 +105,16 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
     {
         if (Done.Count == 0) return null;
         var done = string.Join('\n', Done);
-        foreach (var sentence in Sentence().Split(answer).Where(s => Claim().IsMatch(s) && !Negated().IsMatch(s)))
+        foreach (var sentence in Sentence().Split(answer).Select(Plain).Where(s => Claim().IsMatch(s) && !Negated().IsMatch(s)))
             foreach (var (word, deed) in Kinds) if (word.IsMatch(sentence) && !deed.IsMatch(done)) return word.Match(sentence).Value.ToLowerInvariant();
         return null;
     }
     private static readonly (Regex Word, Regex Deed)[] Kinds = [(Gone(), Deleting()), (Restarted(), Restarting()), (Shut(), Closing()), (Installed(), Installing()), (Moved(), Moving()), (Copied(), Copying())];
-    [GeneratedRegex(@"\b(moved|dipindah\w*)\b", How)] private static partial Regex Moved();
+    [GeneratedRegex(@"\b(moved|dipindah\w*)\b|நகர்த்தப்பட்ட|நகர்த்தி ?விட்டேன்", How)] private static partial Regex Moved();
     [GeneratedRegex(@"^(Moving|Deleting|Running|Changing)", RegexOptions.Multiline)] private static partial Regex Moving();
-    [GeneratedRegex(@"\b(copied|disalin)\b", How)] private static partial Regex Copied();
+    [GeneratedRegex(@"\b(copied|disalin)\b|நகலெடுக்கப்பட்ட|நகலெடுத்து ?விட்டேன்", How)] private static partial Regex Copied();
     [GeneratedRegex(@"^(Copying|Running|Writing|Adding|Changing)", RegexOptions.Multiline)] private static partial Regex Copying();
-    [GeneratedRegex(@"\b(deleted|erased|dipadam|dibuang)\b", How)] private static partial Regex Gone();
+    [GeneratedRegex(@"\b(deleted|erased|dipadam|dibuang)\b|(?:நீக்க|அழிக்க)ப்பட்ட|(?:நீக்கி|அழித்து) ?விட்டேன்", How)] private static partial Regex Gone();
     [GeneratedRegex(@"^(Deleting|Changing|Running)", RegexOptions.Multiline)] private static partial Regex Deleting();
     [GeneratedRegex(@"\b(restarted|rebooted)\b", How)] private static partial Regex Restarted();
     [GeneratedRegex(@"^(restart|Running|start)", How | RegexOptions.Multiline)] private static partial Regex Restarting();
@@ -116,7 +132,7 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
     private static bool? Claims(string answer)
     {
         bool? found = null;
-        foreach (var sentence in Sentence().Split(answer))
+        foreach (var sentence in Sentence().Split(answer).Select(Plain))
             if (Claim().IsMatch(sentence) && !Negated().IsMatch(sentence)) found = found == true || Whole().IsMatch(sentence);
         return found;
     }
@@ -126,7 +142,7 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
 
     private const RegexOptions How = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     [GeneratedRegex(@"(?<=[.!?])\s+|\n+|;\s")] private static partial Regex Sentence();
-    [GeneratedRegex(@"\b(has|have|is|are|was|were|been|successfully|now|i|i've|telah|berjaya|sudah|dah|saya)\b[^.]{0,60}\b(deleted|removed|moved|renamed|created|copied|written|saved|changed|updated|closed|opened|restarted|started|stopped|installed|clicked|typed|undone|restored|dipadam|dibuang|dipindahkan|dipindah|ditukar|dibuat|disalin|disimpan|ditulis|ditutup|dibuka|padam|pindahkan|tukar|simpan)\b|நீக்கப்பட்டது|உருவாக்கப்பட்டது|மாற்றப்பட்டது", How)] private static partial Regex Claim();
+    [GeneratedRegex(@"\b(has|have|is|are|was|were|been|successfully|now|i|i've|telah|berjaya|sudah|dah|saya)\b[^.]{0,60}\b(deleted|removed|moved|renamed|created|copied|written|saved|changed|updated|added|appended|inserted|replaced|edited|corrected|placed|put|cleared|emptied|organi[sz]ed|sorted|tidied|merged|converted|zipped|downloaded|sent|closed|opened|restarted|started|stopped|installed|clicked|typed|undone|restored|dipadam|dibuang|dipindahkan|dipindah|ditukar|dibuat|disalin|disimpan|ditulis|ditambah(?:kan)?|digantikan|diganti|dihantar|diletakkan|dikemas(?:kan)?|dikosongkan|ditutup|dibuka|padam|pindahkan|tukar|simpan)\b|(?:நீக்க|அழிக்க|உருவாக்க|மாற்ற|சேர்க்க|நகலெடுக்க|நகர்த்த|சேமிக்க|எழுத|திறக்க|மூட|அனுப்ப|திருத்த|செய்துவிட|செய்ய|மீட்டெடுக்க|நிறுவ|நிறுத்த)ப்பட்ட|(?:நீக்கி|அழித்து|உருவாக்கி|மாற்றி|சேர்த்து|நகலெடுத்து|நகர்த்தி|சேமித்து|எழுதி|திறந்து|மூடி|அனுப்பி|திருத்தி|செய்து|மீட்டெடுத்து) ?விட்டேன்", How)] private static partial Regex Claim();
     [GeneratedRegex(@"\b(not|no|nothing|cannot|could|unable|never|only|except|failed|refused|closed to|blocked|n't|tidak|tak|bukan|belum|gagal|hanya|kecuali)\b|n't\b|இல்லை|முடியவில்லை", How)] private static partial Regex Negated();
     [GeneratedRegex(@"\b(not|no|nothing|none|neither|cannot|unable|never|failed|refused|closed to|blocked|tidak|tak|bukan|belum|gagal|tiada)\b|n['’]?t\b|இல்லை|முடியவில்லை", How)] private static partial Regex Denied();
     [GeneratedRegex(@"\b(all|whole|entire|everything|every|completely|semua|kesemua|semuanya|keseluruhan)\b|அனைத்து|எல்லா", How)] private static partial Regex Whole();

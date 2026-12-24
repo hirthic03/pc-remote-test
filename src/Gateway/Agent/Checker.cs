@@ -49,6 +49,7 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
         if (found.Fault(turn.Answer.ToString()) is { } fault) await OnceMoreAsync(fault + " Write the answer again.", a => found.Fault(a) is null, stop);
         // Every number may be right and the answer still turned round.
         var his = lines.LastOrDefault(l => l.Who == "you")?.Text ?? "";
+        if (found.Instead(turn.Answer.ToString(), turn.Language ?? AgentPrompts.Language(his)) is { } right) Restore(right);
         if (Roles.Fault(his, turn.Answer.ToString()) is { } turned) await OnceMoreAsync(turned + " Write the answer again.", a => Roles.Fault(his, a) is null && found.Fault(a) is null, stop);
         Restore(Doer(Tidy(turn.Answer.ToString())));
         var proof = Look();
