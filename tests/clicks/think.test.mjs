@@ -161,8 +161,8 @@ on('the page cannot reach the PC while DeepSeek thinks: the second answer is sho
   await s.addPhone('chat'); put(s, 'offers.txt', OFFERS); s.card('free'); quick(s);
   s.loadDeep([{ if: '.', thought: 'A thought.', say: 'Take Binaan Jaya, although it costs more.' }]);
   // From the quick answer on, every look at what DeepSeek does goes into nothing.
-  let gone = true; await s.page.route('**/api/think', (r) => gone ? r.abort() : r.continue());
+  await s.page.evaluate(() => { const real = window.fetch; window.gone = true; window.fetch = (what, ...more) => window.gone && String(what?.url ?? what).includes('/api/think') ? Promise.reject(new TypeError('no network')) : real(what, ...more); });
   await s.ask(HARD); await until('DeepSeek is asked', () => s.deep.asked.length > 0); await sleep(9000);
   assert.equal(await s.page.getByText('Take Binaan Jaya, although it costs more.').count(), 0);
-  gone = false; await s.see('Take Binaan Jaya, although it costs more.');
+  await s.page.evaluate(() => { window.gone = false; }); await s.see('Take Binaan Jaya, although it costs more.');
 });
