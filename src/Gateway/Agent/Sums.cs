@@ -39,6 +39,16 @@ internal static partial class Sums
                     if (sums.Count > 1) all.Add($"{(sums.Count == 2 ? $"{sums[0].c.Of.Name} and {sums[1].c.Of.Name}" : $"All {sums.Count} sheets")} together, {tail}: {Say(sums.Sum(s => s.Sum))}");
                     continue;
                 }
+                // "How much do Klinik Damai and Bengkel Jaya owe together?" There are three in the table, and the small model took the sum of all three.
+                if (Picked(list, asked) is { Count: > 1 } picked)
+                {
+                    var some = list.Where(c => Named(c.Of.Name, asked)).ToList() is { Count: > 0 } those ? those : list;
+                    var sums = some.Select(c => (c, Sum: c.Cells.Where(x => picked.Any(p => p.Rows.Contains(x.Row))).Sum(x => x.Amount), Any: c.Cells.Any(x => picked.Any(p => p.Rows.Contains(x.Row))))).Where(s => s.Any).ToList();
+                    var who = $"{(Together().IsMatch(asked) ? "Only " : "")}{string.Join(" and ", picked.Select(p => $"\"{p.Label}\""))} together";
+                    if (sums.Count > 0) all.Add($"{who}, {what}: {Say(sums.Sum(s => s.Sum))}");
+                    if (sums.Count > 1) foreach (var (c, sum, _) in sums.Take(14)) all.Add($"{Place(c.Of, name)}, {string.Join(" and ", picked.Select(p => $"\"{p.Label}\""))}, {what}: {Say(sum)}");
+                    if (!Everyone().IsMatch(asked)) continue;
+                }
                 foreach (var c in list.Take(14)) all.Add($"{Place(c.Of, name)}, {what}: all {c.Cells.Count} rows together are {Say(c.Sum)}");
                 if (list.Count > 1)
                 {
@@ -106,6 +116,20 @@ internal static partial class Sums
         var language = AgentPrompts.Language(asked);
         return [.. Letters().Matches(m.Groups["w"].Value).Select(x => x.Value).Where(w => w.Length > 2 && !AgentPrompts.IsSmallWord(w)).Select(w => new[] { w, Glossary.English(w, language) ?? w }.FirstOrDefault(v => columns.Any(c => c.Of.Name.Length > 0 && Named(c.Of.Name, v) || c.Cells.Any(x => Has(x.Row, v))))).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase)];
     }
+    /// <summary>The rows that he names, when he names several and not all of them: each by the words that no other row has.</summary>
+    private static List<(string Label, HashSet<string> Rows)> Picked(List<Column> columns, string asked)
+    {
+        // What a row is called: the first of its cells with words in it.
+        var rows = columns.SelectMany(c => c.Cells).Select(x => (x.Row, Label: x.Row.Split(" | ").FirstOrDefault(w => w.Any(char.IsLetter) && FactReader.Of(w).All(f => f.Kind != "date")) ?? "")).Where(r => r.Label.Length > 0).ToList();
+        var labels = rows.Select(r => r.Label).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (labels.Count is < 3 or > 200) return [];
+        var language = AgentPrompts.Language(asked);
+        var said = Agent.Telling(asked).SelectMany(w => Glossary.English(w, language) is { } english ? [w, english] : new[] { w }).Where(w => w.Length > 3).ToList();
+        var hits = labels.Where(l => asked.Contains(l, StringComparison.OrdinalIgnoreCase) && l.Length > 3 || said.Any(w => Has(l, w) && labels.Count(o => Has(o, w)) == 1)).ToList();
+        return hits.Count < 2 || hits.Count == labels.Count ? [] : [.. hits.Select(h => (h, rows.Where(r => r.Label.Equals(h, StringComparison.OrdinalIgnoreCase)).Select(r => r.Row).ToHashSet()))];
+    }
+    [GeneratedRegex(@"\b(?:together|totals?|sum|combined|altogether|in all|jumlah|semua sekali)\b|மொத்த", How)] private static partial Regex Together();
+    [GeneratedRegex(@"\b(?:all|everyone|everybody|every|each month|overall|whole|semua|keseluruhan|setiap|share|per ?cent\w*|peratus)\b|%|எல்லா", How)] private static partial Regex Everyone();
     [GeneratedRegex(@"[\p{L}\p{M}]+")] private static partial Regex Letters();
     [GeneratedRegex(@"\b(?:without|exclud(?:ing|e|ed)|except(?:\s+for)?|not\s+(?:including|counting)|(?:do\s+not|don['’]?t)\s+(?:include|count)|other\s+than|apart\s+from|besides|leaving\s+out|(?:tidak|tak)\s+(?:termasuk|kira)|kecuali|tanpa|selain)\s+(?:(?:the|my|dari|daripada)\s+)?(?<w>[\p{L}\p{M}]+(?:(?:\s*,\s*|\s+(?:and|or|dan|atau)\s+)(?:(?:the|my)\s+)?[\p{L}\p{M}]+)*)", How)] private static partial Regex Excluding();
     [GeneratedRegex(@"\b(?:totals?|sum|how much|how many|spen[dt]\w*|expen[sc]\w*|costs?|paid|pay|altogether|together|combined|average|amount|budget|belanja\w*|perbelanjaan|jumlah\w*|berapa|kos|bayar\w*|purata|semua sekali)\b|மொத்த|எவ்வளவு|செலவு", How)] private static partial Regex Asks();
@@ -132,6 +156,12 @@ internal static partial class Sums
     /// <summary>He named what is not to be counted, and the answer gives another sum.</summary>
     public static string? Fault(IReadOnlyList<string> facts, string answer)
     {
+        // "Together" of some that he names: that one sum has to be in it.
+        if (facts.Where(f => f.StartsWith("Only \"", StringComparison.Ordinal) && f.Contains("\" together, ", StringComparison.Ordinal)).ToList() is { Count: > 0 } picked && !(Deeds.Denies(answer) && !FactReader.Of(answer).Any(f => f.Amount is not null)))
+        {
+            var sum = picked.SelectMany(f => FactReader.Of(f[(f.LastIndexOf(": ", StringComparison.Ordinal) + 2)..])).ToList();
+            if (!FactReader.Of(answer).Any(a => a.Amount is not null && sum.Any(r => a.StandsIn(r, rounded: true)))) return $"He asks for these together and for no others. This is right: {string.Join(". ", picked)}. Give that sum.";
+        }
         var without = facts.Where(f => f.Contains(", without \"", StringComparison.Ordinal)).ToList();
         if (without.Count == 0 || Deeds.Denies(answer) && !FactReader.Of(answer).Any(f => f.Amount is not null)) return null;
         var right = without.SelectMany(f => FactReader.Of(f[(f.LastIndexOf(": ", StringComparison.Ordinal) + 2)..])).ToList();

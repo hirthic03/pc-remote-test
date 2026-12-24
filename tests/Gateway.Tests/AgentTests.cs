@@ -734,6 +734,23 @@ public sealed class AgentTests : IDisposable
         Assert.Empty(Checker.Invented("1 February 2027", [You("Write the days"), wrote, You("What does d.txt say about Maju?"), read], time));
     }
 
+    /// <summary>Found with the real 4B on 24 December, 19:20: two of three customers together, and the answer was the sum of all three.</summary>
+    [Fact]
+    public void Some_of_the_rows_together_are_not_all_of_them()
+    {
+        const string Owe = "[sheet Open]\n1: Customer | Invoice | RM | Due\n2: Klinik Damai | SC-1041 | 2380 | 2026-12-05\n3: Restoran Selera | SC-1047 | 915.5 | 2027-01-09\n4: Bengkel Jaya | SC-1050 | 4420 | 2026-11-30";
+        List<string> Ask(string q) => Sums.Facts([("Customers who owe.xlsx", Owe)], q);
+        foreach (var q in new[] { "Berapa jumlah hutang Klinik Damai dan Bengkel Jaya?", "What do Klinik Damai and Bengkel Jaya owe us together?", "Total of Klinik and Bengkel please" })
+        {
+            var f = Ask(q); Assert.Contains(f, x => x.EndsWith(": 6,800.00", StringComparison.Ordinal) || x.EndsWith(": 6,800", StringComparison.Ordinal)); Assert.DoesNotContain(f, x => x.Contains("7,715", StringComparison.Ordinal));
+            Assert.NotNull(Sums.Fault(f, "Jumlah hutang mereka adalah RM7,715.50.")); Assert.Null(Sums.Fault(f, "Together they owe RM 6,800."));
+        }
+        Assert.Contains(Ask("What is the total that all customers owe us?"), x => x.Contains("7,715.5", StringComparison.Ordinal)); Assert.Contains(Ask("How much does Klinik Damai owe?"), x => x.Contains("7,715.5", StringComparison.Ordinal));
+        Assert.Contains(Ask("What do Klinik Damai, Restoran Selera and Bengkel Jaya owe together?"), x => x.Contains("7,715.5", StringComparison.Ordinal));
+        var months = Sums.Facts([("Expenses.xlsx", "[sheet October]\n1: What | RM\n2: Rent | 2400\n3: Internet | 189\n[sheet November]\n1: What | RM\n2: Rent | 2400\n3: Laptop repair | 560\n4: Travel Johor | 312.5")], "How much were the rent and the laptop together in November?");
+        Assert.Contains(months, x => x.Contains("2,960", StringComparison.Ordinal)); Assert.DoesNotContain(months, x => x.Contains("3,272", StringComparison.Ordinal));
+    }
+
     /// <summary>Found by reading a third batch of everyday messages, on 24 December: what he excepts was not always seen as kept.</summary>
     [Theory]
     [InlineData("Delete everything but the bond", "bond")] [InlineData("Delete all offers but Maju", "Maju")] [InlineData("Copy all files but Maju and Tan", "Maju|Tan")] [InlineData("Move all but the ones from November", "November")]
