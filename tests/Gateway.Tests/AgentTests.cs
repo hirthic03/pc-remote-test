@@ -686,9 +686,31 @@ public sealed class AgentTests : IDisposable
         var facts = Terms.Facts([("Offers/Offer Maju Rev 2.docx", "Valid for 60 days from 1 December 2026.")]);
         Assert.Contains("30 January 2027", Terms.Unwritten(facts, "Maju: 31 January 2027"), StringComparison.Ordinal); Assert.Contains("30 January 2027", Terms.Unwritten(facts, "Valid for 60 days from 1 December 2026"), StringComparison.Ordinal);
         Assert.Equal("1. Binaan - 15 January 2027\n2. Maju - 60 days from 1 December 2026 (30 January 2027)\n3. LHDN", Terms.Filled("1. Binaan - 15 January 2027\n2. Maju - 60 days from 1 December 2026\n3. LHDN"));
+        Assert.Equal("2. Maju - 30 January 2027 (60 days from 1 Dec 2026)\n3. LHDN - 31 January 2027", Terms.Filled("2. Maju - 19 January 2027 (60 days from 1 Dec 2026)\n3. LHDN - 31 January 2027"));
+        HashSet<DateOnly> stands = [new(2027, 1, 15), new(2027, 1, 31), new(2026, 12, 1)];
+        Assert.Equal("1. Offer Binaan (15 Jan 2027)\n2. Offer Maju Rev 2 (30 January 2027)\n3. LHDN (31 Jan 2027)", Terms.Mended(facts, "1. Offer Binaan (15 Jan 2027)\n2. Offer Maju Rev 2 (19 Jan 2027)\n3. LHDN (31 Jan 2027)", stands)); Assert.Equal("Maju: 15 January 2027", Terms.Mended(facts, "Maju: 15 January 2027", stands));
         const string Has = "Maju: 30 January 2027, that is 60 days from 1 December 2026"; Assert.Equal(Has, Terms.Filled(Has)); Assert.Equal("Nothing to count", Terms.Filled("Nothing to count"));
         Assert.Null(Terms.Unwritten(facts, "Maju: 30 January 2027")); Assert.Null(Terms.Unwritten(facts, "The bond: 30 June 2027"));
     }
+
+    /// <summary>Found with the real 4B on 24 December: "copy it to my desktop" after a new name. It made up a folder, and then wanted to copy it onto the todo list.</summary>
+    [Fact]
+    public void Which_file_it_is_is_known()
+    {
+        ChatLine You(string t) => new(0, "you", t, default, null);
+        var renamed = Deed_("move_items", """{"items":["/home/o/Documents/notes.txt"],"to":"/home/o/Documents/office notes.txt"}"""); var edited = Deed_("edit_file", """{"file":"/home/o/Documents/office notes.txt","find":"a","replace":"b"}""");
+        Assert.Equal("office notes.txt", Agent.LastFile([You("rename notes.txt"), renamed, You("copy it to my desktop")])); Assert.Equal("office notes.txt", Agent.LastFile([You("rename and change it"), renamed, edited, You("copy it to my desktop")]));
+        Assert.Null(Agent.LastFile([You("copy it"), Deed_("copy_items", """{"items":["/home/o/a.txt"],"to":"desktop"}"""), You("move it to Archive")]));
+        Assert.Null(Agent.LastFile([You("read both"), Deed_("read_file", """{"file":"/home/o/a.txt"}"""), Deed_("read_file", """{"file":"/home/o/b.txt"}"""), You("copy it to my desktop")])); Assert.Null(Agent.LastFile([You("hello"), You("copy it to my desktop")]));
+    }
+
+    [Theory]
+    [InlineData("copy it to my desktop", "/tmp/x/Desktop", "desktop")] [InlineData("copy it to my desktop", "/tmp/x/Desktop/office notes.txt", "desktop/office notes.txt")] [InlineData("move it to Documents", "C:\\Users\\Desktop", null)] [InlineData("copy it to D:\\Desktop", "D:\\Desktop", null)]
+    [InlineData("copy it to the desktop folder on the USB stick", "E:\\Desktop", null)] [InlineData("copy it to my desktop", "desktop", null)] [InlineData("copy it to my desktop", "C:\\Users\\o\\Desktop\\a.txt", "desktop/a.txt")] [InlineData("put it into Documents/Finance", "/home/o/Documents", null)]
+    public void The_place_that_he_names_is_the_real_one(string said, string to, string? right) => Assert.Equal(right, Agent.AtHome(said, to));
+
+    [Theory] [InlineData("28 டிசம்பர், 2026 (சனி), 10:30 மணிக்கு", true)] [InlineData("28 December 2026 (Saturday)", true)] [InlineData("28 December 2026, Monday", false)] [InlineData("on Saturday, 28 December 2026", true)] [InlineData("28 Disember 2026 (Isnin)", false)]
+    public void A_wrong_weekday_is_seen_before_and_behind_the_date(string said, bool wrong) => Assert.Equal(wrong, FactReader.Weekdays(said).Any(w => w.Date.DayOfWeek != w.Day));
 
     /// <summary>Found by reading a third batch of everyday messages, on 24 December: what he excepts was not always seen as kept.</summary>
     [Theory]
@@ -1434,6 +1456,7 @@ public sealed class AgentTests : IDisposable
     [InlineData("What does the pipe cost a metre in the supplier message?", false, false)] [InlineData("What did we pay on 5 December?", false, false)]
     [InlineData("In how many days is the bill due?", false, true)] [InlineData("Is the invoice overdue?", false, true)] [InlineData("Berapa hari lagi?", false, true)]
     [InlineData("What is the rent?", false, false)] [InlineData("When must I pay the TNB bill?", false, false)] [InlineData("Who is the guarantor?", false, false)]
+    [InlineData("அடுத்த வாரம் எனக்கு என்ன சந்திப்பு இருக்கிறது?", false, true)]
     public void Only_some_questions_need_a_sum_or_the_calendar(string question, bool sum, bool days) => Assert.Equal((sum, days), (Reckoner.AsksForSum(question), Reckoner.AsksForDays(question)));
 
     [Fact]

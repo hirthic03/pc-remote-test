@@ -30,6 +30,8 @@ public sealed partial class Agent
             turn.Write(Secret(shut)[(turn.Language ?? AgentPrompts.Language(order)) switch { "Malay" => 1, "Tamil" => 2, _ => 0 }]);
             return Shut;
         }
+        // "Rename notes.txt to office notes.txt. Then copy it to my desktop": code knows which file "it" is, and the small model made up a folder.
+        if (JustIt().Match(order) is { Success: true } it && LastFile(lines) is { } leaf) order = $"{order[..it.Groups["it"].Index]}\"{leaf}\"{order[(it.Groups["it"].Index + it.Groups["it"].Length)..]}";
         // "Show me the file": the one that was spoken of last, as it is now.
         if (Shows().IsMatch(order) && await new Run(this, turn, lines, "files", limits, trouble).ShowAsync(stop)) return "files";
         if (PlainOrder.Of(order) is not { Count: > 0 } readings) return null;
@@ -56,6 +58,33 @@ public sealed partial class Agent
             if (await run.DoAsync(way.Tool, args, stop) is { } why) { turn.Write($"{NotDone[language]}: {why.TrimEnd('.')}."); return box; }
         turn.Write(way.Said[language]);
         return box;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\s*(?:(?:please|then|and|also|now|after\s+that|tolong|kemudian)[\s,]+)*(?:copy|move|rename|salin|pindahkan)\s+(?<it>it|that\s+file|the\s+file|this\s+file|fail\s+itu)(?=\s+(?:to|into|as|ke|kepada)\b)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)] private static partial System.Text.RegularExpressions.Regex JustIt();
+
+    /// <summary>The one file that the last thing before this was about, by the name it has now. Null when there were several, or when it was copied and there are two.</summary>
+    internal static string? LastFile(IReadOnlyList<ChatLine> lines)
+    {
+        var before = lines.SkipLast(1).ToList();
+        var from = before.FindLastIndex(l => l.Who == "you");
+        var files = new List<string>();
+        foreach (var l in before.Skip(from + 1).Where(l => l is { Who: "did", Data: not null }))
+        {
+            if (JsonNode.Parse(l.Data!) is not JsonObject d || d["call"] is not JsonObject call || d["result"]?.GetValue<string>() is not { } result) continue;
+            if (d["tool"]?.GetValue<string>() is not { } tool || ToolBook.Find(tool) is null) continue;
+            if (result.StartsWith("Not done", StringComparison.Ordinal)) return null;
+            var items = call["items"] switch { JsonArray a => a.Select(i => i!.ToString()).ToList(), null => [], var one => [one.ToString()] };
+            string? file = null;
+            if (tool is "read_file" or "edit_file" or "write_file" or "add_to_file") file = call["file"]?.ToString();
+            else if (tool == "move_items" && items.Count == 1) file = call["to"]?.ToString() is { } to && Path.HasExtension(to) ? to : items[0];
+            else if (tool is "copy_items" or "delete_items" or "move_items") return null;
+            if (file is null) continue;
+            var leaf = file.TrimEnd('/', '\\').Split('/', '\\')[^1];
+            // Renamed: from now on it has the new name only.
+            if (tool == "move_items") files.Remove(items[0].Split('/', '\\')[^1]);
+            if (Path.HasExtension(leaf) && !files.Contains(leaf, StringComparer.OrdinalIgnoreCase)) files.Add(leaf);
+        }
+        return files.Count == 1 ? files[0] : null;
     }
 
     /// <summary>He named a closed file. That was answered, and nothing of it was done.</summary>

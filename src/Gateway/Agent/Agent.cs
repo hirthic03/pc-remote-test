@@ -344,6 +344,8 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
                 // One word alone may be chance. Several papers in one breath are what he wants to have in it.
                 if (called.Count > 1) { LayOut(string.Join(", ", called), papers, "the papers that he names"); _wanted.AddRange(papers); }
             }
+            // "Tell me what is still on my todo list": it read the notes, which it had in its hands from the thing before, and told him those.
+            if (_box == "files") { await NamedAsync(stop); return; }
             if (_box != "change" || (Wishes.Of(Question) & (Wish.Delete | Wish.Move | Wish.Copy | Wish.Edit)) == 0) return;
             // "Move everything from Downloads, but not the supplier message": it searched for the one thing that is to stay, over and over. What lies there, code lays out.
             if (WholeOf().Match(Question) is { Success: true } whole) await ActAsync(new JsonObject { ["tool"] = "list_folder", ["args"] = new JsonObject { ["folder"] = whole.Groups["f"].Value.ToLowerInvariant() } }, 2400, stop);
@@ -384,6 +386,15 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
                         break;
                     }
                 }
+            if (there.Count > 0) LayOut(string.Join(", ", said), there, "the files that he names");
+        }
+
+        /// <summary>The papers that he names in a question, laid out by code: "todo.txt", "my todo list".</summary>
+        private async Task NamedAsync(CancellationToken stop)
+        {
+            var (there, said) = (new List<string>(), new List<string>());
+            foreach (var name in Watch.Names(Question).Where(Path.HasExtension).Concat(Watch.Papers(Question)).Distinct(StringComparer.OrdinalIgnoreCase).Take(5))
+                if (await agent.Doing.ExactAsync(name, null, stop) is { } hits && hits.Where(h => !h.Folder).Select(h => h.Path).Except(there).Take(5).ToList() is { Count: > 0 } found) { there.AddRange(found); said.Add(name); }
             if (there.Count > 0) LayOut(string.Join(", ", said), there, "the files that he names");
         }
 
@@ -494,6 +505,8 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
                     if (call.Args[a.Name] is JsonArray list) call.Args[a.Name] = new JsonArray([.. list.Select(i => (JsonNode)Real(i!))]);
                     else if (call.Number(a.Name) is not null) call.Args[a.Name] = Real(call.Args[a.Name]!);
                 }
+                // "To my desktop" became "/somewhere/Desktop", a folder that does not exist. The place that he names is the real one.
+                if (call.Text("to") is { } made && AtHome(Question, made) is { } his_) call.Args["to"] = his_;
                 // A search that finds nothing in a folder goes on everywhere by itself. The same words in another folder only cost time.
                 if (name is "find_text" or "find_files" && call.Text("words") is { } same && _everywhere.Contains($"{name} {same}"))
                     throw new RefusedException($"You searched for that already, and everywhere. {(Telling(Question).Where(w => !_searched.ToString().Contains(Stem(w), StringComparison.OrdinalIgnoreCase)).ToList() is { Count: > 0 } left ? $"Not searched for yet: {string.Join(", ", left)}." : "Use answer.")}");
@@ -517,7 +530,8 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
                 if (call.Text("text") is { Length: > 0 } theirs && AsHeWrote(Question, theirs) is var his && his != theirs) call.Args["text"] = his;
                 // "Write until when both offers and the bond are valid": the file had the offers only, and one of the days was counted wrongly.
                 if (!_toldSilent && name == "write_file" && PaperNames.Silent(call.Text("text") ?? "", _wanted) is { Count: > 0 } silent) { _toldSilent = true; Note(name, args, $"Your text says nothing about {string.Join(" and ", silent.Select(s => $"\"{s.TrimEnd('/', '\\').Split('/', '\\')[^1]}\""))}, and he named that too. Read it if you have not, and then use {name} again with the whole text."); return; }
-                if (Terms.Wanted(Question) && call.Text("text") is { Length: > 0 } open && Terms.Filled(open) is var filled && filled != open) call.Args["text"] = filled;
+                if (Terms.Wanted(Question) && call.Text("text") is { Length: > 0 } open && Checker.Reads(_lines, deeds: false).Where(r => r.Shown).Select(r => (r.From, r.Text)).ToList() is var papers
+                    && Terms.Mended(Terms.Facts(papers), Terms.Filled(open), papers.SelectMany(p => FactReader.Of(p.Text)).Select(f => f.Whole).OfType<DateOnly>().ToHashSet()) is var filled && filled != open) call.Args["text"] = filled;
                 if (!_toldTerm && Terms.Wanted(Question) && Terms.Unwritten(Terms.Facts(Checker.Reads(_lines, deeds: false).Where(r => r.Shown).Select(r => (r.From, r.Text))), call.Text("text") ?? "") is { } term) { _toldTerm = true; Note(name, args, term); return; }
                 if (!_toldMissing && Rows.Missing(Question, call.Text("text") ?? "", _lines) is { } rows) { _toldMissing = true; Note(name, args, rows); return; }
                 if (Rows.Sorted(Question, call.Text("text") ?? "") is { } sorted) call.Args["text"] = sorted;
@@ -910,6 +924,16 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
     [GeneratedRegex(@"\b(?:(?:the\s+)?(?:ones?|those|files?|reports?|three|two|four|five)\s+(?:that|which|who)\s+(?:stay|remain|are\s+left|i\s+keep|are\s+kept)|the\s+(?:remaining|kept)\s+(?:ones|files|two|three|four|five|reports?)|yang\s+(?:tinggal|kekal))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Staying();
     [GeneratedRegex(@"\b(?:all|every|semua)\s+(?:(?:of|the|my)\s+)*(?<n>\p{L}{3,})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex AllThose();
     [GeneratedRegex(@"\b(?:and|both|all|each|dan|kedua-dua|semua)\b|,", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Lists_();
+    /// <summary>A whole path that ends in a folder everybody has, which he names without any path of his own: then that folder of his is meant.</summary>
+    internal static string? AtHome(string question, string to)
+    {
+        if (to.Length < 4 || !(to[0] is '/' or '\\' || to[1] == ':') || question.AsSpan().ContainsAny('/', '\\') || Drive().IsMatch(question)) return null;
+        var parts = to.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        var at = parts.Length - 1 - (Path.HasExtension(parts[^1]) ? 1 : 0);
+        return at >= 0 && KnownPlace().IsMatch(parts[at]) && Regex.IsMatch(question, $@"\b{parts[at]}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)) ? string.Join('/', [parts[at].ToLowerInvariant(), .. parts[(at + 1)..]]) : null;
+    }
+    [GeneratedRegex(@"\b[a-z]:|\b(?:drive|usb|stick|disk|pemacu)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Drive();
+    [GeneratedRegex(@"^(?:desktop|documents|downloads|pictures|music|videos)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex KnownPlace();
     private const string Places = @"\s+(?:(?:the|my)\s+)?(?<f>desktop|documents|downloads|pictures|music|videos)\b(?!\s*[/\\])";
     /// <summary>"Everything from Downloads", "all files on my desktop", "empty the Downloads folder".</summary>
     [GeneratedRegex(@"\b(?:everything|all\s+(?:of\s+)?(?:(?:the|my)\s+)?(?:files|documents|things|stuff)|every\s+file|semua(?:nya)?(?:\s+fail)?)\b(?:(?!\b(?:to|into|onto|ke)\b)[^.;\n]){0,40}?\b(?:from|in|on|out\s+of|inside|dari|daripada|di|dalam)" + Places + @"|\b(?:empty|clear(?:\s+out)?|clean\s+(?:up|out)|kosongkan)" + Places + @"|\b(?:everything|semua(?:nya)?)\s+(?:on|in|di)\s+(?:it|there|situ)\b.*\(It is about this: (?<f>desktop|documents|downloads|pictures|music|videos)\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] internal static partial Regex WholeOf();

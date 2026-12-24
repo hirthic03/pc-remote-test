@@ -51,7 +51,27 @@ internal static partial class Terms
             // Whoever has written the day already, on that line, needs no second one.
             var line = text[(text.LastIndexOf('\n', m.Index) + 1)..].Split('\n')[0];
             if (FactReader.Of(line).Any(d => d.Whole == end)) continue;
+            // "19 January 2027 (60 days from 1 December 2026)": it counted by itself, and wrongly. The one other day on that line is the one it meant.
+            if (FactReader.Of(line).Where(d => d.Whole is not null && d.Whole != start).DistinctBy(d => d.Whole).ToList() is [{ } wrong] && text.IndexOf(wrong.Said, text.LastIndexOf('\n', m.Index) + 1, StringComparison.Ordinal) is >= 0 and var there)
+            {
+                text = string.Concat(text.AsSpan(0, there), end.ToString("d MMMM yyyy", CultureInfo.InvariantCulture), text.AsSpan(there + wrong.Said.Length));
+                continue;
+            }
             text = text.Insert(behind, $" ({end.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)})");
+        }
+        return text;
+    }
+
+    /// <summary>"2. Offer Maju (19 January 2027)" further down in the same text: a day that it made up, beside the paper whose day code knows.</summary>
+    /// <param name="read">Every day that stands in what was read.</param>
+    public static string Mended(IReadOnlyList<string> facts, string text, IReadOnlySet<DateOnly> read)
+    {
+        var papers = facts.Select(f => f[(f.LastIndexOf('(') + 1)..].TrimEnd(')')).ToList();
+        for (var i = 0; i < facts.Count; i++)
+        {
+            // Two different terms in one paper: then nobody knows which one the line means.
+            if (papers.Count(p => p == papers[i]) > 1 || PaperNames.Own(papers[i]).Count == 0 || Counted().Match(facts[i]) is not { Success: true } m || FactReader.Of(m.Groups["end"].Value).FirstOrDefault(d => d.Whole is not null) is not { Whole: { } end }) continue;
+            text = string.Join('\n', text.Split('\n').Select(l => PaperNames.Speaks(l, papers[i]) && FactReader.Of(l).Where(d => d.Whole is not null).ToList() is [{ Whole: { } day } one] && day != end && !read.Contains(day) ? l.Replace(one.Said, end.ToString("d MMMM yyyy", CultureInfo.InvariantCulture), StringComparison.Ordinal) : l));
         }
         return text;
     }

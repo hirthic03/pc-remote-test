@@ -60,7 +60,7 @@ internal static partial class FactReader
     public static string Bare(string s) => new([.. s.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant)]);
 
     /// <summary>Days of the week that stand beside a full date, with the date they are said to be.</summary>
-    public static IEnumerable<(string Said, DayOfWeek Day, DateOnly Date)> Weekdays(string text) => WeekdayDate().Matches(text)
+    public static IEnumerable<(string Said, DayOfWeek Day, DateOnly Date)> Weekdays(string text) => WeekdayDate().Matches(text).Concat(DateWeekday().Matches(text))
         .Select(m => (m.Value, Day: Days.FirstOrDefault(d => d.Names.Contains(m.Groups["wd"].Value, StringComparer.OrdinalIgnoreCase)).Day, Date: Of(m.Groups["rest"].Value).FirstOrDefault()?.Whole)).Where(x => x.Date is not null).Select(x => (x.Value, x.Day, x.Date!.Value));
 
     /// <summary>184,500.00 and 184500 are one number, and so are 412.6 and 412.60.</summary>
@@ -147,5 +147,7 @@ internal static partial class FactReader
     [GeneratedRegex(@"^\d{1,3}(,\d{3})+(\.\d+)?$")] private static partial Regex Thousands();
     [GeneratedRegex(@"^\d+\.\d+$")] private static partial Regex OneDot();
     [GeneratedRegex(@"[\p{L}\p{M}]+")] private static partial Regex AnyWord();
+    /// <summary>"28 December 2026 (Saturday)": the same the other way round.</summary>
+    [GeneratedRegex(@"(?<![\d.,])(?<rest>\d{1,2}(?:st|nd|rd|th|hb)?[ \t\u00A0]+" + Month + @"(?:,?[ \t\u00A0]+\d{4})?)[ \t\u00A0]*(?:\(|,[ \t\u00A0]*)(?<wd>sunday|monday|tuesday|wednesday|thursday|friday|saturday|ahad|isnin|selasa|rabu|khamis|jumaat|sabtu|ஞாயிற்றுக்கிழமை|திங்கட்கிழமை|செவ்வாய்க்கிழமை|புதன்கிழமை|வியாழக்கிழமை|வெள்ளிக்கிழமை|சனிக்கிழமை|ஞாயிறு|திங்கள்|செவ்வாய்|புதன்|வியாழன்|வெள்ளி|சனி)(?![\p{L}\p{M}])", How)] private static partial Regex DateWeekday();
     [GeneratedRegex(@"(?<![\p{L}\p{M}])(?<wd>sunday|monday|tuesday|wednesday|thursday|friday|saturday|ahad|isnin|selasa|rabu|khamis|jumaat|sabtu|ஞாயிற்றுக்கிழமை|திங்கட்கிழமை|செவ்வாய்க்கிழமை|புதன்கிழமை|வியாழக்கிழமை|வெள்ளிக்கிழமை|சனிக்கிழமை|ஞாயிறு|திங்கள்|செவ்வாய்|புதன்|வியாழன்|வெள்ளி|சனி),?[ \t\u00A0]+(the[ \t\u00A0]+)?(?<rest>\d[^\n]{4,24})", How)] private static partial Regex WeekdayDate();
 }
