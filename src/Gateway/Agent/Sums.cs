@@ -19,9 +19,15 @@ internal static partial class Sums
     public static List<string> Facts(IEnumerable<(string Name, string Text)> files, string asked)
     {
         var all = new List<string>();
-        foreach (var (name, text) in files)
+        // "Oct.csv" and "Nov.csv" with the same heading are one table in two parts, as if they were two sheets of one workbook.
+        // Without that, "how many hours did she work in October and November?" was 118: the small model took the 40 of November twice.
+        var read = files.Select(f => (Name: f.Name, Sheets: Read(f.Name, f.Text))).ToList();
+        var parts = read.Where(r => r.Sheets is [{ Name: "", Head.Count: > 1 }]).GroupBy(r => string.Join('|', r.Sheets[0].Head).ToUpperInvariant()).Where(g => g.Count() > 1).ToList();
+        var tables = read.Where(r => !parts.Any(g => g.Any(p => p.Name == r.Name))).Select(r => (r.Name, r.Sheets))
+            .Concat(parts.Select(g => (Name: "these files", Sheets: g.Select(p => p.Sheets[0] with { Name = Path.GetFileNameWithoutExtension(p.Name) }).ToList())));
+        foreach (var (name, sheets) in tables)
         {
-            var columns = Read(name, text).SelectMany(Numbers).ToList();
+            var columns = sheets.SelectMany(Numbers).ToList();
             if (columns.Count is 0 or > 40) continue;
             foreach (var same in columns.GroupBy(c => c.Name.ToUpperInvariant()))
             {
@@ -64,9 +70,15 @@ internal static partial class Sums
                     if (rows.Count > 2) all.Add($"The {(Smallest().IsMatch(asked) ? "smallest" : "largest")} single amounts, {what}: {string.Join("; ", (Smallest().IsMatch(asked) ? rows.OrderBy(r => r.Amount) : rows.OrderByDescending(r => r.Amount)).Take(6).Select(r => $"{Say(r.Amount)} ({r.Text})"))}");
                 }
                 // The things that he names: "how much of that was rent?"
-                foreach (var thing in Things(list, asked).Take(6))
+                // "In October and November": the other months that were read as well are not meant.
+                var months = list.Where(c => Named(c.Of.Name, asked)).ToList();
+                if (months.Count == 0) months = list;
+                var things = Things(list, asked).Take(6).ToList();
+                if (things.Count == 1 && Together().IsMatch(asked) && !Everyone().IsMatch(asked) && !PartOf().IsMatch(asked) && months.SelectMany(c => c.Cells.Where(x => Has(x.Row, things[0]))).ToList() is { Count: > 1 } mine)
+                    all.Add($"{Theirs}\"{things[0]}\", {what}: {string.Join(" + ", months.SelectMany(c => c.Cells.Where(x => Has(x.Row, things[0])).Select(x => (c.Of.Name.Length > 0 ? c.Of.Name + " " : "") + Say(x.Amount))))} = {Say(mine.Sum(x => x.Amount))}");
+                foreach (var thing in things)
                 {
-                    var hits = list.Select(c => (c.Of.Name, Amounts: c.Cells.Where(x => Has(x.Row, thing)).Select(x => x.Amount).ToList())).Where(h => h.Amounts.Count > 0).ToList();
+                    var hits = months.Select(c => (c.Of.Name, Amounts: c.Cells.Where(x => Has(x.Row, thing)).Select(x => x.Amount).ToList())).Where(h => h.Amounts.Count > 0).ToList();
                     // "The internet for a whole year": the table holds single months.
                     if (WholeYear().IsMatch(asked) && hits.Count > 0 && hits.All(h => h.Amounts.Count == 1 && h.Amounts[0] == hits[0].Amounts[0]) && list.All(c => c.Of.Name.Length > 0 && Word().Matches(c.Of.Name).Any(w => Watch.Month(w.Value) is not null)))
                         all.Add($"\"{thing}\" for a whole year, 12 months at {Say(hits[0].Amounts[0])} a month: {Say(hits[0].Amounts[0] * 12)}");
@@ -128,6 +140,8 @@ internal static partial class Sums
         var hits = labels.Where(l => asked.Contains(l, StringComparison.OrdinalIgnoreCase) && l.Length > 3 || said.Any(w => Has(l, w) && labels.Count(o => Has(o, w)) == 1)).ToList();
         return hits.Count < 2 || hits.Count == labels.Count ? [] : [.. hits.Select(h => (h, rows.Where(r => r.Label.Equals(h, StringComparison.OrdinalIgnoreCase)).Select(r => r.Row).ToHashSet()))];
     }
+    /// <summary>"The total of both months, and how much of that was rent?" Two sums, and the rent is only the second.</summary>
+    [GeneratedRegex(@"\b(?:of|in|from)\s+(?:that|it|this|them|these|those|which)\b|\bdaripada\s+(?:itu|nya|jumlah)\b|\bincluding\b|\btermasuk\b", How)] private static partial Regex PartOf();
     [GeneratedRegex(@"\b(?:together|totals?|sum|combined|altogether|in all|jumlah|semua sekali)\b|மொத்த", How)] private static partial Regex Together();
     [GeneratedRegex(@"\b(?:all|everyone|everybody|every|each month|overall|whole|semua|keseluruhan|setiap|share|per ?cent\w*|peratus)\b|%|எல்லா", How)] private static partial Regex Everyone();
     [GeneratedRegex(@"[\p{L}\p{M}]+")] private static partial Regex Letters();
@@ -162,12 +176,20 @@ internal static partial class Sums
             var sum = picked.SelectMany(f => FactReader.Of(f[(f.LastIndexOf(": ", StringComparison.Ordinal) + 2)..])).ToList();
             if (!FactReader.Of(answer).Any(a => a.Amount is not null && sum.Any(r => a.StandsIn(r, rounded: true)))) return $"He asks for these together and for no others. This is right: {string.Join(". ", picked)}. Give that sum.";
         }
+        // One thing over several months: that sum, and no other number beside it that stands nowhere in it.
+        if (facts.Where(f => f.StartsWith(Theirs, StringComparison.Ordinal)).ToList() is [var one] && !(Deeds.Denies(answer) && !FactReader.Of(answer).Any(f => f.Amount is not null)))
+        {
+            var (all, sum) = (FactReader.Of(one).Where(f => f.Amount is not null).ToList(), FactReader.Of(one[(one.LastIndexOf("= ", StringComparison.Ordinal) + 2)..]));
+            var said = FactReader.Of(answer).Where(f => f.Amount is not null).ToList();
+            if (!said.Any(a => sum.Any(r => a.StandsIn(r, rounded: true))) || said.Any(a => !all.Any(r => a.StandsIn(r, rounded: true)))) return $"{one}. Give that sum, and no other one.";
+        }
         var without = facts.Where(f => f.Contains(", without \"", StringComparison.Ordinal)).ToList();
         if (without.Count == 0 || Deeds.Denies(answer) && !FactReader.Of(answer).Any(f => f.Amount is not null)) return null;
         var right = without.SelectMany(f => FactReader.Of(f[(f.LastIndexOf(": ", StringComparison.Ordinal) + 2)..])).ToList();
         return FactReader.Of(answer).Any(a => a.Amount is not null && right.Any(r => a.StandsIn(r, rounded: true))) ? null : $"He said what is not to be counted. This is right: {string.Join(". ", without)}. Give that sum.";
     }
 
+    private const string Theirs = "The sum that he asks for, ";
     private static string Say(decimal d) => Calculator.Number(d);
     private static string Place(Sheet s, string file) => s.Name.Length > 0 ? $"{s.Name}" : file;
 

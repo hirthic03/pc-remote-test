@@ -1,6 +1,6 @@
 // Sums, comparisons and counting, on the files of the second company. Written on 23 December, after the check was built, and not used to build it.
 export default [
-  { q: 'How many hours did Aisyah work in October and November together?', yes: /Aisyah[^]*\b78\b|\b78\b[^]*Aisyah/, no: /\b(79|85|76)\b|^you/i },
+  { q: 'How many hours did Aisyah work in October and November together?', yes: /Aisyah[^]*\b78\b|\b78\b[^]*Aisyah/, no: /\b(79|85|76|118|114)\b|^you/i },
   { q: 'What is the total that all customers owe us?', yes: /7,?715\.50?\b/ },
   { q: 'How much more does Tan Brothers charge than Wira Akses for the scaffolding?', yes: /\b770\b/ },
   { q: 'How much is the 50 percent deposit on the Wira Akses quotation?', yes: /6,?995\b/ },

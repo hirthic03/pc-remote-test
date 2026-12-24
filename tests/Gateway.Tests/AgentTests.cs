@@ -751,6 +751,17 @@ public sealed class AgentTests : IDisposable
         Assert.Contains(months, x => x.Contains("2,960", StringComparison.Ordinal)); Assert.DoesNotContain(months, x => x.Contains("3,272", StringComparison.Ordinal));
     }
 
+    /// <summary>Found by reading the answers of 24 December, 19:28: "78 hours in October and 40 in November, 118 in total". The marks had said that it is right.</summary>
+    [Fact]
+    public void One_name_over_several_files_is_added_up_by_code()
+    {
+        (string, string)[] files = [("Oct.csv", "name,hours\nAisyah,38\nKumar,41"), ("Nov.csv", "name,hours\nAisyah,40\nKumar,44"), ("Dec.csv", "name,hours\nAisyah,36\nKumar,20")];
+        var facts = Sums.Facts(files, "How many hours did Aisyah work in October and November together?");
+        Assert.Contains(facts, f => f.EndsWith("Oct 38 + Nov 40 = 78", StringComparison.Ordinal)); Assert.DoesNotContain(facts, f => f.Contains("114", StringComparison.Ordinal));
+        Assert.NotNull(Sums.Fault(facts, "Aisyah worked 78 hours in October and 40 hours in November, for a total of 118 hours.")); Assert.Null(Sums.Fault(facts, "Aisyah worked 38 hours in October and 40 in November, 78 hours together."));
+        Assert.Contains(Sums.Facts(files[..2], "How many hours were worked in October and November together?"), f => f.EndsWith(": 163", StringComparison.Ordinal)); Assert.DoesNotContain(Sums.Facts(files, "Who worked fewer hours in December, Aisyah or Kumar?"), f => f.StartsWith("The sum that he asks for", StringComparison.Ordinal));
+    }
+
     /// <summary>Found by reading a third batch of everyday messages, on 24 December: what he excepts was not always seen as kept.</summary>
     [Theory]
     [InlineData("Delete everything but the bond", "bond")] [InlineData("Delete all offers but Maju", "Maju")] [InlineData("Copy all files but Maju and Tan", "Maju|Tan")] [InlineData("Move all but the ones from November", "November")]

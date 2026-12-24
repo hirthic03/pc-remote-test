@@ -156,3 +156,13 @@ on('an AI that falls into a rut is stopped, and the good part stays', async (s) 
   const said = await s.ask('What is a quotation?');
   assert.match(said, /^A quotation is an offer with a price\./); assert.match(said, /It began to repeat itself here and was stopped/); assert.ok(said.length < 700, `${said.length}`);
 });
+
+on('the page cannot reach the PC while DeepSeek thinks: the second answer is shown when it can', async (s) => {
+  await s.addPhone('chat'); put(s, 'offers.txt', OFFERS); s.card('free'); quick(s);
+  s.loadDeep([{ if: '.', thought: 'A thought.', say: 'Take Binaan Jaya, although it costs more.' }]);
+  // From the quick answer on, every look at what DeepSeek does goes into nothing.
+  let gone = true; await s.page.route('**/api/think', (r) => gone ? r.abort() : r.continue());
+  await s.ask(HARD); await until('DeepSeek is asked', () => s.deep.asked.length > 0); await sleep(9000);
+  assert.equal(await s.page.getByText('Take Binaan Jaya, although it costs more.').count(), 0);
+  gone = false; await s.see('Take Binaan Jaya, although it costs more.');
+});

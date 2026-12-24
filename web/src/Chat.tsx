@@ -25,6 +25,7 @@ export function Chat({ fail }: { fail: (e: unknown) => boolean }) {
   const end = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const [think, setThink] = useState<ThinkView | null>(null);
+  const [missed, setMissed] = useState(false);
 
   const show = useCallback((e: unknown) => { if (!fail(e)) setProblem(sayWhy(e)); }, [fail]);
 
@@ -97,7 +98,8 @@ export function Chat({ fail }: { fail: (e: unknown) => boolean }) {
   // The big model thinks behind the chat, for minutes. The page looks after it only while somebody looks at the page.
   const look = useCallback(async () => {
     if (document.visibilityState !== 'visible') return;
-    try { setThink(await pc.getThink()); } catch (e) { fail(e); }
+    // Without the network it asks again, or an answer that came meanwhile would never be shown.
+    try { setThink(await pc.getThink()); setMissed(false); } catch (e) { fail(e); setMissed(true); }
   }, [fail]);
   const thinking = think?.job ?? null;
   const idle = live === null;
@@ -108,15 +110,15 @@ export function Chat({ fail }: { fail: (e: unknown) => boolean }) {
     void look();
     // A hard question goes to the big model by itself, a moment after the quick answer.
     if (!hard) return;
-    const timers = [1500, 5000].map((ms) => window.setTimeout(look, ms));
+    const timers = [1500, 5000, 12_000, 30_000].map((ms) => window.setTimeout(look, ms));
     return () => timers.forEach((t) => window.clearTimeout(t));
   }, [idle, chat, newest?.n, hard, look]);
   const working = thinking !== null;
   useEffect(() => {
-    if (!working) return;
+    if (!working && !missed) return;
     const timer = window.setInterval(look, 4000);
     return () => window.clearInterval(timer);
-  }, [working, look]);
+  }, [working, missed, look]);
   // It wrote something into this chat that does not stand here yet.
   const wrote = think?.wrote?.chat === chat ? think?.wrote?.n ?? null : null;
   useEffect(() => { if (idle && chat && wrote !== null && newest && newest.n > 0 && newest.n < wrote) open(chat).catch(show); }, [idle, chat, wrote, newest, open, show]);

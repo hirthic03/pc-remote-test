@@ -15,7 +15,8 @@ const s = await Stage.start({ parts: true, under });
 const began = Date.now(), until = began + minutes * 60_000, docs = join(s.root, 'home/Documents');
 const fates = {}, told = {}; let ahead = 0, steps = 0, n = 0, shots = 0; const blows = {}, slow = [], sizes = [], files = new Map();
 const say = (...a) => console.log(`${((Date.now() - began) / 60_000).toFixed(1)} min`, ...a);
-const body = (k) => `This is file ${k}.\n${`line of file ${k}\n`.repeat(300)}`;
+// In letters: a number that he did not say and that stands nowhere is stopped, and that is right.
+const inLetters = (k) => [...String(k)].map((d) => 'abcdefghij'[d]).join(''), body = (k) => `This is file ${inLetters(k)}.\n${`line of file ${inLetters(k)}\n`.repeat(300)}`;
 
 const script = (more = {}) => s.ai([{ if: 'ping (\\d+)', say: 'pong and a few more words, so that it takes a moment to write them all down' }, { if: '.', say: 'It is finished.' }], {
   boxes: [{ if: 'ping', say: '{"box":"talk"}' }, { if: 'look', say: '{"box":"files"}' }, { if: '.', say: '{"box":"change"}' }],
@@ -52,7 +53,7 @@ async function ping(limit = Number(process.env.LIMIT ?? 200_000)) {
 /** What the big model does behind the chat. It must come to an end after every blow: with an answer, or with a line that says why not. */
 const thoughts = { asked: 0, answered: 0, told: 0 };
 const ends = () => s.page.locator('.thread article').allInnerTexts().then((all) => all.filter((x) => /DeepSeek/.test(x)).length);
-async function think(blow) {
+async function think(blow, called = '') {
   await ready(); const p = s.page, before = await ends(), had = s.deep.asked.length;
   // The clock runs fast here, so the word about the worker is made fresh first.
   s.card('free'); await sleep(100);
@@ -60,7 +61,7 @@ async function think(blow) {
   for (let i = 0; i < 300 && s.deep.asked.length === had; i++) await sleep(100);
   if (s.deep.asked.length === had) throw new Error(`The big model was never asked: ${(await p.locator('body').innerText()).slice(-500)}`);
   thoughts.asked++; await sleep(chance(2500)); if (blow) await blow();
-  for (let i = 0; i < 240; i++) { await ready(); if (await ends() > before && !(await p.getByRole('complementary').count())) break; if (i === 239) throw new Error(`The thought never ended: ${(await p.locator('body').innerText()).slice(-700)}`); await sleep(500); }
+  for (let i = 0; i < 240; i++) { await ready(); if (await ends() > before && !(await p.getByRole('complementary').count())) break; if (i === 239) throw new Error(`The thought never ended after "${called}", ${JSON.stringify(readFileSync(join(s.root, 'private/log/log.jsonl'), 'utf8').trim().split('\n').filter((l) => /think|start|end/i.test(l)).slice(-8))}, noted ${existsSync(join(s.root, 'private/think.json')) ? readFileSync(join(s.root, 'private/think.json'), 'utf8') : 'nothing'}: ${(await p.locator('body').innerText()).slice(-700)}`); await sleep(500); }
   if (/thought about it for/.test((await p.locator('.thread article').allInnerTexts()).filter((x) => /DeepSeek/.test(x)).at(-1))) thoughts.answered++; else thoughts.told++;
 }
 /** A file is either whole or not there. */
@@ -71,8 +72,9 @@ function check() {
 async function make(blow) {
   await ready(); n++; script(); const k = n, p = s.page;
   await p.getByLabel('Message').fill('make a file'); await p.getByRole('button', { name: 'Send', exact: true }).tap(); steps++;
-  await p.getByRole('alertdialog').waitFor({ timeout: 40_000 }).catch(async (e) => { throw new Error(`No card: ${(await p.locator('body').innerText()).slice(-700)}`, { cause: e }); }); await sleep(550); await s.tap('Yes, do it');
-  if (blow) { await sleep(chance(120)); blow(); fates.k = k; return; }
+  // What he asks for in so many words and can take back goes without a card since 1.3.0. The blow then falls anywhere between his message and the answer.
+  if (blow) { await sleep(chance(2600)); if (await p.getByRole('alertdialog').count()) await s.tap('Yes, do it').catch(() => {}); blow(); fates.k = k; return; }
+  await Promise.race([p.getByRole('alertdialog').waitFor({ timeout: 40_000 }).then(async () => { await sleep(550); await s.tap('Yes, do it'); }), p.getByText(`Writing documents/f${k}.txt: done`).waitFor({ timeout: 40_000 })]).catch(async (e) => { throw new Error(`Neither a card nor the file: ${(await p.locator('body').innerText()).slice(-700)}`, { cause: e }); });
   await p.getByRole('button', { name: 'Send', exact: true }).waitFor({ timeout: 30_000 }); assert.ok(existsSync(join(docs, `f${k}.txt`)), `f${k}.txt was not made: ${await p.locator('.thread').innerText()}`); files.set(k, true);
   if (chance(2)) { await p.getByRole('button', { name: 'Undo' }).last().tap(); await p.getByText('(Undone)').last().waitFor({ timeout: 15_000 }); for (let i = 0; i < 20 && existsSync(join(docs, `f${k}.txt`)); i++) await sleep(100); assert.ok(!existsSync(join(docs, `f${k}.txt`)), 'undo left it there'); files.delete(k); }
 }
@@ -112,10 +114,10 @@ try {
     const name = Object.keys(BLOWS)[chance(Object.keys(BLOWS).length)]; blows[name] = (blows[name] ?? 0) + 1;
     const t = Date.now(); if (process.env.TALK) say(name);
     // Half of the blows fall while a file is being written, or while an answer is being written.
-    await ready(); const how = chance(4);
+    await ready(); const how = process.env.HOW ? Number(process.env.HOW) : chance(4);
     if (how === 0) await make(() => { void BLOWS[name](); });
     else if (how === 1) { await s.page.getByLabel('Message').fill('ping 1'); await s.tap('Send'); await sleep(chance(300)); await BLOWS[name](); }
-    else if (how === 2 && name !== 'disk full') await think(BLOWS[name]);
+    else if (how === 2 && name !== 'disk full') await think(BLOWS[name], name);
     else await BLOWS[name]();
     await ping(); check();
     if (how === 0) {
