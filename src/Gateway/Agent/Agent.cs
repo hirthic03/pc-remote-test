@@ -779,9 +779,32 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         /// <summary>The names that count for "which reports between 1 and 12 are still there": all on the PC, and otherwise those in the last list. After a search for each single one, the small model named the last one only.</summary>
         private async Task<List<string>> ThereAsync(CancellationToken stop) => Counted.Noun(Question) is { } noun && await agent.Doing.NumberedAsync(noun, null, stop) is { Count: > 0 } all ? [.. all.Select(p => p.TrimEnd('/', '\\').Split('/', '\\')[^1]).Distinct(StringComparer.OrdinalIgnoreCase)] : Listed();
 
+        /// <summary>
+        /// Names in his question that stand in nothing that was read. Each is searched for alone, once. "How many days of leave does Farah have left?" got the 16 days that everybody has in a year.
+        /// </summary>
+        private async Task<IReadOnlyList<string>> AbsentAsync(CancellationToken stop)
+        {
+            if (!_onlyLooks || _box != "files" || (Wishes.Of(Question) & Wish.Change) != 0) return [];
+            var read = Checker.Reads(_lines, deeds: false).Where(r => r.Shown).ToList();
+            if (read.Count == 0) return [];
+            var words = Word.Matches(string.Join('\n', read.Select(r => r.From + " " + r.Text))).Select(m => m.Value.ToUpperInvariant()).ToHashSet();
+            var absent = new List<string>();
+            foreach (var n in Names(Question).Where(n => n.Length >= 4 && n.Any(char.IsLower) && n.All(c => char.IsLetter(c) || c is '-' or '\'')).Distinct(StringComparer.OrdinalIgnoreCase).Take(3))
+            {
+                // "Aishah" for "Aisyah" is the same name, and "Selera" stands in "Restoran Selera".
+                var big = n.ToUpperInvariant();
+                if (words.Any(w => w.Contains(big, StringComparison.Ordinal) || w.Length > 3 && big.Contains(w, StringComparison.Ordinal) || Math.Abs(w.Length - big.Length) <= 2 && Apart(w, big) <= (big.Length > 5 ? 2 : 1))) continue;
+                bool Nowhere() => _lines.Any(l => l.Data is not null && JsonNode.Parse(l.Data) is JsonObject d && d["tool"]?.GetValue<string>() == "find_text" && string.Equals(d["call"]?["words"]?.GetValue<string>()?.Trim(), n, StringComparison.OrdinalIgnoreCase) && d["result"]?.GetValue<string>() is { } r && r.StartsWith("No file holds", StringComparison.Ordinal) && !r.Contains("just like that", StringComparison.Ordinal) && !r.Contains("cut short", StringComparison.Ordinal));
+                if (!Nowhere()) await ActAsync(new JsonObject { ["tool"] = "find_text", ["args"] = new JsonObject { ["words"] = n } }, 600, stop);
+                if (Nowhere()) absent.Add(n);
+            }
+            return absent;
+        }
+
         /// <summary>Everything about the question that code can work out better than the model.</summary>
         private async Task<Reckoned> ReckonAsync(CancellationToken stop)
         {
+            var absent = await AbsentAsync(stop);
             // "Show me the file again" may have come to the tools for changing. That nothing was changed is then no news.
             var looks = (Wishes.Of(Question) & Wish.Change) == 0 && ((Wishes.Of(Question) & Wish.Look) != 0 || !Watch.IsOrder(Question));
             var deeds = Deeds.Of(_lines, wanted: _box is "change" or "click" or "admin" && !looks) with { Asked = Watch.HasOrder(Question, Wish.Change & ~Wish.Script), Meant = Watch.HasOrder(Question, Wish.Delete | Wish.Move | Wish.Copy | Wish.Folder | Wish.Close), Never = !Deeds.Ever(_lines), Stopped = [.. turn.Stopped.Skip(_stops)], Written = WrittenNow() };
@@ -802,7 +825,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
                 // "By how many percent": 0.0721 is 7.21%.
                 if (sum is { Result: > -1 and < 1 and not 0 } part && Reckoner.InPercent(Question)) sum = ($"{part.Text[..(part.Text.LastIndexOf('=') + 1)]} {Math.Round(part.Result * 100, 2).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}%", Math.Round(part.Result * 100, 2));
             }
-            return new Reckoned(order, sum?.Text, sum?.Result, Reckoner.AsksForDays(Question) ? Checker.Calendar(_lines, agent.Time) : [], deeds) { HowLong = Reckoner.HowLong(Question), IfOver = Reckoner.IfOver(Question), Tables = tables, Several = Reckoner.AsksSeveral(Question), Shares = shares, Ends = Terms.Wanted(Question) ? Terms.Facts(Checker.Reads(_lines, deeds: false).Where(r => r.Shown).Select(r => (r.From, r.Text))) : [], Range = Counted.Of(Question, await ThereAsync(stop)) };
+            return new Reckoned(order, sum?.Text, sum?.Result, Reckoner.AsksForDays(Question) ? Checker.Calendar(_lines, agent.Time) : [], deeds) { Absent = absent, HowLong = Reckoner.HowLong(Question), IfOver = Reckoner.IfOver(Question), Tables = tables, Several = Reckoner.AsksSeveral(Question), Shares = shares, Ends = Terms.Wanted(Question) ? Terms.Facts(Checker.Reads(_lines, deeds: false).Where(r => r.Shown).Select(r => (r.From, r.Text))) : [], Range = Counted.Of(Question, await ThereAsync(stop)) };
         }
 
         /// <summary>The model lists what is to be compared, and code compares.</summary>

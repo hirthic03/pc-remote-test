@@ -762,6 +762,26 @@ public sealed class AgentTests : IDisposable
         Assert.Contains(Sums.Facts(files[..2], "How many hours were worked in October and November together?"), f => f.EndsWith(": 163", StringComparison.Ordinal)); Assert.DoesNotContain(Sums.Facts(files, "Who worked fewer hours in December, Aisyah or Kumar?"), f => f.StartsWith("The sum that he asks for", StringComparison.Ordinal));
     }
 
+    /// <summary>Found with the real 4B on 24 December, 21:20: there is no Farah in any file, and it said "Farah has 16 days of leave left". The 16 are what everybody has in a year.</summary>
+    [Fact]
+    public async Task Nothing_is_known_about_a_name_that_stands_nowhere()
+    {
+        string Found(ToolCall c) => c.Tool.Name == "read_file" ? "Documents/Handbook.docx, the whole file:\nEvery employee has 16 days of paid leave a year.\nAisyah | 9 | 7" : c.Text("words") == "leave" ? "1 files hold \"leave\", newest first.\n1. Documents/Handbook.docx" : $"No file holds \"{c.Text("words")}\". 17 files were looked into. Scans, pictures and closed files cannot be searched.";
+        string[] says = [Box("files"), Act("find_text", """{"words":"leave"}"""), Act("read_file", """{"file":"documents/Handbook.docx"}"""), Act("answer"), "Farah has 16 days of leave left.", "Farah has 16 days of leave left.", "Farah has 16 days of leave left.", "Farah has 16 days of leave left."];
+        var (_, tools, _, answer) = await AskAsync("How many days of leave does Farah have left?", says, Found);
+        Assert.StartsWith("I did not find “Farah” in any of your files", answer, StringComparison.Ordinal); Assert.DoesNotContain("16", answer, StringComparison.Ordinal);
+        // The same with somebody who is there, and with a name that he wrote a little differently.
+        says = [.. says[..4], .. Enumerable.Repeat("Aisyah has 7 days of leave left.", 4)];
+        foreach (var name in new[] { "Aisyah", "Aishah" }) Assert.StartsWith("Aisyah has 7 days", (await AskAsync($"How many days of leave does {name} have left?", says, Found)).Answer, StringComparison.Ordinal);
+    }
+
+    [Theory] [InlineData("It is not overdue; it is due in a month.", true)] [InlineData("It is not overdue; it is due in two weeks.", false)] [InlineData("It is not overdue. It is due on 9 January 2027.", false)] [InlineData("Not overdue, it is due in 2 months.", true)]
+    public void A_month_is_not_sixteen_days(string answer, bool wrong)
+    {
+        var r = Reckoned.Nothing with { Calendar = ["Saturday, 9 January 2027 is 16 days from today."], IfOver = true };
+        Assert.Equal(wrong, r.Fault(answer) is not null);
+    }
+
     /// <summary>Found by reading a third batch of everyday messages, on 24 December: what he excepts was not always seen as kept.</summary>
     [Theory]
     [InlineData("Delete everything but the bond", "bond")] [InlineData("Delete all offers but Maju", "Maju")] [InlineData("Copy all files but Maju and Tan", "Maju|Tan")] [InlineData("Move all but the ones from November", "November")]

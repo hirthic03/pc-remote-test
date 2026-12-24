@@ -32,6 +32,11 @@ internal sealed partial record Reckoned(Ranking? Order, string? Sum, decimal? Re
     public bool IfOver { get; init; }
     [GeneratedRegex(@"\b(?:not|isn['’]?t|never)\s+(?:yet\s+|already\s+)?(?:overdue|late|expired|past(?:\s+due)?|over)\b|\bstill valid\b|\b(?:belum|tidak|tak)\s+(?:lagi\s+)?(?:lewat|tamat|tertunggak|luput)\b|\bmasih sah\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex NotOver();
     [GeneratedRegex(@"\b(?:overdue|late|expired|past due|no longer valid|not valid any ?more|sudah (?:lewat|tamat|luput)|tertunggak)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex IsOver();
+    /// <summary>Names of his that stand in no file at all. "Farah has 16 days of leave left", and there is no Farah: the 16 were those of everybody.</summary>
+    public IReadOnlyList<string> Absent { get; init; } = [];
+    private string? Unknown(string answer) => Absent.Count == 0 || SaysNo().IsMatch(answer) || FactReader.Of(answer).Count == 0 && !Absent.Any(n => answer.Contains(n, StringComparison.OrdinalIgnoreCase)) ? null
+        : $"The PC has searched all his files, and {string.Join(" and ", Absent.Select(n => $"\"{n}\""))} stands in none of them. So nothing is known about it. Say that, and give no number for it.";
+    [GeneratedRegex(@"\b(?:no|not|none|nothing|nowhere|nobody|cannot|unknown|tidak|tak|tiada|bukan)\b|n['’]t\b|இல்லை|தெரியவில்லை|முடியவில்லை", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex SaysNo();
     /// <summary>He asks how many days it is.</summary>
     public bool HowLong { get; init; }
     /// <summary>"6 days left", when the calendar says that the day was 6 days ago. And "5 January left" is no number of days.</summary>
@@ -43,6 +48,9 @@ internal sealed partial record Reckoned(Ranking? Order, string? Sum, decimal? Re
         {
             var (ago, no, yes) = (day.Contains(" ago", StringComparison.Ordinal), NotOver().IsMatch(answer), IsOver().IsMatch(NotOver().Replace(answer, "")));
             if (ago && no && !yes || !ago && yes && !no) return $"The answer turns the time round. The calendar says: {day}";
+            // "Due in a month", and it is due in 16 days.
+            if (InTime().Match(answer) is { Success: true } far && OfDays().Match(day) is { Success: true } real && (far.Groups["k"].Value.ToLowerInvariant() switch { "a" or "an" or "one" => 1, "two" => 2, "three" => 3, "four" => 4, var k => int.TryParse(k, NumberStyles.None, CultureInfo.InvariantCulture, out var x) ? x : 1 }) * (far.Groups["u"].Value[0] is 'w' or 'W' ? 7 : 30) is var days
+                && int.Parse(real.Groups["n"].Value, CultureInfo.InvariantCulture) is var n && Math.Abs(days - n) > Math.Max(3, n / 5)) return $"The time in the answer is wrong. The calendar says: {day}";
         }
         if (!HowLong) return null;
         if (!SomeDays().IsMatch(answer) && !Deeds.Denies(answer)) return $"He asks how many days it is. The calendar says: {string.Join(' ', Calendar)} Give that number of days.";
@@ -54,6 +62,7 @@ internal sealed partial record Reckoned(Ranking? Order, string? Sum, decimal? Re
             }
         return null;
     }
+    [GeneratedRegex(@"\b(?:in|within|about|around|over|more\s+than)\s+(?:about\s+|around\s+)?(?<k>an?|one|two|three|four|\d{1,2})\s+(?<u>weeks?|months?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex InTime();
     [GeneratedRegex(@"(?:was|is)(?: tomorrow,)? (?<n>\d+) days? (?:(?<ago>ago)|from)", RegexOptions.CultureInvariant)] private static partial Regex OfDays();
     [GeneratedRegex(@"\d+\s*(?:-\s*)?(?:days?|weeks?|months?|years?|hari|minggu|bulan|tahun|நாள்|நாட்கள்|வார|மாத)|\b(?:today|tomorrow|yesterday|over|expired|overdue|hari ini|esok|semalam|tamat|lewat|one day|a day|a week)\b|இன்று|நாளை", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex SomeDays();
     [GeneratedRegex(@"\b(?:ago|over(?!\s+\d)|late|overdue|past|passed|expired|lepas|lewat|lalu|tamat)\b|முன்|தாமத", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Over();
@@ -64,6 +73,11 @@ internal sealed partial record Reckoned(Ranking? Order, string? Sum, decimal? Re
     /// </summary>
     public string? Instead(string answer, string? language)
     {
+        if (Unknown(answer) is not null)
+        {
+            var who = string.Join(", ", Absent.Select(n => $"“{n}”"));
+            return language switch { "Malay" => $"Saya tidak menemui {who} dalam mana-mana fail anda yang boleh saya baca, jadi saya tidak tahu.", "Tamil" => $"{who} உங்கள் எந்தக் கோப்பிலும் இல்லை, எனவே எனக்குத் தெரியவில்லை.", _ => $"I did not find {who} in any of your files that I can read, so I do not know." };
+        }
         if (Turned(answer) is null || Calendar.Where(c => Calendar.Count == 1 || OfDays().Match(c) is { Success: true } m && Regex.IsMatch(answer, $@"(?<!\d){m.Groups["n"].Value}(?!\d)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))).ToList() is not [var day] || OfDays().Match(day) is not { Success: true } d) return null;
         var (n, date) = (int.Parse(d.Groups["n"].Value, CultureInfo.InvariantCulture), day[..d.Index].Trim().TrimEnd(',') is var s && s.Contains(", ", StringComparison.Ordinal) ? s[(s.IndexOf(", ", StringComparison.Ordinal) + 2)..] : s);
         return (d.Groups["ago"].Success, language) switch
@@ -78,9 +92,9 @@ internal sealed partial record Reckoned(Ranking? Order, string? Sum, decimal? Re
     }
 
     /// <summary>What an answer has wrong, said to the model. Null when it fits what code found.</summary>
-    public string? Fault(string answer) => Deeds.Fault(answer) ?? Turned(answer) ?? Terms.Fault(Ends, answer) ?? Sums.Fault(Tables, answer) ?? Order?.Fault(answer) ?? (Range is { } r && !r.Told(answer) ? $"The answer does not name them all. {r.Text}" : null) ?? (GivesResult(answer) ? null : $"The PC has worked it out: {Sum}. The answer has to give that result.");
+    public string? Fault(string answer) => Deeds.Fault(answer) ?? Unknown(answer) ?? Turned(answer) ?? Terms.Fault(Ends, answer) ?? Sums.Fault(Tables, answer) ?? Order?.Fault(answer) ?? (Range is { } r && !r.Told(answer) ? $"The answer does not name them all. {r.Text}" : null) ?? (GivesResult(answer) ? null : $"The PC has worked it out: {Sum}. The answer has to give that result.");
     /// <summary>The same, said to the owner.</summary>
-    public string? Told(string answer) => Turned(answer) is not null ? $"the calendar says, {string.Join(' ', Calendar)}" : Terms.Fault(Ends, answer) is not null ? $"by the calendar, {string.Join("; ", Ends)}" : Sums.Fault(Tables, answer) is not null ? $"the PC added it up, {string.Join("; ", Tables.Where(t => t.Contains(", without \"", StringComparison.Ordinal)))}" : Order?.Fault(answer) is not null ? $"the PC compared the values, {Order.Text}" : Range is { } r && !r.Told(answer) ? $"the PC counted the names. {r.Text}" : GivesResult(answer) ? null : $"the PC worked it out, {Sum}";
+    public string? Told(string answer) => Unknown(answer) is not null ? $"the PC searched all files, and {string.Join(" and ", Absent.Select(n => $"“{n}”"))} stands in none of them" : Turned(answer) is not null ? $"the calendar says, {string.Join(' ', Calendar)}" : Terms.Fault(Ends, answer) is not null ? $"by the calendar, {string.Join("; ", Ends)}" : Sums.Fault(Tables, answer) is not null ? $"the PC added it up, {string.Join("; ", Sums.Right(Tables))}" : Order?.Fault(answer) is not null ? $"the PC compared the values, {Order.Text}" : Range is { } r && !r.Told(answer) ? $"the PC counted the names. {r.Text}" : GivesResult(answer) ? null : $"the PC worked it out, {Sum}";
 
     private bool GivesResult(string answer) => Several || Result is not { } r || FactReader.Of(answer).Any(f => f.StandsIn(Fact.Number(r.ToString("0.############", CultureInfo.InvariantCulture), ""), rounded: true));
 }
