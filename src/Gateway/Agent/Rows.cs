@@ -41,6 +41,36 @@ internal static partial class Rows
         IEnumerable<(string, string[])> Keyed(Func<int, decimal> key) { var at = b.Rows.Select((r, i) => (r, Key: key(i))); return (falls == true ? at.OrderByDescending(x => x.Key) : at.OrderBy(x => x.Key)).Select(x => x.r); }
     }
 
+    /// <summary>"Soonest first": lines with one day in each, such as "2. Offer Maju - 30 January 2027". Code puts them in order and keeps the numbers in front in theirs.</summary>
+    public static string? ByDay(string order, string text)
+    {
+        var free = Orders.Mask(order);
+        if (!Soonest().IsMatch(free)) return null;
+        var (all, changed) = (text.ReplaceLineEndings("\n").Split('\n'), false);
+        // "30 January 2027 (60 days from 1 December 2026)": the day from which it is counted is not the day.
+        DateOnly? Day(string l) => FactReader.Of(CountedFrom().Replace(l, " ")).Where(f => f.Kind == "date").ToList() is [{ Whole: { } d }] ? d : null;
+        for (var i = 0; i < all.Length; i++)
+        {
+            var end = i;
+            while (end < all.Length && Day(all[end]) is not null) end++;
+            if (end - i < 2) continue;
+            var rows = all[i..end];
+            var sorted = Latest().IsMatch(free) ? rows.OrderByDescending(r => Day(r)!.Value).ToArray() : rows.OrderBy(r => Day(r)!.Value).ToArray();
+            if (!sorted.SequenceEqual(rows))
+            {
+                changed = true;
+                var numbered = rows.All(r => Front().IsMatch(r));
+                for (var n = 0; n < rows.Length; n++) all[i + n] = numbered ? Front().Match(rows[n]).Value + Front().Replace(sorted[n], "") : sorted[n];
+            }
+            i = end;
+        }
+        return changed ? string.Join('\n', all) : null;
+    }
+    [GeneratedRegex(@"\b(?:soonest|earliest|nearest|next|oldest|newest|latest)\s+(?:ones?\s+|date\s+|day\s+)?(?:first|on top|at the top)\b|\b(?:by|in)\s+(?:the\s+)?(?:order\s+of\s+)?(?:date|day)s?(?:\s+order)?\b|\bchronological\w*|\b(?:ikut|mengikut)\s+tarikh\b|\b(?:paling|yang)\s+awal\s+(?:dahulu|dulu)\b", How)] private static partial Regex Soonest();
+    [GeneratedRegex(@"\b(?:newest|latest)\s+(?:ones?\s+|date\s+|day\s+)?(?:first|on top|at the top)\b", How)] private static partial Regex Latest();
+    [GeneratedRegex(@"\(?\d+\s*(?:calendar\s+)?(?:days?|weeks?|months?|years?|hari|minggu|bulan|tahun)\s+(?:from|after|since|dari|daripada|selepas)\s+[^,;)\n]*\)?", How)] private static partial Regex CountedFrom();
+    [GeneratedRegex(@"^\s*\d{1,3}[.)]\s+")] private static partial Regex Front();
+
     /// <summary>He wants all of them, and rows of the table that was read are not in what is about to be written. Null when nothing is missing, or when he named a condition.</summary>
     public static string? Missing(string order, string text, IReadOnlyList<ChatLine> lines)
     {

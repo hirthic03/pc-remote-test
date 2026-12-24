@@ -712,6 +712,28 @@ public sealed class AgentTests : IDisposable
     [Theory] [InlineData("28 டிசம்பர், 2026 (சனி), 10:30 மணிக்கு", true)] [InlineData("28 December 2026 (Saturday)", true)] [InlineData("28 December 2026, Monday", false)] [InlineData("on Saturday, 28 December 2026", true)] [InlineData("28 Disember 2026 (Isnin)", false)]
     public void A_wrong_weekday_is_seen_before_and_behind_the_date(string said, bool wrong) => Assert.Equal(wrong, FactReader.Weekdays(said).Any(w => w.Date.DayOfWeek != w.Day));
 
+    /// <summary>The same file: "soonest first", and the 31st stood before the 30th.</summary>
+    [Fact]
+    public void Soonest_first_is_put_in_order_by_code()
+    {
+        const string Order = "Write the days into deadlines.txt, soonest first.", Text = "Bond: 30 June 2027\nMaju: 30 January 2027 (60 days from 1 Dec 2026)\n\nSorted:\n1. Binaan - 15 January 2027\n2. LHDN - 31 January 2027\n3. Maju - 30 January 2027\n4. Bond - 30 June 2027";
+        Assert.Equal("Maju: 30 January 2027 (60 days from 1 Dec 2026)\nBond: 30 June 2027\n\nSorted:\n1. Binaan - 15 January 2027\n2. Maju - 30 January 2027\n3. LHDN - 31 January 2027\n4. Bond - 30 June 2027", Rows.ByDay(Order, Text));
+        Assert.Null(Rows.ByDay("Write the days into deadlines.txt.", Text)); Assert.Null(Rows.ByDay(Order, "1. a - 15 January 2027\n2. b - 30 January 2027")); Assert.StartsWith("1. b", Rows.ByDay("latest first please", "1. a - 15 January 2027\n2. b - 30 January 2027"), StringComparison.Ordinal);
+    }
+
+    /// <summary>What it wrote a moment ago is no proof for what it says now.</summary>
+    [Fact]
+    public void Its_own_words_in_a_file_prove_nothing()
+    {
+        ChatLine You(string t) => new(0, "you", t, default, null);
+        ChatLine Did(string tool, string call, string result) => Deed_(tool, call) with { Data = new JsonObject { ["tool"] = tool, ["call"] = JsonNode.Parse(call), ["args"] = JsonNode.Parse(call), ["result"] = result, ["items"] = new JsonArray() }.ToJsonString() };
+        var wrote = Did("edit_file", """{"file":"desktop/d.txt","find":"a","replace":"Maju: 1 February 2027"}""", "Done."); var read = Did("read_file", """{"file":"desktop/d.txt"}""", "Desktop/d.txt, the whole file:\nBinaan: 15 January 2027\nMaju: 1 February 2027");
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 24, 14, 0, 0, TimeSpan.Zero));
+        Assert.Equal(["1 February 2027"], Checker.Invented("Until 15 January 2027 and 1 February 2027.", [You("Write the days"), wrote, read], time));
+        // Asked later what stands in that file, the file is what counts.
+        Assert.Empty(Checker.Invented("1 February 2027", [You("Write the days"), wrote, You("What does d.txt say about Maju?"), read], time));
+    }
+
     /// <summary>Found by reading a third batch of everyday messages, on 24 December: what he excepts was not always seen as kept.</summary>
     [Theory]
     [InlineData("Delete everything but the bond", "bond")] [InlineData("Delete all offers but Maju", "Maju")] [InlineData("Copy all files but Maju and Tan", "Maju|Tan")] [InlineData("Move all but the ones from November", "November")]

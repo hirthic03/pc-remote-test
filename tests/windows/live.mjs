@@ -61,11 +61,13 @@ async function permission(s, { ps, save }) {
   assert.match(text('pcr-before.txt'), /S-1-16-8192/, 'it runs with ordinary rights');
   const say = () => `asked: ${text('pcr-asked.txt')}, Appinfo ${ps("(Get-Service Appinfo).Status; (Get-Process consent -ErrorAction SilentlyContinue | Out-String)")}`;
   const shown = () => s.page.getByText('Windows asks for you: permission or sign-in').waitFor({ timeout: 40_000 }).catch((e) => { console.log(say()); throw e; }), away = () => s.page.getByText('Windows asks for you').waitFor({ state: 'detached', timeout: 20_000 });
+  // The desktop goes dark first, and on a busy machine the question itself comes seconds later. Whoever sits there sees it before he answers. A key pressed before that goes nowhere.
+  const question = async () => { await shown(); await until('the question itself', async () => (await pixel(s, 600, 215)).slice(0, 3).every((c) => c > 200), 60_000); await sleep(1000); };
   // First a no: Esc on the phone, and the program gets nothing.
-  await tapAt(s, 300, 560); await shown(); await sleep(2500); await save('permission'); assert.equal(text('pcr-elevated.txt'), '');
+  await tapAt(s, 300, 560); await question(); await save('permission'); assert.equal(text('pcr-elevated.txt'), '');
   await tool(s, 'Special keys'); await tool(s, 'Esc'); await away(); await until('the program hears the no', () => /no:/.test(text('pcr-asked.txt')), 15_000); assert.equal(text('pcr-elevated.txt'), '', 'a no is a no'); console.log('Windows asked for administrator rights, and the no came from the phone');
   // Then a yes.
-  await tool(s, 'Special keys'); await red(); await tapAt(s, 300, 560); await shown(); await sleep(2500); await tool(s, 'Special keys'); await tool(s, 'Alt'); await tool(s, 'Special keys'); await tool(s, 'Keyboard'); await s.page.getByRole('textbox', { name: 'Type on the PC' }).pressSequentially('y');
+  await tool(s, 'Special keys'); await red(); await tapAt(s, 300, 560); await question(); await tool(s, 'Special keys'); await tool(s, 'Alt'); await tool(s, 'Special keys'); await tool(s, 'Keyboard'); await s.page.getByRole('textbox', { name: 'Type on the PC' }).pressSequentially('y');
   await until('the program has its rights', () => /S-1-16-12288/.test(text('pcr-elevated.txt')), 20_000).catch(async (e) => { console.log(say()); await save('permission-no'); throw e; }); console.log('Windows asked for administrator rights, and the yes came from the phone');
   await away(); await tool(s, 'Keyboard'); writeFileSync(`${at}\\pcr-end.txt`, ''); await sleep(1500); ps('Remove-LocalUser -Name pcrboss');
 }

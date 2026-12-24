@@ -487,6 +487,13 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         private readonly bool _gives = lines.Where(l => l.Who == "you").TakeLast(3).Any(l => Wishes.Of(l.Text).HasFlag(Wish.Give));
         private string Words => _box == "files" && _gives ? FixedWithGiving : Fixed[_box];
 
+        /// <summary>The same text with every day that code can work out by the calendar.</summary>
+        private string Dated(string text)
+        {
+            var papers = Checker.Reads(_lines, deeds: false).Where(r => r.Shown && r.From != Proof.WorkedOut).Select(r => (r.From, r.Text)).ToList();
+            return Terms.Mended(Terms.Facts(papers), Terms.Filled(text), papers.SelectMany(p => FactReader.Of(p.Text)).Select(f => f.Whole).OfType<DateOnly>().ToHashSet());
+        }
+
         private async Task ActAsync(JsonObject said, int room, CancellationToken stop)
         {
             var name = said["tool"]?.GetValue<string>();
@@ -530,14 +537,17 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
                 if (call.Text("text") is { Length: > 0 } theirs && AsHeWrote(Question, theirs) is var his && his != theirs) call.Args["text"] = his;
                 // "Write until when both offers and the bond are valid": the file had the offers only, and one of the days was counted wrongly.
                 if (!_toldSilent && name == "write_file" && PaperNames.Silent(call.Text("text") ?? "", _wanted) is { Count: > 0 } silent) { _toldSilent = true; Note(name, args, $"Your text says nothing about {string.Join(" and ", silent.Select(s => $"\"{s.TrimEnd('/', '\\').Split('/', '\\')[^1]}\""))}, and he named that too. Read it if you have not, and then use {name} again with the whole text."); return; }
-                if (Terms.Wanted(Question) && call.Text("text") is { Length: > 0 } open && Checker.Reads(_lines, deeds: false).Where(r => r.Shown).Select(r => (r.From, r.Text)).ToList() is var papers
-                    && Terms.Mended(Terms.Facts(papers), Terms.Filled(open), papers.SelectMany(p => FactReader.Of(p.Text)).Select(f => f.Whole).OfType<DateOnly>().ToHashSet()) is var filled && filled != open) call.Args["text"] = filled;
+                if (Terms.Wanted(Question) && call.Text("text") is { Length: > 0 } open && Dated(open) is var filled && filled != open) call.Args["text"] = filled;
                 if (!_toldTerm && Terms.Wanted(Question) && Terms.Unwritten(Terms.Facts(Checker.Reads(_lines, deeds: false).Where(r => r.Shown).Select(r => (r.From, r.Text))), call.Text("text") ?? "") is { } term) { _toldTerm = true; Note(name, args, term); return; }
                 if (!_toldMissing && Rows.Missing(Question, call.Text("text") ?? "", _lines) is { } rows) { _toldMissing = true; Note(name, args, rows); return; }
                 if (Rows.Sorted(Question, call.Text("text") ?? "") is { } sorted) call.Args["text"] = sorted;
+                else if (Rows.ByDay(Question, call.Text("text") ?? "") is { } soonest) call.Args["text"] = soonest;
             }
             // "Write DONE behind the line about the bill": behind it, and not below it.
+            if (name == "edit_file" && Terms.Wanted(Question) && call.Text("replace") is { Length: > 0 } anew && Dated(anew) is var dated && dated != anew) call.Args["replace"] = dated;
             if (name == "edit_file" && Behind(Question, call.Text("find") ?? "", call.Text("replace") ?? "") is { } behind) call.Args["replace"] = behind;
+            // The model sees what is really written, and not what it had in mind. Otherwise it "corrects" the right day back to its own.
+            foreach (var words in (string[])["text", "replace"]) if (name is "write_file" or "add_to_file" or "edit_file" && args[words] is not null && call.Args[words] is { } real) args[words] = real.DeepClone();
             // What it is about to write is compared before the owner is asked, so that he sees at the card what stands nowhere.
             var doubt = Checker.Invented(Checker.Written(name, call.Args), _lines, agent.Time);
             var fewer = _watch.Without(call);

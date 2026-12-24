@@ -22,9 +22,11 @@ on('finds a file, reads it, answers, and remembers its numbers for the next ques
     { if: 'valid until', say: act('answer') }, { if: '1\\. \\[folder\\]', say: act('find_files', { words: 'offer.docx' }) }, { if: 'offer.docx \\(', say: act('read_file', { file: 1 }) }, { if: '.', say: act('find_files', { words: 'offers' }) }] });
   s.ai([{ if: 'valid until', say: 'It is RM 184,500.00.' }, { if: '.', say: 'no idea' }], { boxes: FILES, acts: [{ if: 'valid until', say: act('answer') }, { if: 'offer.docx \\(', say: act('read_file', { file: 1 }) }, { if: '.', say: act('find_files', { words: 'docx', folder: 'documents' }) }] });
   assert.match(await s.ask('What is the price in the offer?'), /RM 184,500\.00/); await shot(s, 'tools-read');
-  const did = await steps(s); assert.equal(did.length, 2); assert.match(did[0], /Looking for files named docx in documents: 1 found/); assert.match(did[1], /Reading .*offer\.docx: /);
+  const did = await steps(s); assert.equal(did.length, 3, did.join(' / '));
+  // "In the offer" names a file that is there, so code lays it out before the AI takes its first step.
+  assert.match(did[0], /Looking for files named offer: 1 found/); assert.match(did[1], /Looking for files named docx in documents: 1 found/); assert.match(did[2], /Reading .*offer\.docx: /);
   // Every step was written in the log before it happened, with the real path and not a number.
-  assert.deepEqual(log(s).filter((l) => l.event === 'look').map((l) => l.detail.replace(/ [^ ]*[\\/]/, ' ')), ['Looking for files named docx in documents', 'Reading offer.docx']);
+  assert.deepEqual(log(s).filter((l) => l.event === 'look').map((l) => l.detail.replace(/ [^ ]*[\\/]/, ' ')), ['Looking whether there is offer', 'Looking for files named docx in documents', 'Reading offer.docx']);
   await s.page.reload(); await s.see('RM 184,500.00'); assert.deepEqual(await steps(s), did);
   s.ai([{ if: 'Guarantor', say: 'Bank Contoh Berhad.' }, { if: '.', say: 'no idea' }], { boxes: FILES, acts: [{ if: 'Guarantor', say: act('answer') }, { if: 'bond.pdf \\(', say: act('read_file', { file: 2 }) }, { if: '.', say: act('find_files', { words: 'bond' }) }] });
   assert.match(await s.ask('And who stands behind the bond file?'), /Bank Contoh Berhad/);

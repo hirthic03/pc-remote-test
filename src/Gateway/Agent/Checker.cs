@@ -231,18 +231,25 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
     internal static List<Quote> Reads(IReadOnlyList<ChatLine> lines, bool deeds = true)
     {
         var all = new List<Quote>();
+        // What it has just written itself proves nothing, also when it reads it again: it wrote "1 February 2027" into a file, read the file, and that day was proven.
+        var now = lines.Select((l, i) => (l, i)).LastOrDefault(x => x.l.Who == "you").i;
+        var own = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var at = -1;
+        string Foreign(string file, string text) => own.TryGetValue(file, out var mine) ? string.Join('\n', text.Split('\n').Where(r => r.Trim().Length == 0 || !mine.Any(w => w.Contains(r.Trim(' ', '…'), StringComparison.Ordinal)))) : text;
         foreach (var l in lines)
         {
+            at++;
             // A sum that was worked out for an earlier answer is still right.
             if (l.Proof?["lines"] is JsonArray earlier) all.AddRange(earlier.Where(e => e?["from"]?.GetValue<string>() == Proof.WorkedOut).Select(e => new Quote(Proof.WorkedOut, e!["text"]!.GetValue<string>(), Rounded: true)));
             if (Data(l) is not { } d || !Worked(d) || ToolBook.Find(d["tool"]?.GetValue<string>()) is not { } tool) continue;
             var text = d["result"]!.GetValue<string>();
-            if (tool.Name == "read_file") all.Add(new Quote(Name(d["call"]?["file"]?.ToString() ?? l.Text), text));
+            if (at > now && Written(tool.Name, d["call"]) is { Length: > 0 } wrote && d["call"]?["file"]?.ToString() is { } where) { if (!own.TryGetValue(Name(where), out var mine)) own[Name(where)] = mine = []; mine.Add(wrote); }
+            if (tool.Name == "read_file") { var name = Name(d["call"]?["file"]?.ToString() ?? l.Text); all.Add(new Quote(name, Foreign(name, text))); }
             else if (tool.Name == "find_text")
             {
                 // What stands before the first file is only how the search went.
                 var (from, part) = ((string?)null, new StringBuilder());
-                void Close() { if (part.Length > 0) all.Add(new Quote(from ?? l.Text, part.ToString(), Shown: from is not null)); part.Clear(); }
+                void Close() { if (part.Length > 0) all.Add(new Quote(from ?? l.Text, from is null ? part.ToString() : Foreign(from, part.ToString()), Shown: from is not null)); part.Clear(); }
                 foreach (var row in text.Split('\n'))
                 {
                     if (Row().Match(row) is { Success: true } m) { Close(); from = Name(m.Groups["path"].Value); }
@@ -260,6 +267,8 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
             }
             else if (deeds) all.Add(new Quote(l.Text, $"{l.Text}\n{text}", Shown: false));
         }
+        // "60 days from 1 December 2026 end on 30 January 2027" is worked out by code as well.
+        all.AddRange(Terms.Facts(all.Where(q => q.Shown).Select(q => (q.From, q.Text)).ToList()).Select(f => new Quote(Proof.WorkedOut, f, Rounded: true, Result: true)));
         all.AddRange(Sums.Facts(lines, Asked(lines)).Select(f => new Quote(Proof.WorkedOut, f, Rounded: true, Result: true)));
         return all;
     }
