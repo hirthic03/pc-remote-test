@@ -126,7 +126,8 @@ export class Voice {
     if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === 'undefined') return this.fail('none');
     // Made at once, in his tap. Later the iPhone does not let it sound.
     const audio = this.audio = new AudioContext();
-    void audio.resume();
+    // Closed again before it ever ran, because he said no: Safari calls that an error, and it is none.
+    audio.resume().catch(() => undefined);
     try { this.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
     catch (e) { return this.fail(e instanceof DOMException && (e.name === 'NotAllowedError' || e.name === 'SecurityError') ? 'blocked' : e instanceof DOMException && e.name === 'NotFoundError' ? 'none' : 'taken'); }
     if (this.over) { this.close(); return; }

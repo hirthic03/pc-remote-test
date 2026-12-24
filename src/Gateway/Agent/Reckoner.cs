@@ -162,11 +162,13 @@ internal static partial class Reckoner
     [GeneratedRegex(@"^\s*(?<a>[\d.,]+)\s*-\s*(?<b>[\d.,]+)\s*=\s*[-−](?<r>[\d.,]+)\s*$", RegexOptions.CultureInvariant)] private static partial Regex TurnedRound();
     public static bool InPercent(string question) => HowManyPercent().IsMatch(question);
     [GeneratedRegex(@"\b(?:how (?:many|much|big)|what|which|berapa)\b[^.?!\n]{0,30}(?:per ?cent|%|percentage|peratus)|\b(?:in|as a|by what) (?:per ?cent|percentage)\b|எத்தனை சதவீத", How)] private static partial Regex HowManyPercent();
-    public static bool HowLong(string question) => Count().IsMatch(question);
+    public static bool HowLong(string question) => Count().IsMatch(question) && !OfLeave().IsMatch(question);
+    /// <summary>"How many days of leave does he have left?" are days that somebody may take, and nothing on the calendar.</summary>
+    [GeneratedRegex(@"\b(?:days?|weeks?)\s+(?:of\s+)?(?:(?:annual|sick|medical|paid|unpaid)\s+)?(?:leaves?|holidays?|vacation|off|mc|work|overtime)\b|\b(?:leave|holiday|vacation|cuti)\b[^.?!\n]{0,40}\b(?:days?|hari|left|remain\w*|baki|tinggal)\b|\bhari\s+(?:cuti|kerja|mc)\b|விடுமுறை|விடுப்பு", How)] private static partial Regex OfLeave();
     [GeneratedRegex(@"\bhow (?:many (?:more )?(?:days|weeks|months)|long (?:until|till|before|is it (?:until|till)|do i have))\b|\bdays? (?:left|to go)\b|\bberapa hari\b|எத்தனை நாள்", How)] private static partial Regex Count();
     public static bool AsksSeveral(string question) => Asking().Count(question) > 1;
     [GeneratedRegex(@"\b(?:how much|how many|what|which|when|berapa|apa|bila|mana)\b|(?:,|\band\b)\s*(?:the\s+)?(?:total|sum|average|difference)\b|எவ்வளவு|எத்தனை", How)] private static partial Regex Asking();
-    public static bool AsksForDays(string question) => Days().IsMatch(question);
+    public static bool AsksForDays(string question) => Days().IsMatch(OfLeave().Replace(question, " "));
 
     /// <summary>The one percent in his words, and whether it comes off, on top, or is a part.</summary>
     internal static (decimal Percent, int Way)? Way_(string question)

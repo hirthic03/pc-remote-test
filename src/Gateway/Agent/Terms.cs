@@ -44,6 +44,10 @@ internal static partial class Terms
         foreach (var f in facts)
             if (Counted().Match(f) is { Success: true } m && Regex.IsMatch(answer, $@"(?<!\d){m.Groups["n"].Value}\s*(?:-\s*)?(?:days?|weeks?|months?|years?|hari|minggu|bulan|tahun|நாள்|நாட்கள்|வார|மாத)", How, TimeSpan.FromSeconds(1)) && FactReader.Of(m.Groups["end"].Value) is [var end] && !FactReader.Of(answer).Any(a => a.Kind == "date" && a.Day is not null && a.StandsIn(end)))
                 return $"The answer leaves the counting to him. {f}. Give that date.";
+        // "Until 1 March 2027", and the last day is 28 February: it counted by itself, and one day too far.
+        foreach (var f in facts)
+            if (Counted().Match(f) is { Success: true } m && FactReader.Of(m.Groups["end"].Value) is [{ Whole: { } last }] && FactReader.Of(answer).Select(a => a.Whole).OfType<DateOnly>().ToList() is { Count: > 0 } days && !days.Contains(last) && days.Any(d => Math.Abs(d.DayNumber - last.DayNumber) <= 3))
+                return $"The day in the answer is not right. {f}. Give that date.";
         return null;
     }
 

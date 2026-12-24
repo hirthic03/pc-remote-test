@@ -94,6 +94,8 @@ public sealed partial class Agent
                 (subject, body) = await WriteLetterAsync(turn, lines, known, facts, order, from.Name, to.Count == 1 && order.Names.Count == 1 ? order.Names[0] : null, files, exact, before, wish, language, limits, stop);
             }
             var invented = Checker.Invented(subject + "\n" + body, known, time);
+            // Told twice, and it still speaks about the reader instead of to him.
+            if (order.Exact is null && order.Names.Count == 1 && Person(order.Names[0]) is { } reader && Glossary.Whole(reader, Between(body)) && !doubt.Any(d => d.Contains("speaks about", StringComparison.Ordinal))) doubt.Add(T($"Read the text once more: it speaks about {reader}, and {reader} is the one who gets it.", $"Baca teks sekali lagi: ia bercakap tentang {reader}, sedangkan {reader} yang menerimanya.", $"மீண்டும் படியுங்கள்: இது {reader} என்பவரைப் பற்றிப் பேசுகிறது, ஆனால் பெறுபவரும் அவரே."));
             var all = doubt.Concat(invented.Select(i => T($"“{i}” stands in none of your files and not in your message.", $"“{i}” tidak ada dalam fail atau mesej anda.", $"“{i}” உங்கள் கோப்புகளிலும் செய்தியிலும் இல்லை."))).ToList();
             var draft = new Draft(from.Address, to, order.Cc, subject, body, files);
             var (state, sent, say, reason) = await doer.MailAsync(turn, post, draft, order.Names.Count == 1 && missing.Count + order.To.Count <= 1 ? order.Names[0] : null, all, stop);
@@ -126,6 +128,7 @@ public sealed partial class Agent
     private async Task<(string Subject, string Text)> WriteLetterAsync(TurnContext turn, IReadOnlyList<ChatLine> lines, List<ChatLine> known, List<string> facts, MailOrder order, string me, string? who, List<Enclosed> files, string? exact, string? before, string? wish, string? language, IReadOnlyList<string> limits, CancellationToken stop)
     {
         string? wrong = null;
+        var told = 0;
         for (var attempt = 0; ; attempt++)
         {
             turn.State(attempt == 0 ? "Writing the email" : "Correcting the email");
@@ -176,8 +179,9 @@ public sealed partial class Agent
             var middle_ = Between(text);
             var himself = exact is null && who is not null && Person(who) is { } person && Regex.IsMatch(middle_, $@"(?<!\p{{L}}){Regex.Escape(person)}(?!\p{{L}})", How, TimeSpan.FromSeconds(1)) && !Regex.IsMatch(Regex.Replace(lines[^1].Text, @"\s+", " "), $@"(?<!\p{{L}}){Regex.Escape(person)}(?!\p{{L}}).*(?<!\p{{L}}){Regex.Escape(person)}(?!\p{{L}})", How, TimeSpan.FromSeconds(1)) ? person : null;
             var turned = exact is null && wish is null && order.AsksForFacts && facts.Count > 0 && !order.WantsToKnow && LetMeKnow().IsMatch(middle_);
-            if (wrong is null && (other || himself is not null || turned || invented.Count > 0 || gap.Success || text.Length < 8 || stale is not null))
+            if (told < 2 && (other || himself is not null || turned || invented.Count > 0 || gap.Success || text.Length < 8 || stale is not null))
             {
+                told++;
                 wrong = other ? $"You wrote:\n{text}\nThat is not {language}. The subject and the whole text have to be in {(language == "Malay" ? "Malay (Bahasa Malaysia)" : "Tamil")}. Translate them, and change nothing else." : himself is not null ? $"You wrote \"{Cut(middle_, 300)}\". But {who} is the one who reads this. Speak to that person directly, with \"you\" (in Malay \"tuan\", \"puan\" or \"anda\", in Tamil \"நீங்கள்\"), and not about that person. Write it again." : turned ? $"You wrote \"{Cut(middle_, 300)}\". He does not want to ask that. He wants to tell it: {string.Join(' ', facts)} Write it again." : invented.Count > 0 ? $"You wrote {string.Join(" and ", invented.Take(4).Select(i => $"\"{i}\""))}. That stands nowhere, so it is made up. Write it again without that." : gap.Success ? $"\"{gap.Value}\" is a gap. Write it again without any gaps in brackets." : stale is not null ? stale + " Write it again." : "That was no email. Write the whole text.";
                 continue;
             }

@@ -29,6 +29,11 @@ internal static partial class Sums
         {
             var columns = sheets.SelectMany(Numbers).ToList();
             if (columns.Count is 0 or > 40) continue;
+            if (Over(sheets, asked) is { Count: > 0 } over)
+            {
+                all.AddRange(over);
+                if (over.Any(o => o.StartsWith(Theirs, StringComparison.Ordinal))) continue;
+            }
             foreach (var same in columns.GroupBy(c => c.Name.ToUpperInvariant()))
             {
                 var list = same.ToList();
@@ -124,7 +129,7 @@ internal static partial class Sums
     [GeneratedRegex(@"\n\(Part \d+ goes on from here\.\)$")] private static partial Regex Goes();
 
     /// <summary>Does he ask for something that a sum may answer?</summary>
-    public static bool Wanted(string question) => Asks().IsMatch(question);
+    public static bool Wanted(string question) => Asks().IsMatch(question) || Left_().IsMatch(question);
     /// <summary>Does it need more than adding up?</summary>
     public static bool More(string question) => Other().IsMatch(Excluding().Replace(question, " "));
     /// <summary>What he does not want to be counted, as far as it stands in the table: "excluding rent and internet", "except October", "tidak termasuk sewa".</summary>
@@ -259,6 +264,31 @@ internal static partial class Sums
             yield return new Column(s, name, [.. cells.Select(c => (c.Amount!.Value, c.Row, c.Paid))]);
         }
     }
+
+    /// <summary>"How many days of leave does Hafiz have left?" The list holds what he may take and what he took. The small model found both numbers and gave neither the one nor the other.</summary>
+    private static List<string> Over(List<Sheet> sheets, string asked)
+    {
+        if (!Left_().IsMatch(asked)) return [];
+        var all = new List<string>();
+        foreach (var s in sheets)
+        {
+            var have = Enumerable.Range(0, s.Head.Count).Where(c => Had().IsMatch(s.Head[c])).ToList();
+            var used = Enumerable.Range(0, s.Head.Count).Where(c => Used().IsMatch(s.Head[c])).ToList();
+            // A column that says already what is left needs no sum.
+            if (have is not [var h] || used is not [var u] || s.Head.Any(c => Remains().IsMatch(c))) continue;
+            var rows = s.Rows.Where(r => r.Count > Math.Max(h, u) && Number(r[h]) is not null && Number(r[u]) is not null).Select(r => (Name: r.FirstOrDefault(c => c.Any(char.IsLetter)) ?? "", Had: Number(r[h])!.Value, Used: Number(r[u])!.Value, Row: string.Join(" | ", r))).Where(r => r.Name.Length > 0).ToList();
+            if (rows.Count is 0 or > 60) continue;
+            var words = Agent.Telling(asked).ToList();
+            var named = rows.Where(r => words.Any(w => w.Length > 2 && Glossary.Whole(w, r.Name) && rows.Count(o => Glossary.Whole(w, o.Name)) == 1)).ToList();
+            if (named.Count == 1 && !Everyone().IsMatch(asked)) all.Add($"{Theirs}\"{named[0].Name}\", left: {Say(named[0].Had)} - {Say(named[0].Used)} = {Say(named[0].Had - named[0].Used)}");
+            else all.Add($"What is left, for each: {string.Join("; ", (named.Count > 1 ? named : rows).Select(r => $"{r.Name}: {Say(r.Had)} - {Say(r.Used)} = {Say(r.Had - r.Used)}"))}");
+        }
+        return all;
+    }
+    [GeneratedRegex(@"\b(?:left|remain\w*|balance|used\s+up|still\s+(?:has|have|take|got)|no\s+more|run\s+out|baki|tinggal|habis|lagi\s+(?:cuti|hari))\b|மீதம்|மீதி|தீர்ந்த", How)] private static partial Regex Left_();
+    [GeneratedRegex(@"^\s*(?:annual(?:\s+leave)?|entitle\w*|entitled|allowed|allowance|allocat\w*|quota|total|budget|limit|per\s+year|days?|given|kelayakan|peruntukan|jumlah|had)\s*$", How)] private static partial Regex Had();
+    [GeneratedRegex(@"^\s*(?:taken|used|spent|gone|consumed|diambil|digunakan|dipakai|telah\s+(?:diambil|guna))\s*$", How)] private static partial Regex Used();
+    [GeneratedRegex(@"\b(?:left|remain\w*|balance|baki)\b", How)] private static partial Regex Remains();
 
     private static bool? IsPaid(string cell) => cell.Trim() is "" ? false : NotPaid().IsMatch(cell) ? false : Paid().IsMatch(cell) ? true : null;
     [GeneratedRegex(@"^\s*(?:paid|paid\?|settled|received|status|payment|payment status|dibayar|bayaran|status bayaran|lunas|jelas)\s*\??\s*$", How)] private static partial Regex StateName();

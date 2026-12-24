@@ -46,7 +46,8 @@ public sealed class AgentTests : IDisposable
     private sealed class Shelf(Func<ToolCall, string> result, string? refuse) : IToolbox
     {
         public readonly List<string> Did = [];
-        public Task<Seen> RunAsync(ToolCall call, int first, int room, CancellationToken stop) { Did.Add(call.Tool.Name); return Task.FromResult(new Seen(result(call), call.Tool.Name == "find_text" ? ["/home/x/a.txt"] : [], "read")); }
+        public string[] Found = ["/home/x/a.txt"];
+        public Task<Seen> RunAsync(ToolCall call, int first, int room, CancellationToken stop) { Did.Add(call.Tool.Name); return Task.FromResult(new Seen(result(call), call.Tool.Name == "find_text" ? Found : [], "read")); }
         public Task<Planned> PlanAsync(ToolCall call, CancellationToken stop) => refuse is null ? Task.FromResult(new Planned("p", [call.Say()])) : throw new PipeException(refuse);
         public Task<Carried> CarryOutAsync(ToolCall call, Planned plan, JsonObject? proof, CancellationToken stop) { Did.Add(call.Tool.Name); return Task.FromResult(new Carried("Done.", "done", "u")); }
         public Task<string> UndoAsync(string id, CancellationToken stop) => Task.FromResult("Undone.");
@@ -54,6 +55,7 @@ public sealed class AgentTests : IDisposable
     }
 
     private JsonObject? _proof;
+    private string[]? _found;
     private readonly List<string> _whys = [];
     private string[]? _doubt;
     private readonly string _root = Directory.CreateTempSubdirectory("pcr-agent-").FullName;
@@ -65,7 +67,7 @@ public sealed class AgentTests : IDisposable
         var paths = AppPaths.Under(Path.Combine(_root, Guid.NewGuid().ToString("N")));
         Directory.CreateDirectory(paths.Data);
         using var chats = new ChatStore(paths, time, NullLogger<ChatStore>.Instance);
-        var (log, trust, brain, tools) = (new ChainedLog(paths.Log, time), new Trust(paths), new Puppet(says), new Shelf(result ?? (_ => "nothing special"), refuse));
+        var (log, trust, brain, tools) = (new ChainedLog(paths.Log, time), new Trust(paths), new Puppet(says), new Shelf(result ?? (_ => "nothing special"), refuse) { Found = _found ?? ["/home/x/a.txt"] });
         var asking = new Approvals(log, time);
         if (same is not null) brain.Same = same;
         if (values is not null) brain.Values = values;
@@ -81,6 +83,26 @@ public sealed class AgentTests : IDisposable
         chats.Dispose();
         _proof = turn.Proof;
         return (brain, tools, steps, turn.Answer.ToString());
+    }
+
+    /// <summary>The older minutes are read first or last, by their number or by a path that the model typed itself. Both are read, the newer one once, and the model is told which one holds.</summary>
+    [Theory]
+    [InlineData("1")]
+    [InlineData("\"Documents/Meetings/Minutes 7 December 2026.docx\"")]
+    [InlineData("\"/home/x/Documents/Meetings/Minutes 7 December 2026.docx\"")]
+    public async Task Of_two_minutes_the_newer_one_holds(string older)
+    {
+        const string Old = "/home/x/Documents/Meetings/Minutes 7 December 2026.docx", New = "/home/x/Documents/Meetings/Minutes 14 December 2026.docx";
+        _found = [Old, New];
+        var read = new List<string>();
+        string Paper(ToolCall c) { if (c.Tool.Name != "read_file") return "2 files"; var f = c.Args["file"]!.ToString(); read.Add(f); return f.Contains("14 December", StringComparison.Ordinal) ? "Minutes 14 December 2026.docx, the whole file:\nRaj needs until 23 December." : "Minutes 7 December 2026.docx, the whole file:\nRaj finishes the drawings by 18 December."; }
+        var (brain, _, _, _) = await AskAsync("Until when does Raj need for the drawings?", [Box("files"), Act("find_text", """{"words":"Raj"}"""), Act("read_file", $$"""{"file":{{older}}}"""), Act("answer"), "Raj needs until 23 December."], Paper);
+        Assert.Equal(2, read.Count); Assert.Equal(New, read[1]);
+        Assert.Contains(brain.Asked, q => q.Rest.Contains("There is a newer paper of the same kind", StringComparison.Ordinal));
+        read.Clear();
+        (brain, _, _, _) = await AskAsync("Until when does Raj need for the drawings?", [Box("files"), Act("find_text", """{"words":"Raj"}"""), Act("read_file", """{"file":2}"""), Act("read_file", $$"""{"file":{{older}}}"""), Act("answer"), "Raj needs until 23 December."], Paper);
+        Assert.Equal(2, read.Count); Assert.Equal(New, read[0]);
+        Assert.Contains(brain.Asked, q => q.Rest.Contains("This paper is OLDER than", StringComparison.Ordinal));
     }
 
     private static string Box(string b) => $$"""{"box":"{{b}}"}""";

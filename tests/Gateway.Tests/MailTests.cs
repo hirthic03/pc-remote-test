@@ -489,7 +489,7 @@ public sealed class MailTests : IDisposable
         Assert.Empty(_cards[0]["doubt"]!.AsArray());
         // A price that stands nowhere: once more with a word about it, and if it stays, the card says so.
         _cards.Clear(); _lines = [];
-        await SayAsync("Email ben@perdana.my that the drawings are ready", [Letter("Drawings", "Hi, the drawings are ready. They cost RM 4,512.00."), Letter("Drawings", "Hi, the drawings are ready. They cost RM 4,512.00.")], [new Tap(false)]);
+        await SayAsync("Email ben@perdana.my that the drawings are ready", [Letter("Drawings", "Hi, the drawings are ready. They cost RM 4,512.00."), Letter("Drawings", "Hi, the drawings are ready. They cost RM 4,512.00."), Letter("Drawings", "Hi, the drawings are ready. They cost RM 4,512.00.")], [new Tap(false)]);
         Assert.Contains("so it is made up", _brain.Asked[1].Rest, StringComparison.Ordinal);
         Assert.Contains("4,512.00", _cards[0]["doubt"]!.AsArray().Single()!.GetValue<string>(), StringComparison.Ordinal);
         // Gaps to fill in do not go out.

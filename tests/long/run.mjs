@@ -13,14 +13,14 @@ const chance = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return 
 const act = (tool, args = {}) => ({ tool, args });
 const s = await Stage.start({ parts: true, under });
 const began = Date.now(), until = began + minutes * 60_000, docs = join(s.root, 'home/Documents');
-const fates = {}, told = {}; let ahead = 0, steps = 0, n = 0, shots = 0; const blows = {}, slow = [], sizes = [], files = new Map();
+const fates = {}, told = {}, kept = new Map(); let mails = 0, calls = 0, pieces = 0; let ahead = 0, steps = 0, n = 0, shots = 0; const blows = {}, slow = [], sizes = [], files = new Map();
 const say = (...a) => console.log(`${((Date.now() - began) / 60_000).toFixed(1)} min`, ...a);
 // In letters: a number that he did not say and that stands nowhere is stopped, and that is right.
 const inLetters = (k) => [...String(k)].map((d) => 'abcdefghij'[d]).join(''), body = (k) => `This is file ${inLetters(k)}.\n${`line of file ${inLetters(k)}\n`.repeat(300)}`;
 
 const script = (more = {}) => s.ai([{ if: 'ping (\\d+)', say: 'pong and a few more words, so that it takes a moment to write them all down' }, { if: '.', say: 'It is finished.' }], {
   boxes: [{ if: 'ping', say: '{"box":"talk"}' }, { if: 'look', say: '{"box":"files"}' }, { if: '.', say: '{"box":"change"}' }],
-  acts: [{ if: 'Done:|said no|Not done|entries|nothing|empty|files', say: act('answer') }, { if: 'look', say: act('list_folder', { folder: 'documents' }) }, ...Array.from({ length: 1 }, () => ({ if: 'make', say: act('write_file', { file: `documents/f${n}.txt`, text: body(n) }) }))], ...more });
+  acts: [{ if: 'Write the subject and the text in', say: { need: '', subject: `Load ${inLetters(mails)}`, text: 'The load is ready.' } }, { if: 'Done:|said no|Not done|entries|nothing|empty|files', say: act('answer') }, { if: 'look', say: act('list_folder', { folder: 'documents' }) }, ...Array.from({ length: 1 }, () => ({ if: 'make', say: act('write_file', { file: `documents/f${n}.txt`, text: body(n) }) }))], ...more });
 
 /** Brings the page back to the chat, whatever it shows. */
 async function ready() {
@@ -79,6 +79,43 @@ async function make(blow) {
   await p.getByRole('button', { name: 'Send', exact: true }).waitFor({ timeout: 30_000 }); assert.ok(existsSync(join(docs, `f${k}.txt`)), `f${k}.txt was not made: ${await p.locator('.thread').innerText()}`); files.set(k, true);
   if (chance(2)) { await p.getByRole('button', { name: 'Undo' }).last().tap(); await p.getByText('(Undone)').last().waitFor({ timeout: 15_000 }); for (let i = 0; i < 20 && existsSync(join(docs, `f${k}.txt`)); i++) await sleep(100); assert.ok(!existsSync(join(docs, `f${k}.txt`)), 'undo left it there'); files.delete(k); }
 }
+/** His own words go in, and the newest answer comes back. */
+async function order(text, looks, limit = 60_000) {
+  await ready(); const p = s.page; steps++; await p.getByLabel('Message', { exact: true }).fill(text); await p.getByRole('button', { name: 'Send', exact: true }).tap();
+  await p.locator('.thread article').filter({ hasText: text }).last().waitFor({ timeout: 15_000 });
+  for (const t = Date.now(); Date.now() - t < limit; await sleep(150)) { const all = await p.locator('.thread article').allInnerTexts(), at = all.findLastIndex((x) => x.trim() === text), after = all.slice(at + 1).join('\n'); if (at >= 0 && looks.test(after)) return after; }
+  throw new Error(`No fitting answer to "${text}": ${(await p.locator('.thread').innerText()).slice(-400)}`);
+}
+/** Set by words, for some time in the next hours. From now on it has to be there once, and to be due when its time has come. */
+async function remind() {
+  if (kept.size >= 120) { await order('Delete all my reminders', /are deleted|is deleted|Deleted/); kept.clear(); assert.equal(book().length, 0, 'reminders are left'); }
+  const inside = 3 + chance(700), what = `Check the pump ${inLetters(++calls)}`; await order(`Remind me in ${inside} minutes to check the pump ${inLetters(calls)}`, /I will remind you on/); kept.set(what, Date.now() / 60_000 + ahead + inside);
+}
+const book = () => { for (let i = 0; ; i++) try { return JSON.parse(readFileSync(join(s.root, 'private/reminders.json'), 'utf8')); } catch (e) { if (e.code === 'ENOENT' && kept.size === 0) return []; if (i > 40) throw e; execFileSync('sleep', ['0.1']); } };
+async function rung() {
+  for (const t = Date.now(); ; await sleep(1000)) {
+    const all = book(), now = Date.now() / 60_000 + ahead, wrong = [];
+    for (const [what, due] of kept) { const mine = all.filter((x) => x.text === what); if (mine.length !== 1) wrong.push(`"${what}" is there ${mine.length} times`); else if (now > due + 2 && mine[0].state !== 'due') wrong.push(`"${what}" was due ${Math.round(now - due)} minutes ago and is ${mine[0].state}`); else if (now < due - 2 && mine[0].state === 'due') wrong.push(`"${what}" came too early`); }
+    if (wrong.length === 0) return; if (Date.now() - t > 60_000) throw new Error(wrong.slice(0, 4).join('; '));
+  }
+}
+/** A mail goes out once when he says yes, never when he says no, and never twice, whatever happens in between. */
+const outs = { sent: 0, no: 0, unknown: 0 };
+async function mail(blow) {
+  await ready(); mails++; script(); const k = inLetters(mails), p = s.page, gone = () => s.mails.filter((m) => new RegExp(`^Subject: Load ${k}\\r?$`, 'm').test(m)).length;
+  await p.getByLabel('Message', { exact: true }).fill(`Email azlan@perdana.my that load ${k} is ready`); await p.getByRole('button', { name: 'Send', exact: true }).tap(); steps++;
+  const card = p.getByRole('alertdialog', { name: 'Email draft' }); await card.waitFor({ timeout: 60_000 }); assert.equal(gone(), 0, 'it went out before he said yes'); await sleep(300);
+  if (blow) { await card.getByRole('button', { name: 'Send', exact: true }).tap(); await sleep(chance(400)); await blow(); await ping(); assert.ok(gone() <= 1, `load ${k} went out ${gone()} times`); outs[gone() ? 'sent' : 'unknown']++; return; }
+  const yes = chance(3) > 0; await card.getByRole('button', { name: yes ? 'Send' : 'Do not send', exact: true }).tap(); await card.waitFor({ state: 'detached', timeout: 30_000 }); await p.getByRole('button', { name: 'Send', exact: true }).waitFor({ timeout: 30_000 }); await sleep(200);
+  assert.equal(gone(), yes ? 1 : 0, `load ${k}: he said ${yes ? 'yes' : 'no'}`); outs[yes ? 'sent' : 'no']++;
+}
+/** A piece of speech, over the same way as from the microphone. */
+async function hear(limit = 120_000) {
+  for (const t = Date.now(); ; await sleep(1000)) {
+    await ready(); const said = await s.page.evaluate(async () => { try { const r = await fetch('/api/ears/en', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: Int16Array.from({ length: 24000 }, (_, i) => 6000 * Math.sin(i / 14) * (1 + Math.sin(i / 700))).buffer }); return r.ok ? (await r.json()).text : `${r.status}`; } catch (e) { return String(e); } });
+    if (said === 'Hello PC.') { pieces++; return; } if (Date.now() - t > limit) throw new Error(`The PC does not hear any more: ${said}`);
+  }
+}
 const model = () => { try { return execFileSync('pgrep', ['-f', `PcRemote.Stage -m ${s.root}`], { encoding: 'utf8' }).trim().split('\n').filter(Boolean).map(Number); } catch { return []; } };
 const signal = (sig) => { for (const id of model()) try { process.kill(id, sig); } catch { /* gone */ } };
 const BLOWS = {
@@ -87,6 +124,7 @@ const BLOWS = {
   'network gone': async () => { s.setOffline(true); await sleep(2000 + chance(6000)); s.setOffline(false); },
   'model hangs': async () => { signal('SIGSTOP'); await sleep(500); },
   'Atomic Chat closed': async () => { s.atomic.closeAllConnections(); await sleep(200); },
+  'speech engine died': () => { try { execFileSync('pkill', ['-9', '-f', '--', `--ears ${s.root}`]); } catch { /* It was not awake. */ } },
   'phone slept for hours': async () => { ahead += 180 + chance(600); s.ahead(ahead); },
 };
 if (under) BLOWS['disk full'] = async () => {
@@ -106,23 +144,26 @@ function weigh() {
 let bad;
 try {
   s.loadDeep([{ if: '.', thought: 'one two three four five six seven eight nine ten', say: 'Take it, but read it first.', delayMs: 250 }]); s.card('free');
-  script(); await s.addPhone('chat'); await ping(); say('running, first weight', JSON.stringify(weigh()));
+  script(); await s.addPhone('pc');
+  const post = s.page.locator('section', { has: s.page.getByRole('heading', { name: 'Email', exact: true }) }); await post.getByRole('button', { name: /Connect/ }).tap(); await post.getByLabel('Your email address').fill('me@gmail.com'); await post.getByLabel('Your name, as others see it').fill('Omar'); await post.getByLabel(/password/i).fill('abcd efgh ijkl mnop'); await post.getByRole('button', { name: 'Connect', exact: true }).tap(); await post.getByText('me@gmail.com').waitFor(); await s.tap('Chat'); await s.title('Chat');
+  await ping(); say('running, first weight', JSON.stringify(weigh()));
   let round = 0, quiet = Number(process.env.QUIET ?? 6);
   while (Date.now() < until) {
     round++;
-    for (let i = 0; i < quiet; i++) { if (chance(3)) await ping(); else { await ready(); await make(); } ahead += 1 + chance(4); s.ahead(ahead); }
-    check();
+    for (let i = 0; i < quiet; i++) { const next = chance(8); if (next < 3) await ping(); else if (next === 3) await remind(); else if (next === 4) await mail(); else if (next === 5) await hear(); else { await ready(); await make(); } ahead += 1 + chance(4); s.ahead(ahead); }
+    check(); await rung();
     // The stand-in for the model writes down every question. After 1,500 of them these notes alone had filled the small disk, and PC Remote said so and did nothing more, as it should.
-    for (const note of ['asked', 'shaped']) if (existsSync(join(s.root, `brain/small.json.${note}`))) writeFileSync(join(s.root, `brain/small.json.${note}`), '');
+    for (const note of ['small.json.asked', 'small.json.shaped', 'ears.json.heard']) if (existsSync(join(s.root, `brain/${note}`))) writeFileSync(join(s.root, `brain/${note}`), '');
     const name = Object.keys(BLOWS)[chance(Object.keys(BLOWS).length)]; blows[name] = (blows[name] ?? 0) + 1;
     const t = Date.now(); if (process.env.TALK) say(name);
     // Half of the blows fall while a file is being written, or while an answer is being written.
-    await ready(); const how = process.env.HOW ? Number(process.env.HOW) : chance(4);
+    await ready(); const how = process.env.HOW ? Number(process.env.HOW) : chance(5);
     if (how === 0) await make(() => { void BLOWS[name](); });
     else if (how === 1) { await s.page.getByLabel('Message').fill('ping 1'); await s.tap('Send'); await sleep(chance(300)); await BLOWS[name](); }
     else if (how === 2 && name !== 'disk full') await think(BLOWS[name], name);
+    else if (how === 4 && name !== 'disk full' && name !== 'phone slept for hours') await mail(BLOWS[name]);
     else await BLOWS[name]();
-    await ping(); check();
+    await ping(); check(); await rung(); if (chance(3) === 0) await hear();
     if (how === 0) {
       const line = (await s.page.locator('.step p').allInnerTexts()).findLast((x) => x.includes(`f${fates.k}.txt`)) ?? 'no line', there = existsSync(join(docs, `f${fates.k}.txt`));
       const kind = /put back as it was/.test(line) ? 'put back' : /: done/.test(line) ? 'done' : /not known/.test(line) ? 'not known' : line; told[kind] = (told[kind] ?? 0) + 1;
@@ -137,6 +178,6 @@ try {
 } catch (e) { bad = e; }
 slow.sort((a, b) => a - b);
 say(`${bad ? 'FAILED' : 'PASSED'}: ${steps} steps, ${(ahead / 60).toFixed(0)} h on the clock, ${Object.values(blows).reduce((a, b) => a + b, 0)} blows`, JSON.stringify(blows));
-say('what the chat said about changes that were hit', JSON.stringify(told), 'the big model', JSON.stringify(thoughts)); say('last weight', JSON.stringify(sizes.at(-1)), 'slowest returns in seconds', slow.slice(-8).join(' '));
+say('what the chat said about changes that were hit', JSON.stringify(told), 'the big model', JSON.stringify(thoughts), 'mails', JSON.stringify(outs), `${calls} reminders, ${pieces} pieces of speech`); say('last weight', JSON.stringify(sizes.at(-1)), 'slowest returns in seconds', slow.slice(-8).join(' '));
 if (bad) { console.log(bad.stack); console.log(s.said.slice(-2500)); }
 await s.stop().catch(() => {}); await closeBrowser(); process.exit(bad ? 1 : 0);

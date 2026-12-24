@@ -450,7 +450,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             var language = AgentPrompts.Language(Question);
             var words = Telling(Question).SelectMany(w => (Glossary.English(w, language) ?? (language is "English" or null ? Glossary.Malay(w) : null)) is { } second ? [w, second] : new[] { w }).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToList();
             var searched = _searched.ToString();
-            if (words.Count == 0 || words.All(w => searched.Contains(Stem(w), StringComparison.OrdinalIgnoreCase))) return false;
+            if (words.Count == 0 || words.All(w => searched.Contains(" " + Stem(w), StringComparison.OrdinalIgnoreCase))) return false;
             var got = _lines.Skip(lines.Count).Where(l => l.Data is not null).Select(l => JsonNode.Parse(l.Data!) as JsonObject).OfType<JsonObject>()
                 .Any(d => d["items"] is JsonArray { Count: > 0 } || d["tool"]?.GetValue<string>() == "read_file" && d["result"]?.GetValue<string>().StartsWith("Not done.", StringComparison.Ordinal) == false);
             if (got && (_compared = await CompareAsync(stop)).Length == 0) return false;
@@ -598,8 +598,9 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             if (_unsigned && name is "write_file" or "add_to_file") { _unsigned = false; data["hint"] = "The line for the name of the sender was left empty, because it is not known. Tell him to put his name below."; }
             else if ((fewer?.Told ?? (sums.Length > 0 ? sums : null) ?? Unsearched(call, _searched, Question, nothing: o.Items.Count == 0)) is { } hint) data["hint"] = hint;
             // The minutes of the 7th were read, and those of the 14th lie beside them.
-            var newer = name == "read_file" && _onlyLooks && !_ordered && !o.Result.StartsWith("Not done", StringComparison.Ordinal) && call.Args["file"]?.ToString() is { } old ? Series.Newer(Question, old, _items.Values) : null;
-            if (newer is not null && _newer.Add(newer) && !_done.Contains($"read_file {new JsonObject { ["file"] = newer }.ToJsonString()}")) data["hint"] = $"There is a newer paper of the same kind, \"{newer.Split('/', '\\')[^1]}\". It follows. Where the two say something else about the same thing, the newer one is right.{(data["hint"] is { } h ? " " + h : "")}";
+            var newer = name == "read_file" && _onlyLooks && !_ordered && !o.Result.StartsWith("Not done", StringComparison.Ordinal) && call.Args["file"]?.ToString() is { } typed ? Series.Newer(Question, FullPath(typed), _items.Values) : null;
+            if (name == "read_file" && !o.Result.StartsWith("Not done", StringComparison.Ordinal) && call.Args["file"]?.ToString() is { } seen) _papers.Add(FullPath(seen));
+            if (newer is not null && !_papers.Contains(newer) && _newer.Add(newer)) data["hint"] = $"There is a newer paper of the same kind, \"{newer.Split('/', '\\')[^1]}\". It follows. Where the two say something else about the same thing, the newer one is right.{(data["hint"] is { } h ? " " + h : "")}";
             else
             {
                 // The newer one was read first, and the older one after it. The last word is not the last that was read.
@@ -611,7 +612,9 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             if (o.Back is { } back) await OnlyAsync(back, room, stop);
             if (newer is not null) await ActAsync(new JsonObject { ["tool"] = "read_file", ["args"] = new JsonObject { ["file"] = _items.First(i => i.Value == newer).Key } }, room, stop);
         }
-        private readonly HashSet<string> _newer = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _newer = new(StringComparer.OrdinalIgnoreCase), _papers = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>"Documents/Meetings/Minutes.docx", typed by the model, is the same paper as the one in the list that it was given.</summary>
+        private string FullPath(string path) => path.Replace('\\', '/') is var p && _items.Values.FirstOrDefault(v => v.Replace('\\', '/') is var w && (w.Equals(p, StringComparison.OrdinalIgnoreCase) || w.EndsWith("/" + p.TrimStart('/', '.'), StringComparison.OrdinalIgnoreCase))) is { } known ? known : path;
 
         /// <summary>"Delete report-11 and report-12. Then bring back report-12." A change is taken back as a whole, so the others are done once more. He sees them on the card before.</summary>
         private async Task OnlyAsync(JsonObject back, int room, CancellationToken stop)
@@ -995,12 +998,13 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
     internal static string? Unsearched(ToolCall call, StringBuilder searched, string question, bool nothing = false)
     {
         if (call.Tool.Name is not ("find_text" or "find_files")) return null;
-        searched.Append(' ').Append(call.Text("words"));
+        // A word that was only looked for in the names of files may still stand in one of them: "lesen" is in the letter, and the letter is called "Surat".
+        searched.Append(' ').Append(call.Tool.Name == "find_text" ? call.Text("words") : "(" + call.Text("words")?.Replace(' ', '_') + ")");
         var done = searched.ToString();
         var names = Names(question).Where(n => !done.Contains(n, StringComparison.OrdinalIgnoreCase) && !Regex.IsMatch(question, $"""\b(?:called|named|name\s+it|call\s+it|bernama|namakan(?:\s+ia)?|dengan\s+nama)\s+["“]?{Regex.Escape(n)}""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))).Take(3).ToList();
         // Money that somebody still owes stands in a list of invoices, and there is no "open" and no "money" in that.
         if (Owing().IsMatch(question) && !Bills().IsMatch(done)) names.Add("invoice");
-        if (nothing && AgentPrompts.Language(question) == "English") names.AddRange(Telling(question).Select(Glossary.Malay).OfType<string>().Where(w => !done.Contains(w, StringComparison.OrdinalIgnoreCase)).Take(2));
+        if (nothing && AgentPrompts.Language(question) == "English") names.AddRange(Telling(question).Select(Glossary.Malay).OfType<string>().Where(w => !done.Contains(" " + w, StringComparison.OrdinalIgnoreCase)).Take(2));
         if (nothing && AgentPrompts.Language(question) is { } language && language != "English")
             names.AddRange(Telling(question).Select(w => Glossary.English(w, language)).OfType<string>().Where(w => !done.Contains(w, StringComparison.OrdinalIgnoreCase)).Take(3));
         return names.Count == 0 ? null : $"Not searched for yet: {string.Join(", ", names.Distinct(StringComparer.OrdinalIgnoreCase).Select(n => $"\"{n}\""))}. If the result above does not answer the question, search for that next.";

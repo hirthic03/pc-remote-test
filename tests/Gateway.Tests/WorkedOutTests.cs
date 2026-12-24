@@ -133,4 +133,43 @@ public sealed class WorkedOutTests
     [InlineData("Rent from 1 March 2026 to 28 February 2027, not including water.")]
     [InlineData("The offer cannot be changed after 5 January 2027 and ends on 12 January 2027.")]
     public void Two_days_in_a_line_are_no_change(string paper) => Assert.Empty(Moved.Of([paper]));
+
+    private const string Leave = "name,annual,taken\nNurul Izzah,18,11\nRaj Kumar,14,14\nTan Wei Ling,18,6\nHafiz Rahman,16,9\nSiti Mariam,12,5\n";
+    [Theory]
+    [InlineData("How many days of leave does Hafiz have left?", "7")]
+    [InlineData("How much leave does Wei Ling still have?", "12")]
+    [InlineData("Berapa hari cuti Hafiz tinggal lagi?", "7")]
+    [InlineData("How many days of leave does Raj have left?", "0")]
+    public void What_somebody_has_left(string question, string left)
+    {
+        Assert.True(Sums.Wanted(question)); Assert.False(Reckoner.HowLong(question)); Assert.False(Reckoner.AsksForDays(question));
+        var facts = Sums.Facts([("Leave 2026.csv", Leave)], question);
+        Assert.EndsWith("= " + left, Assert.Single(facts), StringComparison.Ordinal);
+        Assert.NotNull(Sums.Fault(facts, "He has 5 days left.")); Assert.Null(Sums.Fault(facts, $"He has {left} days left."));
+    }
+    [Theory]
+    [InlineData("Siapa sudah habis cuti?")]
+    [InlineData("How much leave does everybody have left?")]
+    public void What_everybody_has_left(string question) => Assert.Contains(Sums.Facts([("Leave 2026.csv", Leave)], question), f => f.Contains("Raj Kumar: 14 - 14 = 0; Tan Wei Ling: 18 - 6 = 12", StringComparison.Ordinal));
+    [Theory]
+    [InlineData("How many days are left until 5 January?")]
+    [InlineData("How many days do I have left to pay the bill?")]
+    public void Days_on_the_calendar(string question) => Assert.True(Reckoner.HowLong(question));
+
+    [Theory]
+    [InlineData("The agreement runs until 1 March 2027.", false)]
+    [InlineData("The agreement runs for 12 months.", false)]
+    [InlineData("The agreement ends on 28 February 2027.", true)]
+    [InlineData("It runs for 12 months, until 28 February 2027.", true)]
+    [InlineData("The agreement started on 1 March 2026.", true)]
+    public void The_day_that_was_worked_out_is_the_one(string answer, bool right) => Assert.Equal(right, Terms.Fault(Terms.Facts([("a.docx", "The agreement starts on 1 March 2026 and runs for 12 months.")]), answer) is null);
+
+    [Fact]
+    public void A_word_looked_for_in_names_only_is_looked_for_inside_as_well()
+    {
+        var seen = new System.Text.StringBuilder();
+        Agent.Unsearched(ToolBook.Check("find_files", new JsonObject { ["words"] = "business lesen" }), seen, "When does the business licence end?", nothing: true);
+        Assert.Contains("\"lesen\"", Agent.Unsearched(ToolBook.Check("find_text", new JsonObject { ["words"] = "business licence" }), seen, "When does the business licence end?", nothing: true), StringComparison.Ordinal);
+        Assert.Null(Agent.Unsearched(ToolBook.Check("find_text", new JsonObject { ["words"] = "lesen perniagaan" }), seen, "When does the business licence end?", nothing: true));
+    }
 }

@@ -139,7 +139,7 @@ try {
   ps("Add-Type -AssemblyName System.Speech; $v = New-Object Speech.Synthesis.SpeechSynthesizer; $v.SetOutputToWaveFile((Join-Path (Get-Location) 'out\\spoken.wav')); $v.Speak('Please copy the report from Monday to my desktop.'); $v.Dispose()");
   await s.tap('Chat'); await s.title('Chat'); await recording(s.page, 'out/spoken.wav'); await s.page.getByRole('button', { name: 'Talk', exact: true }).tap(); await s.see(/Listening, 0:0/);
   await s.see(/Sending in|I am not sure/, 120_000); const words = await s.page.getByLabel('Message', { exact: true }).inputValue(); console.log(`the phone wrote: ${words}`); assert.match(words, /report.*Monday.*desktop/i);
-  await s.page.getByLabel('Message', { exact: true }).fill('');
+  await s.page.getByLabel('Message', { exact: true }).fill(''); await s.home();
   assert.equal(ps("(Get-CimInstance Win32_Process -Filter \"Name='PcRemote.Gateway.exe'\" | Where-Object { $_.CommandLine -match ' ears ' } | ForEach-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User })"), 'PcRemoteBrain');
 
   atPc('forget-phone'); await s.title('The PC refused this phone');

@@ -134,6 +134,8 @@ public sealed partial class Agent
         (one.Brain, one.OnMain, one.Language) = (turn.Brain, turn.OnMain, "English");
         try { await new Run(this, one, [.. lines.SkipLast(1), new ChatLine(0, "you", $"On which date is this: {what}? Give the day, the month and the year.", lines[^1].At, null)], "files", limits, []).GoAsync(stop); }
         catch (ModelException) { return (null, null); }
+        // That day was found by an AI, and the page says so.
+        (turn.Brain, turn.OnMain) = (one.Brain, one.OnMain);
         var answer = one.Answer.ToString();
         var days = FactReader.Of(answer).Select(f => f.Whole).OfType<DateOnly>().Distinct().ToList();
         // What stands nowhere in what was read is no day to be reminded on.
