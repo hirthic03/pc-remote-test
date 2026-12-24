@@ -28,7 +28,7 @@ on('finds a file, reads it, answers, and remembers its numbers for the next ques
   // Every step was written in the log before it happened, with the real path and not a number.
   assert.deepEqual(log(s).filter((l) => l.event === 'look').map((l) => l.detail.replace(/ [^ ]*[\\/]/, ' ')), ['Looking whether there is offer', 'Looking for files named docx in documents', 'Reading offer.docx']);
   await s.page.reload(); await s.see('RM 184,500.00'); assert.deepEqual(await steps(s), did);
-  s.ai([{ if: 'Guarantor', say: 'Bank Contoh Berhad.' }, { if: '.', say: 'no idea' }], { boxes: FILES, acts: [{ if: 'Guarantor', say: act('answer') }, { if: 'bond.pdf \\(', say: act('read_file', { file: 2 }) }, { if: '.', say: act('find_files', { words: 'bond' }) }] });
+  s.ai([{ if: 'Guarantor', say: 'Bank Contoh Berhad.' }, { if: '.', say: 'no idea' }], { boxes: FILES, acts: [{ if: 'Guarantor', say: act('answer') }, { if: 'bond.pdf \\(', say: act('read_file', { file: 3 }) }, { if: '.', say: act('find_files', { words: 'bond' }) }] });
   assert.match(await s.ask('And who stands behind the bond file?'), /Bank Contoh Berhad/);
   assert.match((await steps(s)).at(-1), /Reading .*bond\.pdf/);
 });
