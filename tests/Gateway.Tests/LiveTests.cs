@@ -234,7 +234,8 @@ public sealed class LiveTests : IDisposable
             _desk.None = true; while (phone.State != "none") await phone.TakeAsync(); _desk.None = false; while (phone.State != "open") await phone.TakeAsync();
             _desk.On = "Winlogon"; while (phone.State != "secure") await phone.TakeAsync(); Assert.Equal(2, phone.Hellos);
             _desk.Throw = true;
-            await Assert.ThrowsAsync<EndOfStreamException>(async () => { for (var i = 0; i < 50; i++) await phone.TakeAsync(500); });
+            // Linux may say "reset" instead of "ended". Both are an ended line, for the gateway as well.
+            await Assert.ThrowsAnyAsync<IOException>(async () => { for (var i = 0; i < 50; i++) await phone.TakeAsync(500); });
         }
         // The next line begins anew.
         _desk.Throw = false; _desk.On = "Default"; await using var next = await CallAsync(); await next.UntilExactAsync(_desk);
