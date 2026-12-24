@@ -235,7 +235,7 @@ public sealed class ToolTests : IDisposable
             Assert.Throws<RefusedException>(() => Do(bad));
         Assert.Equal(ToolBook.All.Count, ToolBook.All.Select(t => t.Name).Distinct().Count());
         Assert.All(ToolBook.Boxes.Keys, b => Assert.InRange(ToolBook.All.Count(t => t.In(b)), 1, 12));
-        Assert.All(ToolBook.All, t => { Assert.All(t.Box.Split(' '), b => Assert.Contains(b, ToolBook.Boxes.Keys)); Assert.Contains(t.Where, new[] { "gateway", "hands", "admin" });  Assert.True(t.Level < 3 || t.Where == "admin"); });
+        Assert.All(ToolBook.All, t => { Assert.All(t.Box.Split(' '), b => Assert.Contains(b, ToolBook.Boxes.Keys.Append("own"))); Assert.Contains(t.Where, new[] { "gateway", "hands", "admin" });  Assert.True(t.Level < 3 || t.Where == "admin"); });
     }
 
     [Theory]

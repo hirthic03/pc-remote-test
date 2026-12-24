@@ -21,7 +21,7 @@ public sealed record ChatLine([property: JsonPropertyName("n")] long N, [propert
     [JsonPropertyName("give")] public string? Give => GivenPath?.Split('/', '\\')[^1];
     [JsonIgnore] public string? GivenPath => Data is not null && System.Text.Json.Nodes.JsonNode.Parse(Data) is System.Text.Json.Nodes.JsonObject d ? d["give"]?.GetValue<string>() : null;
     /// <summary>Tells the phone that this step can become a button.</summary>
-    [JsonPropertyName("save")] public bool CanSave => Data is not null && System.Text.Json.Nodes.JsonNode.Parse(Data) is System.Text.Json.Nodes.JsonObject d && d["call"] is not null && ToolBook.Find(d["tool"]?.GetValue<string>()) is { } t && t.Name != "undo" && (t.Level > 0 || t.In("pc")) && d["result"]?.GetValue<string>().StartsWith("Not done", StringComparison.Ordinal) != true;
+    [JsonPropertyName("save")] public bool CanSave => Data is not null && System.Text.Json.Nodes.JsonNode.Parse(Data) is System.Text.Json.Nodes.JsonObject d && d["call"] is not null && ToolBook.Find(d["tool"]?.GetValue<string>()) is { Box: not "own" } t && t.Name != "undo" && (t.Level > 0 || t.In("pc")) && d["result"]?.GetValue<string>().StartsWith("Not done", StringComparison.Ordinal) != true;
     [JsonIgnore] public string? UndoId => Data is not null && System.Text.Json.Nodes.JsonNode.Parse(Data) is System.Text.Json.Nodes.JsonObject d && d["undone"] is null ? d["undo"]?.GetValue<string>() : null;
 }
 
@@ -86,6 +86,9 @@ public sealed class ChatStore : IDisposable
         Read("SELECT id,title,updated FROM chats ORDER BY updated DESC LIMIT 200", r => new ChatHead(r.GetString(0), r.GetString(1), Date(r.GetString(2))));
 
     public bool Exists(string chat) => Read("SELECT 1 FROM chats WHERE id=$a", _ => 1, chat).Count == 1;
+
+    /// <summary>What he wrote lately, the newest first, in all chats.</summary>
+    public IReadOnlyList<string> Said(int most) => Read("SELECT text FROM lines WHERE who='you' ORDER BY n DESC LIMIT $a", r => r.GetString(0), most);
 
     /// <summary>The newest lines, oldest of them first.</summary>
     public IReadOnlyList<ChatLine> Lines(string chat, int last = 400) =>

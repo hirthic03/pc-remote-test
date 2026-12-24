@@ -29,6 +29,14 @@ internal static class Glossary
         insurance,takaful|insurans,insuran,takaful|காப்பீடு
         contract,agreement|kontrak,perjanjian|ஒப்பந்தம்
         company|syarikat|நிறுவனம்
+        business|perniagaan,bisnes|வணிகம்
+        licence,license,permit|lesen,permit|உரிமம்
+        fee,fees|yuran,bayaran|கட்டணம்
+        renewal,renew|pembaharuan,perbaharui|புதுப்பித்தல்
+        council|majlis,perbandaran|மாநகராட்சி
+        school|sekolah|பள்ளி
+        certificate|sijil|சான்றிதழ்
+        application|permohonan|விண்ணப்பம்
         customer,client|pelanggan|வாடிக்கையாளர்
         supplier|pembekal|சப்ளையர்
         owe,owes,debt,outstanding,unpaid|hutang,berhutang,tertunggak|கடன்
@@ -114,6 +122,9 @@ internal static class Glossary
 
     /// <summary>The English word for one in Malay or Tamil. Null when it is English already, or not known.</summary>
     public static string? English(string word, string? language) => Of(word, language) is { } t && !t.English.Contains(word, StringComparer.OrdinalIgnoreCase) ? t.English[0] : null;
+
+    /// <summary>The Malay word for an English one. His question is in English, and the letter of the council is not.</summary>
+    public static string? Malay(string word) => (FromEnglish.GetValueOrDefault(word) ?? (word.Length > 4 && word.EndsWith('s') ? FromEnglish.GetValueOrDefault(word[..^1]) : null)) is { } t && !t.Malay[0].Equals(word, StringComparison.OrdinalIgnoreCase) ? t.Malay[0] : null;
 
     /// <summary>Does the thing stand in a text, in any of the three languages?</summary>
     public static bool StandsIn(string word, string text, string? language) => Of(word, language) is { } t && t.All.Any(w => w.Length > 4 ? text.Contains(w, StringComparison.OrdinalIgnoreCase) : Whole(w, text));

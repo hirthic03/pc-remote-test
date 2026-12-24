@@ -235,7 +235,7 @@ try {
     $aiProblem = $null
     try {
         $system = Join-Path $env:SystemRoot 'System32'
-        if (@('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') | Where-Object { -not (Test-Path -LiteralPath (Join-Path $system $_)) }) {
+        if (@('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'vcomp140.dll') | Where-Object { -not (Test-Path -LiteralPath (Join-Path $system $_)) }) {
             Say 'The AI needs Microsoft''s free "Visual C++ Redistributable" (about 25 MB), which this PC does not have yet.'
             if ($Quiet -or (Read-Host '  Install it now from Microsoft? Type yes') -ne 'yes') { throw 'The Visual C++ Redistributable is missing.' }
             & winget.exe install --id Microsoft.VCRedist.2015+.x64 --exact --source winget --silent --accept-package-agreements --accept-source-agreements | Out-Host
@@ -248,6 +248,20 @@ try {
             @{ name = 'qwen3.5:4b'; file = 'small.gguf'; gb = '2.7'; sum = '00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4'; url = 'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf' }
             @{ name = 'qwen3.5:9b'; file = 'main.gguf'; gb = '5.7'; sum = '03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8'; url = 'https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf' }
         )
+        # Loads a file, goes on where an earlier try stopped, and keeps it only if it is exactly the expected one.
+        function Get-File([string]$Url, [string]$To, [string]$Sum, [double]$Gb) {
+            $drive = Get-PSDrive -Name ([IO.Path]::GetPathRoot($To).Substring(0, 1))
+            $have = if (Test-Path -LiteralPath "$To.part") { (Get-Item -LiteralPath "$To.part").Length / 1GB } else { 0 }
+            if ($drive.Free / 1GB -lt $Gb - $have + 2) { Say ('There is not enough room on drive {0}: {1:N1} GB free, and it needs {2:N1} GB more and 2 GB to spare. Nothing was loaded.' -f $drive.Name, ($drive.Free / 1GB), ($Gb - $have)); return $false }
+            & (Join-Path $system 'curl.exe') -L --fail --retry 5 -C - -o "$To.part" $Url | Out-Host
+            $broke = $LASTEXITCODE -ne 0
+            $right = (Test-Path -LiteralPath "$To.part") -and (Get-FileHash -LiteralPath "$To.part" -Algorithm SHA256).Hash.ToLowerInvariant() -eq $Sum
+            if ($broke -and -not $right) { Say 'The download broke off. Start this installer again and it goes on where it stopped.'; return $false }
+            if (-not $right) { Remove-Item -LiteralPath "$To.part" -Force; Say 'The downloaded file is not the expected one. It was thrown away.'; return $false }
+            Move-Item -LiteralPath "$To.part" -Destination $To -Force
+            [IO.File]::WriteAllText("$To.from", $Sum)
+            return $true
+        }
         function Get-Model($m) {
             $to = Join-Path $Brain $m.file
             Say "$($m.name): making our own copy from Ollama's folder. Ollama's file is only read."
@@ -256,12 +270,7 @@ try {
             if ($r.Code -eq 0) { return $to }
             if ((Test-Path -LiteralPath $to) -and (Test-Path -LiteralPath "$to.from") -and ([IO.File]::ReadAllText("$to.from") -eq $m.sum)) { Say 'The downloaded copy from last time is used.'; return $to }
             if ($Quiet -or (Read-Host "  Download it instead ($($m.gb) GB, free, from huggingface.co)? Type yes") -ne 'yes') { return $null }
-            & (Join-Path $system 'curl.exe') -L --fail --retry 5 -C - -o "$to.part" $m.url | Out-Host
-            if ($LASTEXITCODE -ne 0) { Say 'The download broke off. Start this installer again and it goes on where it stopped.'; return $null }
-            if ((Get-FileHash -LiteralPath "$to.part" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $m.sum) { Remove-Item -LiteralPath "$to.part" -Force; Say 'The downloaded file is not the expected one. It was thrown away.'; return $null }
-            Move-Item -LiteralPath "$to.part" -Destination $to -Force
-            [IO.File]::WriteAllText("$to.from", $m.sum)
-            return $to
+            if (@(Get-File $m.url $to $m.sum ([double]$m.gb))[-1]) { return $to } else { return $null }
         }
         # The main AI needs a graphics card of NVIDIA with 8 GB. A laptop without one is not made to load it for nothing.
         $card = 0
@@ -274,7 +283,39 @@ try {
         $brains = @{}
         if ($small) { $brains.small = @{ name = 'qwen3.5:4b'; exe = (Join-Path $ProgramFolder 'llama-cpu\llama-server.exe'); model = $small; context = 16384; threads = 4 } }
         if ($main) { $brains.main = @{ name = 'qwen3.5:9b'; exe = (Join-Path $ProgramFolder 'llama-card\llama-server.exe'); model = $main; context = 16384; threads = 4; card = $true; needMiB = 6000; extra = @('--device', 'Vulkan0') } }
+        # What writes down his voice. Free models from their public pages, each checked against the fingerprint seen when this was built.
+        $ears = @(
+            @{ file = 'ears.bin'; gb = 0.6; sum = '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2'; url = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin' }
+            @{ file = 'ears-guess.bin'; gb = 0.1; sum = '422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898'; url = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin' }
+            @{ file = 'ears-tamil.bin'; gb = 0.2; sum = '227e8a3b257de6e49a62c736708f89812573b6a39142f831cb9e7815a57dbfa2'; url = 'https://huggingface.co/Pomni/whisper-tamil-small-ggml-allquants/resolve/88610226515fc2163154a0e87ccd4a72ce0ca652/ggml-tamil-small-q5_1.bin' }
+        )
+        $open = @($ears | Where-Object { $to = Join-Path $Brain $_.file; -not ((Test-Path -LiteralPath $to) -and (Test-Path -LiteralPath "$to.from") -and ([IO.File]::ReadAllText("$to.from") -eq $_.sum)) })
+        if ($open.Count -gt 0) {
+            Say 'Your voice: to write down what you say into the phone, the PC needs three free speech models from huggingface.co, 0.8 GB together.'
+            Say 'They work on this PC only. Nothing that you say goes to anybody else.'
+            if (-not $Quiet -and (Read-Host '  Download them now? Type yes') -eq 'yes') {
+                foreach ($e in $open) { if (-not @(Get-File $e.url (Join-Path $Brain $e.file) $e.sum $e.gb)[-1]) { break } }
+            } else { Say 'Without them, the microphone button in the app stays silent. Start this installer again whenever you want them.' }
+        }
+        if (Test-Path -LiteralPath (Join-Path $Brain 'ears.bin')) {
+            $cores = [int](Get-CimInstance Win32_Processor | Measure-Object -Property NumberOfCores -Sum).Sum
+            $brains.ears = @{ model = (Join-Path $Brain 'ears.bin'); guess = (Join-Path $Brain 'ears-guess.bin'); tamil = (Join-Path $Brain 'ears-tamil.bin'); threads = [Math]::Max(2, [Math]::Min(8, $cores)) }
+        }
         [IO.File]::WriteAllText((Join-Path $Brain 'brain.json'), ($brains | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+        if ($brains.ContainsKey('ears')) {
+            $wav = Join-Path $env:TEMP 'pc-remote-voice.wav'
+            try {
+                # Windows speaks a sentence into a file, and the ears have to understand it.
+                Add-Type -AssemblyName System.Speech
+                $voice = New-Object Speech.Synthesis.SpeechSynthesizer
+                $voice.SetOutputToWaveFile($wav, (New-Object Speech.AudioFormat.SpeechAudioFormatInfo(16000, [Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [Speech.AudioFormat.AudioChannel]::Mono)))
+                $voice.Speak('Copy the report from Monday to my desktop.')
+                $voice.Dispose()
+                Say 'Letting the PC listen to a sentence.'
+                Say (Invoke-Tool $Gateway @('try-ears', $wav, 'report') 400).Out.Trim()
+            } catch { Say "The voice could not be tried here: $($_.Exception.Message)" }
+            finally { if (Test-Path -LiteralPath $wav) { Remove-Item -LiteralPath $wav -Force } }
+        }
         if (-not $small) { throw 'This PC has no AI model. The screen, the files and everything else on the phone work without it.' }
         Say 'Asking the small AI a sum. This takes up to a minute.'
         $r = Invoke-Tool $Gateway @('try-brain', 'small') 400

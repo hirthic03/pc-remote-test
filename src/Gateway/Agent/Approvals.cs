@@ -10,24 +10,28 @@ public sealed class Approvals(ChainedLog log, TimeProvider time)
 {
     public static readonly TimeSpan Life = TimeSpan.FromMinutes(10);
     private readonly Lock _gate = new();
-    private (string Id, bool Sign, TaskCompletionSource<Reply> Answer)? _open;
+    private (string Id, bool Sign, Func<JsonObject?, string?>? Check, TaskCompletionSource<Reply> Answer)? _open;
 
     /// <param name="Yes">Null: nobody answered.</param>
     /// <param name="Proof">The signature, for what needs one. Whoever carries it out checks it, not we.</param>
     /// <param name="All">And to all others of the same kind in this message.</param>
-    public sealed record Reply(bool? Yes, JsonObject? Proof, bool All = false);
+    /// <param name="Say">What he wants changed first. Only with a no.</param>
+    public sealed record Reply(bool? Yes, JsonObject? Proof, bool All = false, string? Say = null);
 
     /// <summary>Shows the owner exactly what would happen, and waits. No answer is a no.</summary>
     /// <param name="sign">What the passkey must sign, or null when a tap is enough.</param>
     /// <param name="doubt">What the owner should look at twice.</param>
+    /// <param name="draft">A mail that he can change on the card.</param>
+    /// <param name="check">Takes what he changed, and says what is wrong with it.</param>
+    /// <param name="wait">How long it waits for him.</param>
     /// <param name="all">The tool for which he may say yes to all of the same kind in this message, or null.</param>
-    public async Task<Reply> AskAsync(TurnContext turn, string title, IReadOnlyList<string> lines, string why, CancellationToken stop, string? planId = null, JsonObject? sign = null, IReadOnlyList<string>? doubt = null, string? all = null)
+    public async Task<Reply> AskAsync(TurnContext turn, string title, IReadOnlyList<string> lines, string why, CancellationToken stop, string? planId = null, JsonObject? sign = null, IReadOnlyList<string>? doubt = null, string? all = null, JsonObject? draft = null, Func<JsonObject?, string?>? check = null, TimeSpan? wait = null)
     {
         var id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(12));
         var answer = new TaskCompletionSource<Reply>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var life = sign?["seconds"]?.GetValue<int>() is { } seconds ? TimeSpan.FromSeconds(seconds) : Life;
-        lock (_gate) _open = (id, sign is not null, answer);
-        turn.Tell("ask", title, new JsonObject { ["id"] = id, ["lines"] = new JsonArray([.. lines.Select(l => (JsonNode)l)]), ["why"] = why, ["doubt"] = new JsonArray([.. (doubt ?? []).Select(d => (JsonNode)d)]), ["until"] = (time.GetUtcNow() + life).ToString("O", System.Globalization.CultureInfo.InvariantCulture), ["plan"] = planId, ["sign"] = sign?.DeepClone(), ["all"] = all is not null && sign is null });
+        var life = sign?["seconds"]?.GetValue<int>() is { } seconds ? TimeSpan.FromSeconds(seconds) : wait ?? Life;
+        lock (_gate) _open = (id, sign is not null, check, answer);
+        turn.Tell("ask", title, new JsonObject { ["id"] = id, ["lines"] = new JsonArray([.. lines.Select(l => (JsonNode)l)]), ["why"] = why, ["doubt"] = new JsonArray([.. (doubt ?? []).Select(d => (JsonNode)d)]), ["until"] = (time.GetUtcNow() + life).ToString("O", System.Globalization.CultureInfo.InvariantCulture), ["plan"] = planId, ["sign"] = sign?.DeepClone(), ["all"] = all is not null && sign is null, ["draft"] = draft?.DeepClone() });
         var reply = new Reply(null, null);
         try { reply = await answer.Task.WaitAsync(life, time, stop); }
         catch (TimeoutException) { /* Nobody answered. */ }
@@ -41,11 +45,15 @@ public sealed class Approvals(ChainedLog log, TimeProvider time)
         return reply;
     }
 
-    public bool Answer(string id, bool yes, JsonObject? proof = null, bool all = false)
+    /// <summary>A draft that he changed himself is looked at before his yes counts. Then he can put right what is wrong, and the card stays.</summary>
+    /// <returns>What is wrong with it, or null.</returns>
+    public string? Wrong(string id, JsonObject? draft) { lock (_gate) return _open is { Check: { } check } o && o.Id == id ? check(draft) : null; }
+
+    public bool Answer(string id, bool yes, JsonObject? proof = null, bool all = false, string? say = null)
     {
         lock (_gate) return _open is { } o && CryptographicOperations.FixedTimeEquals(System.Text.Encoding.UTF8.GetBytes(o.Id), System.Text.Encoding.UTF8.GetBytes(id))
             // A tap alone is never enough where a signature is asked for.
-            && !(yes && o.Sign && proof is null) && o.Answer.TrySetResult(new Reply(yes, proof, all));
+            && !(yes && o.Sign && proof is null) && o.Answer.TrySetResult(new Reply(yes, proof, all, yes ? null : say));
     }
 }
 

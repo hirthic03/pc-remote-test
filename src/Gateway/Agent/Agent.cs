@@ -9,7 +9,7 @@ namespace PcRemote.Gateway;
 /// Answers a question with the help of tools. The model only ever writes one action in a forced shape.
 /// Code looks it up in the book, asks the judge, writes it in the log, and only then lets it happen.
 /// </summary>
-public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimeProvider time, ChainedLog? log = null) : IWorker
+public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimeProvider time, ChainedLog? log = null, Reminders? reminders = null, Alerts? alerts = null, PostBox? post = null) : IWorker
 {
     private static readonly Dictionary<string, string> Fixed = ToolBook.Boxes.Keys.ToDictionary(b => b, b => AgentPrompts.Box(b));
     private static readonly string FixedWithGiving = AgentPrompts.Box("files", gives: true);
@@ -98,12 +98,15 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
     /// <summary>One thing, from the sorting to the answer.</summary>
     private async Task<string> OneAsync(TurnContext turn, IReadOnlyList<ChatLine> lines, IReadOnlyList<string> limits, IReadOnlyList<string> trouble, CancellationToken stop)
     {
+        if (Hard.Wished(lines[^1].Text)) lines = [.. lines.SkipLast(1), lines[^1] with { Text = Hard.Plain(lines[^1].Text) }];
+        // About reminders code knows everything: the time, the words and what is there. This and a plain order work also while the AI is not there.
+        if (await RemindAsync(turn, lines, limits, stop) is { } reminded) return reminded;
+        if (await MailAsync(turn, lines, limits, trouble, stop) is { } mailed) return mailed;
+        // An order in plain words needs no AI at all. It is quicker, and it cannot be misunderstood.
+        if (await DirectAsync(turn, lines, limits, trouble, stop) is { } done) return done;
         // He must know when the AI could not read all of it.
         var brain = await lanes.PickAsync(wantMain: true, turn.State, stop);
         if (Prompt.Tokens(lines[^1].Text) > brain.Context - 5400) turn.Stop("Your message is longer than the AI on the PC can read at once. It read the beginning and the end of it, and not the middle");
-        if (Hard.Wished(lines[^1].Text)) lines = [.. lines.SkipLast(1), lines[^1] with { Text = Hard.Plain(lines[^1].Text) }];
-        // An order in plain words needs no AI at all. It is quicker, and it cannot be misunderstood.
-        if (await DirectAsync(turn, lines, limits, trouble, stop) is { } done) return done;
         var box = Sorted(lines[^1].Text) ?? await RouteAsync(turn, lines, stop);
         if (box == "talk")
         {
@@ -445,7 +448,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             if (_again || _box != "files" || !_onlyLooks || _ordered || _lines.Count == lines.Count || NamedByHim()) return false;
             // Also in English: his question may be in Malay and the paper is not.
             var language = AgentPrompts.Language(Question);
-            var words = Telling(Question).SelectMany(w => Glossary.English(w, language) is { } english ? [w, english] : new[] { w }).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToList();
+            var words = Telling(Question).SelectMany(w => (Glossary.English(w, language) ?? (language is "English" or null ? Glossary.Malay(w) : null)) is { } second ? [w, second] : new[] { w }).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToList();
             var searched = _searched.ToString();
             if (words.Count == 0 || words.All(w => searched.Contains(Stem(w), StringComparison.OrdinalIgnoreCase))) return false;
             var got = _lines.Skip(lines.Count).Where(l => l.Data is not null).Select(l => JsonNode.Parse(l.Data!) as JsonObject).OfType<JsonObject>()
@@ -594,10 +597,21 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             var sums = name == "read_file" && Sums.Wanted(Question) ? Sums.Hint(Sums.Facts([.. _lines, new ChatLine(0, "did", o.Line, default, null, data.ToJsonString())], Question)) : "";
             if (_unsigned && name is "write_file" or "add_to_file") { _unsigned = false; data["hint"] = "The line for the name of the sender was left empty, because it is not known. Tell him to put his name below."; }
             else if ((fewer?.Told ?? (sums.Length > 0 ? sums : null) ?? Unsearched(call, _searched, Question, nothing: o.Items.Count == 0)) is { } hint) data["hint"] = hint;
+            // The minutes of the 7th were read, and those of the 14th lie beside them.
+            var newer = name == "read_file" && _onlyLooks && !_ordered && !o.Result.StartsWith("Not done", StringComparison.Ordinal) && call.Args["file"]?.ToString() is { } old ? Series.Newer(Question, old, _items.Values) : null;
+            if (newer is not null && _newer.Add(newer) && !_done.Contains($"read_file {new JsonObject { ["file"] = newer }.ToJsonString()}")) data["hint"] = $"There is a newer paper of the same kind, \"{newer.Split('/', '\\')[^1]}\". It follows. Where the two say something else about the same thing, the newer one is right.{(data["hint"] is { } h ? " " + h : "")}";
+            else
+            {
+                // The newer one was read first, and the older one after it. The last word is not the last that was read.
+                if (newer is not null) data["hint"] = $"This paper is OLDER than \"{newer.Split('/', '\\')[^1]}\", which was read already. Where the two say something else about the same thing, that one is right and not this one.{(data["hint"] is { } more ? " " + more : "")}";
+                newer = null;
+            }
             _lines.Add(new ChatLine(0, "did", o.Line, default, null, data.ToJsonString()));
             turn.Did(o.Line, data);
             if (o.Back is { } back) await OnlyAsync(back, room, stop);
+            if (newer is not null) await ActAsync(new JsonObject { ["tool"] = "read_file", ["args"] = new JsonObject { ["file"] = _items.First(i => i.Value == newer).Key } }, room, stop);
         }
+        private readonly HashSet<string> _newer = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>"Delete report-11 and report-12. Then bring back report-12." A change is taken back as a whole, so the others are done once more. He sees them on the card before.</summary>
         private async Task OnlyAsync(JsonObject back, int room, CancellationToken stop)
@@ -779,6 +793,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         /// <summary>The names that count for "which reports between 1 and 12 are still there": all on the PC, and otherwise those in the last list. After a search for each single one, the small model named the last one only.</summary>
         private async Task<List<string>> ThereAsync(CancellationToken stop) => Counted.Noun(Question) is { } noun && await agent.Doing.NumberedAsync(noun, null, stop) is { Count: > 0 } all ? [.. all.Select(p => p.TrimEnd('/', '\\').Split('/', '\\')[^1]).Distinct(StringComparer.OrdinalIgnoreCase)] : Listed();
 
+        private bool _nobodyElse = true;
         /// <summary>
         /// Names in his question that stand in nothing that was read. Each is searched for alone, once. "How many days of leave does Farah have left?" got the 16 days that everybody has in a year.
         /// </summary>
@@ -789,11 +804,11 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             if (read.Count == 0) return [];
             var words = Word.Matches(string.Join('\n', read.Select(r => r.From + " " + r.Text))).Select(m => m.Value.ToUpperInvariant()).ToHashSet();
             var absent = new List<string>();
-            foreach (var n in Names(Question).Where(n => n.Length >= 4 && n.Any(char.IsLower) && n.All(c => char.IsLetter(c) || c is '-' or '\'')).Distinct(StringComparer.OrdinalIgnoreCase).Take(3))
+            foreach (var n in Names(Question).Where(n => !Titles.Contains(n)).Where(n => n.Length >= 4 && n.Any(char.IsLower) && n.All(c => char.IsLetter(c) || c is '-' or '\'')).Distinct(StringComparer.OrdinalIgnoreCase).Take(3))
             {
                 // "Aishah" for "Aisyah" is the same name, and "Selera" stands in "Restoran Selera".
                 var big = n.ToUpperInvariant();
-                if (words.Any(w => w.Contains(big, StringComparison.Ordinal) || w.Length > 3 && big.Contains(w, StringComparison.Ordinal) || Math.Abs(w.Length - big.Length) <= 2 && Apart(w, big) <= (big.Length > 5 ? 2 : 1))) continue;
+                if (words.Any(w => w.Contains(big, StringComparison.Ordinal) || w.Length > 3 && big.Contains(w, StringComparison.Ordinal) || Math.Abs(w.Length - big.Length) <= 2 && Apart(w, big) <= (big.Length > 5 ? 2 : 1))) { _nobodyElse = false; continue; }
                 bool Nowhere() => _lines.Any(l => l.Data is not null && JsonNode.Parse(l.Data) is JsonObject d && d["tool"]?.GetValue<string>() == "find_text" && string.Equals(d["call"]?["words"]?.GetValue<string>()?.Trim(), n, StringComparison.OrdinalIgnoreCase) && d["result"]?.GetValue<string>() is { } r && r.StartsWith("No file holds", StringComparison.Ordinal) && !r.Contains("just like that", StringComparison.Ordinal) && !r.Contains("cut short", StringComparison.Ordinal));
                 if (!Nowhere()) await ActAsync(new JsonObject { ["tool"] = "find_text", ["args"] = new JsonObject { ["words"] = n } }, 600, stop);
                 if (Nowhere()) absent.Add(n);
@@ -814,9 +829,11 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             var order = await RankAsync(stop);
             (string Text, decimal Result)? sum = null;
             var shares = Reckoner.Percents(Question, Checker.Reads(_lines, deeds: false).Where(r => r.Shown).Select(r => (r.From, r.Text)));
+            // "What would they pay if they sign on 10 January?" The five percent stand in the paper, and not in his question.
+            var given = shares.Count > 0 ? [] : Reckoner.Given(Question, Checker.Reads(_lines, deeds: false).Where(r => r.Shown && r.From != Proof.WorkedOut).Select(r => (r.From, r.Text)));
             // What a table gives was added up by code already. A model is asked for a way only when it takes more than that.
             var tables = Sums.Wanted(Question) ? Sums.Facts(_lines, Question) : [];
-            if (Reckoner.AsksForSum(Question) && (shares.Count == 0 || Reckoner.Joins(Question)) && (tables.Count == 0 || Sums.More(Question)))
+            if (given.Count == 0 && Reckoner.AsksForSum(Question) && (shares.Count == 0 || Reckoner.Joins(Question)) && (tables.Count == 0 || Sums.More(Question)))
             {
                 turn.State("Working it out");
                 var grounds = Checker.Grounds(_lines);
@@ -825,7 +842,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
                 // "By how many percent": 0.0721 is 7.21%.
                 if (sum is { Result: > -1 and < 1 and not 0 } part && Reckoner.InPercent(Question)) sum = ($"{part.Text[..(part.Text.LastIndexOf('=') + 1)]} {Math.Round(part.Result * 100, 2).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}%", Math.Round(part.Result * 100, 2));
             }
-            return new Reckoned(order, sum?.Text, sum?.Result, Reckoner.AsksForDays(Question) ? Checker.Calendar(_lines, agent.Time) : [], deeds) { Absent = absent, HowLong = Reckoner.HowLong(Question), IfOver = Reckoner.IfOver(Question), Tables = tables, Several = Reckoner.AsksSeveral(Question), Shares = shares, Ends = Terms.Wanted(Question) ? Terms.Facts(Checker.Reads(_lines, deeds: false).Where(r => r.Shown).Select(r => (r.From, r.Text))) : [], Range = Counted.Of(Question, await ThereAsync(stop)) };
+            return new Reckoned(order, sum?.Text, sum?.Result, Reckoner.AsksForDays(Question) ? Checker.Calendar(_lines, agent.Time) : [], deeds) { Question = Question, Moves = Moved.Of(Checker.Reads(_lines, deeds: false).Where(r => r.Shown && r.From != Proof.WorkedOut).Select(r => r.Text)), Given = given, Absent = absent, NobodyElse = _nobodyElse, HowLong = Reckoner.HowLong(Question), IfOver = Reckoner.IfOver(Question), Tables = tables, Several = Reckoner.AsksSeveral(Question), Shares = shares, Ends = Terms.Wanted(Question) ? Terms.Facts(Checker.Reads(_lines, deeds: false).Where(r => r.Shown).Select(r => (r.From, r.Text))) : [], Range = Counted.Of(Question, await ThereAsync(stop)) };
         }
 
         /// <summary>The model lists what is to be compared, and code compares.</summary>
@@ -981,10 +998,16 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         searched.Append(' ').Append(call.Text("words"));
         var done = searched.ToString();
         var names = Names(question).Where(n => !done.Contains(n, StringComparison.OrdinalIgnoreCase) && !Regex.IsMatch(question, $"""\b(?:called|named|name\s+it|call\s+it|bernama|namakan(?:\s+ia)?|dengan\s+nama)\s+["“]?{Regex.Escape(n)}""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))).Take(3).ToList();
+        // Money that somebody still owes stands in a list of invoices, and there is no "open" and no "money" in that.
+        if (Owing().IsMatch(question) && !Bills().IsMatch(done)) names.Add("invoice");
+        if (nothing && AgentPrompts.Language(question) == "English") names.AddRange(Telling(question).Select(Glossary.Malay).OfType<string>().Where(w => !done.Contains(w, StringComparison.OrdinalIgnoreCase)).Take(2));
         if (nothing && AgentPrompts.Language(question) is { } language && language != "English")
             names.AddRange(Telling(question).Select(w => Glossary.English(w, language)).OfType<string>().Where(w => !done.Contains(w, StringComparison.OrdinalIgnoreCase)).Take(3));
         return names.Count == 0 ? null : $"Not searched for yet: {string.Join(", ", names.Distinct(StringComparer.OrdinalIgnoreCase).Select(n => $"\"{n}\""))}. If the result above does not answer the question, search for that next.";
     }
+
+    [GeneratedRegex(@"\b(?:money|amounts?|sums?|payments?|wang|duit)\b[^.?!\n]{0,40}\b(?:open|outstanding|unpaid|due|owed|owing|(?:not|n['’]t)\s+(?:yet\s+)?(?:been\s+)?(?:paid|come in|received)|to come|tertunggak|belum)\b|\b(?:who|how much|what)\b[^.?!\n]{0,30}\b(?:owes?|(?:still|yet)\s+(?:has|have)\s+to\s+pay|(?:not|n['’]t)\s+(?:yet\s+)?paid)\b|\b(?:siapa|berapa)\b[^.?!\n]{0,30}\b(?:hutang|berhutang|belum\s+(?:di)?bayar)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Owing();
+    [GeneratedRegex(@"\b(?:invoic|bill|bil|invois|receipt)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Bills();
 
     /// <summary>The words of a question that look like names: written large in the middle of a sentence, or wholly in capitals. Months and days are no names.</summary>
     private static IEnumerable<string> Names(string question)
@@ -999,6 +1022,12 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
         }
     }
     private static readonly Regex Word = new(@"[\p{L}\p{M}\d][\p{L}\p{M}\d&'-]*", RegexOptions.CultureInvariant);
+    /// <summary>Written large, and the name of nobody: "Puan Goh" may stand in the paper as "Madam Goh".</summary>
+    private static readonly HashSet<string> Titles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Encik", "Puan", "Cik", "Tuan", "Madam", "Miss", "Mister", "Mrs", "Sir", "Dato", "Datuk", "Datin", "Doctor", "Prof", "Professor", "Company", "Berhad", "Enterprise", "Client", "Customer", "Office", "Excel", "Word", "Windows", "Internet", "Outlook", "Chrome", "Google", "PowerPoint",
+        "English", "Malay", "Melayu", "Inggeris", "Tamil", "Chinese", "Bahasa", "Ringgit", "Malaysia", "Malaysian", "Please", "Thanks", "Hello", "Christmas", "Deepavali", "Hari", "Raya", "Thaipusam", "Downloads", "Documents", "Desktop", "Pictures",
+    };
     private static readonly HashSet<string> Common = new(StringComparer.OrdinalIgnoreCase)
     {
         "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December", "Jan", "Feb", "Mar", "Apr", "Jun", "Jul", "Aug", "Sep", "Sept", "Oct", "Nov", "Dec",

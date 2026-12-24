@@ -33,7 +33,7 @@ jobs:
       - if: matrix.engine == 'chromium'
         run: cd web && for i in 1 2 3; do timeout 8m npx playwright-core install chromium && exit 0; sleep 5; done; exit 1
       - if: matrix.engine == 'chromium'
-        run: node --test --test-force-exit --test-reporter=spec tests/think/*.test.mjs
+        run: node --test --test-force-exit --test-reporter=spec tests/think/*.test.mjs tests/voice/cutter.test.mjs
       # "[only: move pcs]" in the message runs only these files.
       - env: { MSG: "${{ github.event.head_commit.message }}", ENGINE: "${{ matrix.engine }}", SHOTS: out/shots }
         run: |

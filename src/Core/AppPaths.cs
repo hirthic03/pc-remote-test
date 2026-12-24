@@ -29,6 +29,9 @@ public sealed record AppPaths(string Program, string Data, string Inbox)
     /// <summary>The buttons the owner saved, and where his phone wants to be told that something waits.</summary>
     public string Recipes => Path.Combine(Data, "buttons.json");
     public string Push => Path.Combine(Data, "push.json");
+    /// <summary>What he wants to be reminded of, and when.</summary>
+    public string Mail => Path.Combine(Data, "mail.json");
+    public string Reminders => Path.Combine(Data, "reminders.json");
     /// <summary>Whether the big model may think about hard questions by itself, and what it is thinking about right now.</summary>
     public string Think => Path.Combine(Data, "think.json");
     /// <summary>Which big model Model Keeper made the main one, and which one it replaced.</summary>

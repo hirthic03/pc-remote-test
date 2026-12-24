@@ -24,6 +24,8 @@ public interface IToolbox
     Task<Planned> PlanAsync(ToolCall call, CancellationToken stop);
     Task<Carried> CarryOutAsync(ToolCall call, Planned plan, JsonObject? proof, CancellationToken stop);
     Task<string> UndoAsync(string id, CancellationToken stop);
+    /// <summary>All of a file, if it is not larger than there is room for.</summary>
+    Task<byte[]> BytesAsync(string path, long room, CancellationToken stop) => throw new RefusedException("Files cannot be taken here.");
     /// <summary>After the connection broke off: done, back, part, or null when nobody knows.</summary>
     Task<string?> FateAsync(string id);
 }
@@ -43,8 +45,35 @@ public sealed class Pictures(TimeProvider time)
     public byte[]? Find(string id) { lock (_gate) return _all.FirstOrDefault(p => p.Id == id && p.Until > time.GetUtcNow()).Png; }
 }
 
+/// <summary>What the gateway does with its own hands: reminders. They have to work also when nobody is signed in to Windows.</summary>
+public sealed class OwnHands(Reminders reminders)
+{
+    private static DateTime At(ToolCall call) => DateTime.TryParseExact(call.Text("at"), "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? at : throw new RefusedException("That is no time.");
+    private static string Shown(ToolCall call, string text) => $"{Reminders.Say(At(call))}{(Reminders.Often(Reminders.Parse(call.Text("every"))) is { } often ? $", and then {often}" : "")}: {text}";
+
+    public Planned Plan(ToolCall call) => new("own", [call.Tool.Name switch
+    {
+        "set_reminder" => $"Remind you on {Shown(call, call.Text("about")!)}",
+        "move_reminder" => $"Remind you on {Shown(call, call.Text("text")!)}",
+        "cancel_reminder" => $"Delete the reminder: {call.Text("text")}",
+        _ => throw new RefusedException("An email goes out only from its own draft."),
+    }]);
+
+    public Carried CarryOut(ToolCall call)
+    {
+        switch (call.Tool.Name)
+        {
+            case "set_reminder": { var (change, _) = reminders.Add(call.Text("about")!, At(call), Reminders.Parse(call.Text("every"))); return new Carried("Done.", "set for " + Reminders.Say(At(call)), change); }
+            case "move_reminder": { var (change, _) = reminders.Move(call.Text("which")!, At(call), Reminders.Parse(call.Text("every"))); return new Carried("Done.", "moved to " + Reminders.Say(At(call)), change); }
+            default: return new Carried("Done.", "deleted", reminders.Remove(call.Text("which")!.Split(',')));
+        }
+    }
+
+    public string Undo(string id) => reminders.Undo(id);
+}
+
 /// <summary>Brings an action to the part that carries it out, and its result back.</summary>
-public sealed class Toolbox(AppPaths paths, Telemetry telemetry) : IToolbox
+public sealed class Toolbox(AppPaths paths, Telemetry telemetry, OwnHands? own = null) : IToolbox
 {
     public async Task<Seen> RunAsync(ToolCall call, int first, int room, CancellationToken stop)
     {
@@ -81,15 +110,35 @@ public sealed class Toolbox(AppPaths paths, Telemetry telemetry) : IToolbox
 
     public async Task<Planned> PlanAsync(ToolCall call, CancellationToken stop)
     {
+        if (call.Tool.Where == "gateway") return own!.Plan(call);
         var r = await Pipe.AskAsync(paths.Pipe(call.Tool.Where), "plan", new JsonObject { ["tool"] = call.Tool.Name, ["args"] = call.Args.DeepClone() }, TimeSpan.FromSeconds(75), AbsentOf(call), stop);
         return new Planned(r!["plan"]!.GetValue<string>(), [.. r["lines"]!.AsArray().Select(l => l!.GetValue<string>())], r["sign"]?.DeepClone() as JsonObject);
     }
 
     public async Task<Carried> CarryOutAsync(ToolCall call, Planned plan, JsonObject? proof, CancellationToken stop)
     {
+        if (call.Tool.Where == "gateway") return own!.CarryOut(call);
         // Not stopped in the middle: a change that has begun is carried through, and then it can be undone.
         var r = await Pipe.AskAsync(paths.Pipe(call.Tool.Where), "carry-out", new JsonObject { ["plan"] = plan.Id, ["proof"] = proof?.DeepClone() }, TimeSpan.FromMinutes(22), AbsentOf(call), CancellationToken.None);
         return new Carried(r!["text"]!.GetValue<string>(), r["brief"]!.GetValue<string>(), r["undo"]?.GetValue<string>(), r["picture"]?.GetValue<string>() is { } p ? Convert.FromBase64String(p) : null);
+    }
+
+    public async Task<byte[]> BytesAsync(string path, long room, CancellationToken stop)
+    {
+        var ask = new JsonObject { ["path"] = path, ["from"] = 0L, ["count"] = LiveFiles.Chunk };
+        using var all = new MemoryStream();
+        while (true)
+        {
+            var r = (JsonObject)(await Pipe.AskAsync(paths.Pipe("hands"), "piece", ask, TimeSpan.FromMinutes(2), Absent, stop))!;
+            var size = r["size"]!.GetValue<long>();
+            if (size > room) throw new RefusedException($"{PathRules.Cut(path.Split('/', '\\')[^1])} is too large for an email. All files together may have {Postman.Mb(PostBox.MostFiles)}.");
+            var piece = Convert.FromBase64String(r["data"]!.GetValue<string>());
+            all.Write(piece);
+            if (all.Length >= size) return all.ToArray();
+            if (piece.Length == 0) throw new RefusedException("That file could not be read to its end.");
+            // The same file as at the first piece, or none at all.
+            ask = new JsonObject { ["path"] = path, ["from"] = all.Length, ["count"] = LiveFiles.Chunk, ["size"] = size, ["written"] = r["written"]!.GetValue<string>() };
+        }
     }
 
     public async Task<string?> FateAsync(string id)
@@ -106,6 +155,7 @@ public sealed class Toolbox(AppPaths paths, Telemetry telemetry) : IToolbox
 
     public async Task<string> UndoAsync(string id, CancellationToken stop)
     {
+        if (id.StartsWith("own-", StringComparison.Ordinal)) return own!.Undo(id);
         var r = await Pipe.AskAsync(paths.Pipe("hands"), "undo", new JsonObject { ["plan"] = id }, TimeSpan.FromMinutes(10), Absent, CancellationToken.None);
         var left = r!["left"]!.AsArray().Select(l => l!.GetValue<string>()).ToList();
         return left.Count == 0 ? "Undone." : $"Partly undone. This stays: {string.Join(" ", left)}";

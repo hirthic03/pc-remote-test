@@ -3,7 +3,7 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { createServer as https } from 'node:https';
 import { createServer as http, request } from 'node:http';
 import { connect } from 'node:net';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, existsSync, renameSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync, mkdirSync, existsSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,7 +46,7 @@ export const DEEPSEEK = { id: 'AtomicChat/DeepSeek-V4.1-Flash-1214-Uncensored-GS
 export const GOOD = { cpu: 23.4, memoryTotal: 68_393_357_312, memoryFree: 45_634_027_520, gpu: 'NVIDIA GeForce RTX 5060 Ti, 61, 97, 6900, 8151, 120.53' };
 
 export class Stage {
-  static async start({ device = {}, installedPort = 0, brain, parts = false, under = tmpdir(), host = HOST, beside = null } = {}) {
+  static async start({ device = {}, installedPort = 0, brain, parts = false, under = tmpdir(), host = HOST, beside = null, real = null } = {}) {
     const s = new Stage();
     s.host = host; s.beside = beside; s.pcs = beside ? null : { [host]: s };
     s.root = mkdtempSync(join(under, 'pcr-stage-')); s.parts = parts ? {} : null;
@@ -62,7 +62,8 @@ export class Stage {
     writeFileSync(join(s.root, 'private/config.json'), JSON.stringify({ host, ownerLogin: OWNER, port: s.port, thinkerPort: await listen(s.atomic) }));
     s.machine(GOOD); s.worker({});
     const model = (name, card) => ({ name, exe: STAND_IN, model: join(s.root, `brain/${card ? 'main' : 'small'}.json`), card, needMiB: card ? 6000 : 0 });
-    writeFileSync(join(s.root, 'brain/brain.json'), JSON.stringify(brain ?? { small: model('qwen3.5:4b', false), main: model('qwen3.5:9b', true) }));
+    writeFileSync(join(s.root, 'brain/brain.json'), JSON.stringify(brain ?? { small: model('qwen3.5:4b', false), main: model('qwen3.5:9b', true), ears: real ?? { model: join(s.root, 'brain/ears.json'), threads: 2, exe: STAND_IN, args: ['--ears'] } }));
+    s.ears({ says: [{ text: 'Hello PC.', language: 'en', sure: 0.9 }] });
     s.ai([{ if: '.', say: 'Hello from the small AI.' }]);
     // Copies ipn/ipnlocal/serve.go: the caller's own copies of these headers are thrown away and set again, and Host is passed on.
     // Each phone comes with an address of its own.
@@ -133,6 +134,11 @@ export class Stage {
     page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) s.faults.push(`console: ${m.text()}`); });
     return { context, page };
   }
+  /** What the stand-in for the speech engine hears next, and how it behaves. */
+  ears(book) { writeFileSync(join(this.root, 'brain/ears.json'), JSON.stringify(book)); }
+  get heard() { const f = join(this.root, 'brain/ears.json.heard'); return existsSync(f) ? readFileSync(f, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []; }
+  /** The mails that went out, as text. */
+  get mails() { const d = join(this.root, 'mail'); return existsSync(d) ? readdirSync(d).sort().map((f) => readFileSync(join(d, f), 'utf8')) : []; }
   /** Another PC of the same owner, in the same private network. */
   async another(host = LAPTOP) { const o = await Stage.start({ host, beside: this }); (this.more ??= []).push(o); return o; }
   /** Another phone. It can do what the first one can, but it has an address of its own. */
@@ -246,7 +252,7 @@ export class Stage {
   open = () => this.page.goto(`https://${HOST}/`);
   title = (name, timeout = 12_000) => this.page.getByRole('heading', { level: 1, name }).waitFor({ timeout });
   tap = (name) => this.page.getByRole('button', { name, exact: true }).tap();
-  see = (text) => this.page.getByText(text).first().waitFor({ timeout: 12_000 });
+  see = (text, timeout = 12_000) => this.page.getByText(text).first().waitFor({ timeout });
   /** Asks something and waits until the answer is complete. Returns the answer. */
   async ask(text, timeout = 60_000) {
     const done = this.page.locator('.thread article.ai:not([aria-busy])');

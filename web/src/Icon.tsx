@@ -20,6 +20,8 @@ const PATHS = {
   list: 'M4 7h16M4 12h16M4 17h10',
   plus: 'M12 5v14M5 12h14',
   send: 'M12 19V5M6 11l6-6 6 6',
+  mic: 'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.500 11a6.500 6.500 0 0 0 13 0M12 17.500V21M8.500 21h7',
+  aloud: 'M4 10v4h3.500L12 18V6L7.500 10zM15.500 9.500a3.500 3.500 0 0 1 0 5M18 7a7 7 0 0 1 0 10',
   stop: 'M7 7h10v10H7z',
 } as const;
 export function Icon({ name }: { name: keyof typeof PATHS }) {

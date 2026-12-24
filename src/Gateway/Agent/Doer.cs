@@ -33,6 +33,31 @@ public sealed class Doer(IToolbox toolbox, Approvals approvals, Trust trust, Und
         return toolbox.LikeAsync(words, stop);
     }
 
+    /// <summary>Shows him the mail, waits for his tap, and sends exactly what stands on the card then.</summary>
+    /// <returns>sent, unknown, failed, no, late or again, the mail as it was last, what he wants changed, and why it was not sent.</returns>
+    public async Task<(string State, Draft Mail, string? Say, string? Why)> MailAsync(TurnContext turn, PostBox post, Draft draft, string? named, IReadOnlyList<string> doubt, CancellationToken stop)
+    {
+        var taken = draft;
+        string? Check(JsonObject? changed) { try { taken = post.Take(draft, changed); return null; } catch (RefusedException e) { return e.Message; } }
+        turn.State("Waiting for your tap");
+        var reply = await approvals.AskAsync(turn, "Send this email", [$"From: {draft.From}", $"To: {string.Join(", ", draft.To)}", $"Subject: {draft.Subject}"], "It goes out only when you tap Send, exactly as it stands here.", stop, doubt: doubt, draft: draft.ToJson(post.View().Select(a => a.Address)), check: Check, wait: TimeSpan.FromMinutes(30));
+        if (reply.Yes is not true) return (reply.Yes is null ? "late" : reply.Say is { Length: > 0 } ? "again" : "no", taken, reply.Say, reply.Yes is null ? "He did not answer." : "The owner said no.");
+        turn.State("Sending the email");
+        // Not stopped in the middle: once he has said yes, it goes out or it does not, and he hears which.
+        try { var (gone, why) = await post.SendAsync(taken, named, CancellationToken.None); return (gone switch { Gone.Sent => "sent", Gone.Unknown => "unknown", _ => "failed" }, taken, null, why); }
+        catch (RefusedException e) { return ("failed", taken, null, e.Message); }
+    }
+
+    /// <summary>The whole content of a file that goes with a mail, as it is now.</summary>
+    public async Task<Enclosed> FetchAsync(TurnContext turn, string path, long room, CancellationToken stop)
+    {
+        var name = path.Split('/', '\\')[^1];
+        turn.State($"Taking {PathRules.Cut(name)}");
+        log.Write("look", $"Taking {PathRules.Cut(path)} for an email");
+        try { return new Enclosed(name, path, await toolbox.BytesAsync(path, room, stop)); }
+        catch (PipeException e) { throw new RefusedException(e.Message); }
+    }
+
     /// <param name="outside">The conversation holds text that others may have written.</param>
     /// <param name="first">The number for the first thing in a list.</param>
     /// <param name="room">How many letters the result may have.</param>
@@ -85,7 +110,7 @@ public sealed class Doer(IToolbox toolbox, Approvals approvals, Trust trust, Und
         if (say != Say.Go)
         {
             turn.State(say == Say.Tap ? "Waiting for your tap" : "Waiting for your face or finger");
-            (var yes, proof, _) = await approvals.AskAsync(turn, call.Say(), plan.Lines, why, stop, plan.Id, say == Say.Passkey ? plan.Sign : null, doubt, all: say == Say.Tap && sure && careful is null ? name : null);
+            (var yes, proof, _, _) = await approvals.AskAsync(turn, call.Say(), plan.Lines, why, stop, plan.Id, say == Say.Passkey ? plan.Sign : null, doubt, all: say == Say.Tap && sure && careful is null ? name : null);
             if (yes is not true) return new Outcome($"{call.Say()}: {(yes is null ? "you did not answer" : "you said no")}", "Not done. The owner said no. Do not try it in another way. Use answer now.", 0, [], null);
             turn.State(call.Say());
         }

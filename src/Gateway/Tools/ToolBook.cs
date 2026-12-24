@@ -83,6 +83,13 @@ public static class ToolBook
 
         new("open_program", "pc", 1, "hands", false, "Opening {0} on the PC", "open a program from the Start menu on the PC's own screen", new Arg("name", "text", true, "its name, such as Google Chrome")),
         new("close_program", "pc", 2, "hands", false, "Closing {0}", "close a program that has a window, as if its X was clicked", new Arg("name", "text", true, "its name as list_windows shows it")),
+        // Not in any box: the AI does not see these. Code reads such orders itself, see Agent.RemindAsync.
+        new("set_reminder", "own", 1, "gateway", false, "Setting a reminder: {0}", "remind him at a time", new Arg("about", "text", true, "of what"), new Arg("at", "text", true, "when"), new Arg("every", "text", false, "how often")),
+        new("move_reminder", "own", 1, "gateway", false, "Moving the reminder: {0}", "move a reminder to another time", new Arg("text", "text", true, "what it says"), new Arg("which", "text", true, "its name inside PC Remote"), new Arg("at", "text", true, "when"), new Arg("every", "text", false, "how often")),
+        new("cancel_reminder", "own", 1, "gateway", false, "Deleting the reminder: {0}", "delete a reminder", new Arg("text", "text", true, "what it says"), new Arg("which", "text", true, "its name inside PC Remote")),
+
+        new("send_mail", "own", 2, "gateway", false, "Sending an email to {0}", "send an email, see Agent.MailAsync", new Arg("to", "text", true, "to whom"), new Arg("subject", "text", true, "what it is about"), new Arg("text", "text", true, "what it says"), new Arg("from", "text", true, "from which account"), new Arg("files", "text", false, "what goes with it")),
+
         new("list_services", "pc admin", 0, "hands", true, "Looking at the Windows services", "Windows services and whether they run", new Arg("words", "text", false, "a word from the name")),
     ];
 

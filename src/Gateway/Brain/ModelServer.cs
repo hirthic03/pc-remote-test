@@ -23,6 +23,7 @@ public sealed record BrainSettings
 {
     [JsonPropertyName("small")] public ModelSettings? Small { get; init; }
     [JsonPropertyName("main")] public ModelSettings? Main { get; init; }
+    [JsonPropertyName("ears")] public EarsSettings? Ears { get; init; }
 }
 
 public enum BrainState { Off, Starting, Ready, Broken }

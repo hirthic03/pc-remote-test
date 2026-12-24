@@ -4,7 +4,7 @@ param([string]$Tailscale = '', [switch]$Quiet)
 if (-not (Test-Admin)) { Request-Admin $PSCommandPath @() }
 try {
     if (-not $Quiet) {
-        Write-Host 'This removes PC Remote: the services, the helper, the program, its copies of the AI models, the added phone, your chats with the AI and the log.'
+        Write-Host 'This removes PC Remote: the services, the helper, the program, its copies of the AI models, the added phone, your chats with the AI, your reminders, your mail account in it and the log. Your emails themselves stay.'
         Write-Host 'Ollama and its models stay as they are.'
         if ((Read-Host 'Type yes to go on') -ne 'yes') { Write-Host 'Nothing was changed.'; Wait-Key; exit 0 }
     }

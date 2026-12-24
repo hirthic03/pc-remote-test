@@ -11,7 +11,7 @@ namespace PcRemote.Gateway;
 internal static partial class Sums
 {
     private sealed record Sheet(string Name, IReadOnlyList<string> Head, IReadOnlyList<IReadOnlyList<string>> Rows);
-    private sealed record Column(Sheet Of, string Name, IReadOnlyList<(decimal Amount, string Row)> Cells) { public decimal Sum => Cells.Sum(c => c.Amount); }
+    private sealed record Column(Sheet Of, string Name, IReadOnlyList<(decimal Amount, string Row, bool? Paid)> Cells) { public decimal Sum => Cells.Sum(c => c.Amount); }
 
     /// <summary>What the tables give, each in words of its own, or nothing when there is no table with numbers to add.</summary>
     /// <param name="files">Files that were read to their end, with their words.</param>
@@ -54,6 +54,12 @@ internal static partial class Sums
                     if (sums.Count > 0) all.Add($"{who}, {what}: {Say(sums.Sum(s => s.Sum))}");
                     if (sums.Count > 1) foreach (var (c, sum, _) in sums.Take(14)) all.Add($"{Place(c.Of, name)}, {string.Join(" and ", picked.Select(p => $"\"{p.Label}\""))}, {what}: {Say(sum)}");
                     if (!Everyone().IsMatch(asked)) continue;
+                }
+                // "How much did Perdana pay us?" The list holds an invoice of theirs that is still open, and the small model counted it as paid.
+                if (Settled(list, asked, what, name) is { Count: > 0 } settled)
+                {
+                    all.AddRange(settled);
+                    if (settled.Any(s => s.StartsWith(Theirs, StringComparison.Ordinal))) continue;
                 }
                 foreach (var c in list.Take(14)) all.Add($"{Place(c.Of, name)}, {what}: all {c.Cells.Count} rows together are {Say(c.Sum)}");
                 if (list.Count > 1)
@@ -240,17 +246,58 @@ internal static partial class Sums
     /// <summary>The columns in which only numbers stand that can be added: no dates, years, telephone numbers or running numbers. A row that is itself a total is left out.</summary>
     private static IEnumerable<Column> Numbers(Sheet s)
     {
+        // The one column that says whether it is paid, when every row of it says so.
+        var state = Enumerable.Range(0, s.Head.Count).Where(c => StateName().IsMatch(s.Head[c]) && s.Rows.All(r => c >= r.Count || r.Any(x => TotalRow().IsMatch(x)) || r[c].Length == 0 || IsPaid(r[c]) is not null) && s.Rows.Count(r => c < r.Count && r[c].Length > 0) * 2 >= s.Rows.Count).ToList() is [var one] ? one : -1;
         for (var i = 0; i < s.Rows.Max(r => r.Count); i++)
         {
             var name = i < s.Head.Count ? s.Head[i] : "";
             if (NoSum().IsMatch(name)) continue;
-            var cells = s.Rows.Where(r => i < r.Count && r[i].Length > 0 && !r.Any(c => TotalRow().IsMatch(c))).Select(r => (Amount: Number(r[i]), Row: string.Join(" | ", r.Where((_, n) => n != i)))).ToList();
+            var cells = s.Rows.Where(r => i < r.Count && r[i].Length > 0 && !r.Any(c => TotalRow().IsMatch(c))).Select(r => (Amount: Number(r[i]), Row: string.Join(" | ", r.Where((_, n) => n != i)), Paid: state < 0 || state >= r.Count ? null : IsPaid(r[state]))).ToList();
             if (cells.Count == 0 || cells.Any(c => c.Amount is null)) continue;
             // 1, 2, 3 are numbers of rows.
             if (cells.Count > 1 && cells.Select((c, n) => c.Amount == cells[0].Amount + n).All(x => x)) continue;
-            yield return new Column(s, name, [.. cells.Select(c => (c.Amount!.Value, c.Row))]);
+            yield return new Column(s, name, [.. cells.Select(c => (c.Amount!.Value, c.Row, c.Paid))]);
         }
     }
+
+    private static bool? IsPaid(string cell) => cell.Trim() is "" ? false : NotPaid().IsMatch(cell) ? false : Paid().IsMatch(cell) ? true : null;
+    [GeneratedRegex(@"^\s*(?:paid|paid\?|settled|received|status|payment|payment status|dibayar|bayaran|status bayaran|lunas|jelas)\s*\??\s*$", How)] private static partial Regex StateName();
+    [GeneratedRegex(@"^\s*(?:no|n|x|✗|✘|unpaid|not (?:yet )?paid|open|pending|due|overdue|outstanding|belum(?: (?:di)?bayar| lunas| jelas)?|tidak|tertunggak|இல்லை)\s*$", How)] private static partial Regex NotPaid();
+    [GeneratedRegex(@"^\s*(?:yes|y|✓|✔|paid(?: on .+)?|settled|received|done|closed|ya|sudah(?: (?:di)?bayar)?|telah dibayar|dibayar|lunas|jelas|ஆம்)\s*$", How)] private static partial Regex Paid();
+
+    /// <summary>What is paid and what is not, for what he names and in the year that he names. When it is clear which of the two he means, only that one, with its rows.</summary>
+    private static List<string> Settled(List<Column> list, string asked, string what, string file)
+    {
+        var rows = list.SelectMany(c => c.Cells.Select(x => (Sheet: c.Of.Name, x.Amount, x.Row, x.Paid))).ToList();
+        if (rows.Count == 0 || rows.Any(r => r.Paid is null)) return [];
+        var some = rows;
+        // "So far" is not the Greenfield Farm.
+        var things = Things(list, asked).Where(t => !Open_().IsMatch(t) && !Paid_().IsMatch(t) && rows.Any(r => Glossary.Whole(t, r.Row) || t.EndsWith('s') && Glossary.Whole(t[..^1], r.Row))).Take(3).ToList();
+        if (things.Count > 0) some = [.. some.Where(r => things.All(t => Has(r.Row, t)))];
+        if (list.Any(c => Named(c.Of.Name, asked))) some = [.. some.Where(r => Named(r.Sheet, asked))];
+        // "This year", "in 2025": by the first date of the row.
+        static DateOnly? Day(string row) => FactReader.Of(row).FirstOrDefault(f => f.Whole is not null)?.Whole;
+        var years = some.Select(r => Day(r.Row)?.Year).Distinct().ToList();
+        if (Year().Match(asked) is { Success: true } y && years.Count > 1) some = [.. some.Where(r => Day(r.Row)?.Year == int.Parse(y.Value, CultureInfo.InvariantCulture))];
+        else if (ThisYear().IsMatch(asked) && years.Count > 1) return [];
+        if (some.Count == 0) return [];
+        var of = things.Count > 0 ? $"for {string.Join(" and ", things.Select(t => $"\"{t}\""))} " : "";
+        var (open, paid) = (Open_().IsMatch(asked), Paid_().IsMatch(Open_().Replace(asked, " ")));
+        // A month that no sheet is named after, a day, a name that stands nowhere: then it is not wholly clear, and both are given.
+        var sure = open != paid && OfMoney().IsMatch(asked) && !Other().IsMatch(asked) && !Word().Matches(asked).Any(w => Watch.Month(w.Value) is not null && !list.Any(c => Named(c.Of.Name, asked)));
+        string One(bool wanted)
+        {
+            var mine = some.Where(r => r.Paid == wanted).ToList();
+            return $"{of}{(wanted ? "paid" : "not paid yet")}, {what}: {(mine.Count == 0 ? "nothing, 0" : string.Join(" + ", mine.Take(30).Select(r => Say(r.Amount))) + " = " + Say(mine.Sum(r => r.Amount)))}";
+        }
+        if (sure && some.Any(r => r.Paid == paid)) return [Theirs + One(paid)];
+        return [$"{file}, {One(true)}", $"{file}, {One(false)}"];
+    }
+    [GeneratedRegex(@"\b(?:open|unpaid|outstanding|owe[sd]?|owing|overdue|(?:not|n['’]t|never)\s+(?:yet\s+)?(?:been\s+)?(?:pay|paid|settled)|(?:still|yet)\s+(?:to\s+(?:be\s+)?pa(?:y|id)|ha(?:s|ve)\s+to\s+pay)|to\s+be\s+paid|hutang|berhutang|belum\s+(?:lagi\s+)?(?:di)?bayar|tertunggak)\b|கடன்|நிலுவை", How)] private static partial Regex Open_();
+    [GeneratedRegex(@"\b(?:paid|(?:did|has|have)\b[^.?!\n]{0,40}\bpay|settled|received|sudah\s+(?:di)?bayar|telah\s+(?:di)?bayar|dah\s+bayar)\b", How)] private static partial Regex Paid_();
+    [GeneratedRegex(@"\b(?:how much|total|sum|amount|altogether|jumlah|berapa(?!\s+(?:banyak\s+)?(?:bil|invois|orang|kali|hari)))\b|எவ்வளவு|மொத்த", How)] private static partial Regex OfMoney();
+    [GeneratedRegex(@"(?<!\d)20[1-4]\d(?!\d)")] private static partial Regex Year();
+    [GeneratedRegex(@"\b(?:last|this|next)\s+year\b|\btahun\s+(?:ini|lepas)\b", How)] private static partial Regex ThisYear();
 
     internal static decimal? Number(string cell)
     {

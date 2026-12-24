@@ -27,7 +27,7 @@ public sealed record AlertView([property: JsonPropertyName("key")] string Key, [
 /// </summary>
 public sealed class Alerts(AppPaths paths, PhoneStore phones, GatewayConfig config, TimeProvider time, ILogger<Alerts> logger, HttpMessageHandler? wire = null) : IDisposable
 {
-    public const string Waits = "Something waits for your yes.", Ready = "Your answer is ready.", Test = "Alerts work.", Notice = "There is a notice about your PC. Look at the page PC.";
+    public const string Off = "Alerts are off.", Waits = "Something waits for your yes.", Ready = "Your answer is ready.", Test = "Alerts work.", Notice = "There is a notice about your PC. Look at the page PC.";
     private readonly HttpClient _http = new(wire ?? new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(8) };
     private readonly Lock _gate = new();
 
@@ -72,22 +72,24 @@ public sealed class Alerts(AppPaths paths, PhoneStore phones, GatewayConfig conf
     public void TurnOff() { lock (_gate) { var r = Read(); Write(r with { Endpoint = null, P256dh = null, Auth = null, Phone = null }); } }
 
     /// <summary>Returns null when the push service took it, else the reason. It never disturbs the work that it tells about.</summary>
-    public async Task<string?> SendAsync(string text, CancellationToken stop)
+    /// <param name="tag">Names one of several alerts that shall stand side by side. Without it, a new one takes the place of the last.</param>
+    /// <param name="life">How long the push service keeps it for a phone that is off.</param>
+    public async Task<string?> SendAsync(string text, CancellationToken stop, string? tag = null, TimeSpan? life = null)
     {
         PushRecord r;
         lock (_gate) r = Read();
-        if (r is not { Endpoint: { } endpoint, P256dh: { } p256dh, Auth: { } auth }) return "Alerts are off.";
+        if (r is not { Endpoint: { } endpoint, P256dh: { } p256dh, Auth: { } auth }) return Off;
         // An address left behind by a phone that was removed is not used any more.
-        if (r.Phone != PhoneId() || !Known(endpoint)) { TurnOff(); return "Alerts are off."; }
+        if (r.Phone != PhoneId() || !Known(endpoint)) { TurnOff(); return Off; }
         try
         {
-            using var m = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = new ByteArrayContent(Seal(Encoding.UTF8.GetBytes(text), Base64Url.DecodeFromChars(p256dh), Base64Url.DecodeFromChars(auth), null, null)) };
+            using var m = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = new ByteArrayContent(Seal(Encoding.UTF8.GetBytes(tag is null ? text : new System.Text.Json.Nodes.JsonObject { ["text"] = text, ["tag"] = tag }.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping })), Base64Url.DecodeFromChars(p256dh), Base64Url.DecodeFromChars(auth), null, null)) };
             m.Content.Headers.Add("Content-Encoding", "aes128gcm");
             m.Content.Headers.ContentType = new("application/octet-stream");
             m.Headers.TryAddWithoutValidation("Authorization", Sign(r.PrivateKey, new Uri(endpoint).GetLeftPart(UriPartial.Authority)));
-            m.Headers.TryAddWithoutValidation("TTL", "600");
+            m.Headers.TryAddWithoutValidation("TTL", ((int)(life ?? TimeSpan.FromMinutes(10)).TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture));
             m.Headers.TryAddWithoutValidation("Urgency", "high");
-            m.Headers.TryAddWithoutValidation("Topic", "pcremote");
+            m.Headers.TryAddWithoutValidation("Topic", tag ?? "pcremote");
             using var reply = await _http.SendAsync(m, stop);
             if (reply.IsSuccessStatusCode) return null;
             if (reply.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone) { TurnOff(); return "The phone does not take alerts any more. Turn them on again in the app."; }

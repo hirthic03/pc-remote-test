@@ -1,3 +1,4 @@
+import { MailAccounts, Reminders } from './Desk';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, sayWhy, type BrainPart, type BrainView, type ThinkView, type AlertState, type LogReply, type PcStatus, type Recipe, type Step } from './api';
 import { PcHere, usePc } from './pc';
@@ -227,10 +228,12 @@ function Home({ fail, onSignedOut, onClosed, onChat }: InsideProps & { onChat: (
       )}
       {status?.notices.map((n) => <div key={n} className="alarm" role="note"><p>{n}</p></div>)}
       <Buttons fail={fail} onChat={onChat} />
+      <Reminders fail={fail} />
       {status && <Status s={status} old={problem !== null} />}
       <Brains fail={fail} />
       <AskSwitch fail={fail} />
       <AlertSwitch fail={fail} />
+      <MailAccounts fail={fail} />
       <PcList />
       <MoveButton />
       <ThisPhone />
@@ -389,7 +392,7 @@ function AlertSwitch({ fail }: { fail: (e: unknown) => boolean }) {
   useEffect(() => { pc.alertState().then(setState).catch((e: unknown) => { if (!fail(e)) setState('none'); }); }, [pc, fail]);
   if (!state) return null;
   const words: Record<AlertState, string> = {
-    on: 'On. The phone is told when something waits for your yes or an answer is ready. The alert never says what it is about.',
+    on: 'On. The phone is told when something waits for your yes or an answer is ready, and when a reminder is due. Only a reminder shows its own words.',
     off: 'Off. The phone can tell you when something waits for your yes, also when the app is closed.',
     blocked: 'Not allowed. Allow notifications for this app in the settings of your phone.',
     home: 'Add this app to your Home Screen first and open it from there. Apple allows alerts only for apps there.',

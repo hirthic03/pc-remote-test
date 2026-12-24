@@ -1,6 +1,6 @@
 // Keeps the app's own shell, so that it can open and explain itself when the PC is off or the door is closed.
 // Answers from the PC (everything under /api/) are never kept.
-const SHELL = 'shell-1';
+const SHELL = 'shell-2';
 self.addEventListener('install', (e) => {
   self.skipWaiting();
   // The first visit already stores everything, so that a closed door right after the setup is explained too.
@@ -50,9 +50,11 @@ self.addEventListener('fetch', (e) => {
 // A helper with an address like /at/laptop.tail1234.ts.net/ belongs to another PC of the owner, and its alerts name that PC.
 const pc = /\/at\/([a-z0-9.-]+)\/$/.exec(self.registration.scope)?.[1] ?? null;
 self.addEventListener('push', (e) => {
-  let text = 'Something waits for you.';
+  let text = 'Something waits for you.', tag = '';
   try { text = e.data?.text() || text; } catch { /* Then the general words. */ }
-  e.waitUntil(self.registration.showNotification(pc ? `PC Remote, ${pc.split('.')[0]}` : 'PC Remote', { body: text, tag: `pc-remote${pc ?? ''}`, renotify: true, icon: '/icon-192.png', badge: '/icon-192.png' }));
+  // A reminder comes with a name of its own, so that two of them stand side by side.
+  try { const own = JSON.parse(text); if (typeof own?.text === 'string') { text = own.text; tag = `-${String(own.tag).slice(0, 60)}`; } } catch { /* Plain words. */ }
+  e.waitUntil(self.registration.showNotification(pc ? `PC Remote, ${pc.split('.')[0]}` : 'PC Remote', { body: text, tag: `pc-remote${pc ?? ''}${tag}`, renotify: true, icon: '/icon-192.png', badge: '/icon-192.png' }));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();

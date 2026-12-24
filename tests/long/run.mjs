@@ -52,16 +52,17 @@ async function ping(limit = Number(process.env.LIMIT ?? 200_000)) {
 }
 /** What the big model does behind the chat. It must come to an end after every blow: with an answer, or with a line that says why not. */
 const thoughts = { asked: 0, answered: 0, told: 0 };
-const ends = () => s.page.locator('.thread article').allInnerTexts().then((all) => all.filter((x) => /DeepSeek/.test(x)).length);
+// The chat shows its last 400 lines, so an old answer leaves at the top while a new one comes below. Only what stands below this very question counts.
+const ends = (k) => s.page.locator('.thread article').allInnerTexts().then((all) => { const at = all.findLastIndex((x) => x.trim() === `ping: should I take offer ${k}?`); return at >= 0 && all.slice(at).some((x) => /DeepSeek/.test(x)); });
 async function think(blow, called = '') {
-  await ready(); const p = s.page, before = await ends(), had = s.deep.asked.length;
+  await ready(); const p = s.page, had = s.deep.asked.length;
   // The clock runs fast here, so the word about the worker is made fresh first.
   s.card('free'); await sleep(100);
-  await p.getByLabel('Message').fill(`ping: should I take offer ${++steps}?`); await p.getByRole('button', { name: 'Send', exact: true }).tap();
+  const k = ++steps; await p.getByLabel('Message').fill(`ping: should I take offer ${k}?`); await p.getByRole('button', { name: 'Send', exact: true }).tap();
   for (let i = 0; i < 300 && s.deep.asked.length === had; i++) await sleep(100);
   if (s.deep.asked.length === had) throw new Error(`The big model was never asked: ${(await p.locator('body').innerText()).slice(-500)}`);
   thoughts.asked++; await sleep(chance(2500)); if (blow) await blow();
-  for (let i = 0; i < 240; i++) { await ready(); if (await ends() > before && !(await p.getByRole('complementary').count())) break; if (i === 239) throw new Error(`The thought never ended after "${called}", ${JSON.stringify(readFileSync(join(s.root, 'private/log/log.jsonl'), 'utf8').trim().split('\n').filter((l) => /think|start|end/i.test(l)).slice(-8))}, noted ${existsSync(join(s.root, 'private/think.json')) ? readFileSync(join(s.root, 'private/think.json'), 'utf8') : 'nothing'}: ${(await p.locator('body').innerText()).slice(-700)}`); await sleep(500); }
+  for (let i = 0; i < 240; i++) { await ready(); if (await ends(k) && !(await p.getByRole('complementary').count())) break; if (i === 239) throw new Error(`The thought never ended after "${called}", ${JSON.stringify(readFileSync(join(s.root, 'private/log/log.jsonl'), 'utf8').trim().split('\n').filter((l) => /think|start|end/i.test(l)).slice(-8))}, noted ${existsSync(join(s.root, 'private/think.json')) ? readFileSync(join(s.root, 'private/think.json'), 'utf8') : 'nothing'}: ${(await p.locator('body').innerText()).slice(-700)}`); await sleep(500); }
   if (/thought about it for/.test((await p.locator('.thread article').allInnerTexts()).filter((x) => /DeepSeek/.test(x)).at(-1))) thoughts.answered++; else thoughts.told++;
 }
 /** A file is either whole or not there. */

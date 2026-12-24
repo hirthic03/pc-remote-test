@@ -23,6 +23,15 @@ internal static partial class Terms
                 if (n is 0 or > 3700 || End(start, n, m.Groups["u"].Value) is not { } end) continue;
                 all.Add($"{n} {Unit(m.Groups["u"].Value)}{(n == 1 ? "" : "s")} from {start.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)} end on {end.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)} ({from})");
             }
+        // "The agreement starts on 1 March 2026 and runs for 12 months": the first day counts with it, so the last one is 28 February 2027.
+        foreach (var (from, text) in read)
+            foreach (Match m in Runs().Matches(text))
+            {
+                if (FactReader.Of(m.Groups["rest"].Value).Where(f => f.Whole is not null).ToList() is not [{ Whole: { } start }]) continue;
+                var n = int.Parse(m.Groups["n"].Value, CultureInfo.InvariantCulture);
+                if (n is 0 or > 3700 || End(start, n, m.Groups["u"].Value)?.AddDays(-1) is not { } end) continue;
+                all.Add($"{n} {Unit(m.Groups["u"].Value)}{(n == 1 ? "" : "s")} from {start.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)} on end on {end.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)} ({from})");
+            }
         return [.. all.Distinct().Take(6)];
     }
 
@@ -98,6 +107,7 @@ internal static partial class Terms
     private const string Time = @"(?<![\d.,])(?<n>\d{1,4})\)?\s*(?:calendar\s+)?(?<u>days?|weeks?|months?|years?|hari|minggu|bulan|tahun)\b";
     [GeneratedRegex(Time + @"\s+(?:(?:starting|counted|beginning|bermula|dikira)\s+)?(?:from|after|since|as\s+(?:of|from)|starting|dari|daripada|selepas|bermula|mulai)\s+(?<rest>[^\n]{4,40})", How)] private static partial Regex Span();
     [GeneratedRegex(@"\b(?:from|since|starting|as of|dated|dari|mulai|bermula)\s+(?<rest>[^\n]{6,24}?)\s*,?\s+(?<for>for|selama)\s+(?:a\s+(?:period|term)\s+of\s+|tempoh\s+)?" + Time, How)] private static partial Regex Later();
+    [GeneratedRegex(@"\b(?:starts?|started|begins?|began|commenc\w+|effective|runs?|bermula|mula|berkuat ?kuasa)\s+(?:on\s+|from\s+|pada\s+|dari\s+)?(?<rest>[^\n.;]{6,24}?)\s*,?\s+(?:and|dan)?\s*(?:it\s+)?(?:will\s+|shall\s+)?(?:run|last|continue|stand|hold|remain|is|be|berjalan|berlangsung|sah|adalah)\w*\s+(?:valid\s+|in\s+force\s+|in\s+effect\s+)?(?:for|selama|untuk)\s+(?:a\s+(?:period|term)\s+of\s+|tempoh\s+)?" + Time, How)] private static partial Regex Runs();
     [GeneratedRegex(@"^(?<n>\d+) \w+ from .+? end on (?<end>\d+ \w+ \d{4})", RegexOptions.CultureInvariant)] private static partial Regex Counted();
     [GeneratedRegex(@"\b(?:valid\w*|validity|until|till|expir\w*|ends?|ending|deadline|due|longer|longest|shorter|shortest|sooner|earlier|later|last day|dates?|when|sah|tamat|luput|bila|tarikh|hingga|sehingga|tempoh)\b|எப்போது|வரை|தேதி|முடிய", How)] private static partial Regex Until();
 }

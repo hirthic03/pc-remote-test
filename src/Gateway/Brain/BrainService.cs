@@ -14,9 +14,12 @@ public sealed class BrainService(AppPaths paths, IMachine machine, TimeProvider 
     /// <summary>When the owner frees the card he has a use for it, so the next question must not take it again.</summary>
     public static readonly TimeSpan HandsOff = TimeSpan.FromHours(2);
     private ModelServer? _small, _main;
+    private Ears? _ears;
     private ModelSettings? _mainSettings;
     private string? _why;
     private DateTimeOffset _handsOffUntil, _lentUntil;
+
+    private const string NoEars = "The speech model is not on this PC yet. Start the installer again to get it. Until then, use the microphone on the keyboard of your phone.";
 
     /// <summary>Accounts that may ask. On Windows: the gateway's own account.</summary>
     public IReadOnlyList<string> MayConnect { get; init; } = [ServiceSid.Of(GatewayHost.ServiceName)];
@@ -26,6 +29,7 @@ public sealed class BrainService(AppPaths paths, IMachine machine, TimeProvider 
         var settings = Load();
         _small = settings?.Small is { } s ? new ModelServer(s, paths.BrainLog, time, logger) : null;
         _mainSettings = settings?.Main;
+        _ears = settings?.Ears is { } e_ ? new Ears(e_, time, logger) : null;
         _main = _mainSettings is { } m ? new ModelServer(m, paths.BrainLog, time, logger) : null;
         try
         {
@@ -39,7 +43,7 @@ public sealed class BrainService(AppPaths paths, IMachine machine, TimeProvider 
             await serve;
         }
         catch (OperationCanceledException) { /* The service ends. */ }
-        finally { _small?.Dispose(); _main?.Dispose(); }
+        finally { _small?.Dispose(); _main?.Dispose(); _ears?.Dispose(); }
     }
 
     private BrainSettings? Load()
@@ -61,6 +65,7 @@ public sealed class BrainService(AppPaths paths, IMachine machine, TimeProvider 
             else if (now - _main.LastNeeded > IdleLimit) _main.Stop();
         }
         if (_small is { State: BrainState.Ready } && now - _small.LastNeeded > IdleLimit) _small.Stop();
+        _ears?.Tick();
         await Task.CompletedTask;
     }
 
@@ -82,6 +87,13 @@ public sealed class BrainService(AppPaths paths, IMachine machine, TimeProvider 
         switch (verb)
         {
             case "status": break;
+            case "ears-wake":
+                if (_ears is null) throw new PipeException(NoEars);
+                await _ears.WakeAsync(stop);
+                return new JsonObject { ["awake"] = true };
+            case "hear":
+                if (_ears is null) throw new PipeException(NoEars);
+                return await _ears.HearAsync(Convert.FromBase64String(body["pcm"]!.GetValue<string>()), body["language"]!.GetValue<string>(), body["names"]?.GetValue<string>() ?? "", stop);
             case "need":
                 // The main brain when the card is free. The small one answers until it is ready, and whenever it may not run.
                 if (_main is not null && _main.State is BrainState.Starting or BrainState.Ready) _main.Need();
@@ -100,7 +112,7 @@ public sealed class BrainService(AppPaths paths, IMachine machine, TimeProvider 
                 break;
             default: throw new PipeException("The model server does not know that.");
         }
-        return new JsonObject { ["small"] = Show(_small), ["main"] = Show(_main), ["why"] = _why };
+        return new JsonObject { ["small"] = Show(_small), ["main"] = Show(_main), ["why"] = _why, ["ears"] = _ears is null ? null : new JsonObject { ["awake"] = _ears.Awake, ["there"] = _ears.There, ["problem"] = _ears.Problem } };
     }
 
     private static JsonObject? Show(ModelServer? m) => m is null ? null : new JsonObject

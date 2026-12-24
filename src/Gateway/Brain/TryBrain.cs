@@ -31,5 +31,36 @@ internal static class TryBrain
         return right ? 0 : 6;
     }
 
+    /// <summary>Lets the ears listen to a sentence that Windows itself has spoken into a file, and measures how long they take.</summary>
+    /// <param name="word">A word that has to be heard.</param>
+    public static async Task<int> EarsAsync(AppPaths paths, string wav, string word)
+    {
+        var all = JsonSerializer.Deserialize(await File.ReadAllBytesAsync(paths.BrainSettings), GatewayJson.Default.BrainSettings);
+        if (all?.Ears is not { } settings) { Console.WriteLine("The ears are not set up."); return 3; }
+        using var ears = new Ears(settings, TimeProvider.System, NullLogger.Instance);
+        try
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            await ears.WakeAsync(default);
+            var woke = watch.Elapsed.TotalSeconds;
+            watch.Restart();
+            var said = (await ears.HearAsync(Pcm(await File.ReadAllBytesAsync(wav)), "auto", "", default))["text"]?.GetValue<string>() ?? "";
+            var right = said.Contains(word, StringComparison.OrdinalIgnoreCase);
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"The PC {(right ? "understood a spoken sentence" : "misheard a spoken sentence")}: \"{said}\". It woke up in {woke:F1} s and wrote it down in {watch.Elapsed.TotalSeconds:F1} s."));
+            return right ? 0 : 6;
+        }
+        catch (PipeException e) { Console.WriteLine($"The ears do not work. {e.Message}"); return 5; }
+    }
+    private static byte[] Pcm(byte[] wav)
+    {
+        for (var at = 12; at + 8 <= wav.Length;)
+        {
+            var n = BitConverter.ToInt32(wav, at + 4);
+            if (Encoding.ASCII.GetString(wav, at, 4) == "data") return wav[(at + 8)..Math.Min(wav.Length, at + 8 + (n & ~1))];
+            at += 8 + n + (n & 1);
+        }
+        return [];
+    }
+
     private static ModelAsk Sum(string question, int tokens) => new(Prompt.System("Answer shortly."), new StringBuilder().User(question).Answer(), null, tokens, 0);
 }

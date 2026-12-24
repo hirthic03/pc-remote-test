@@ -30,7 +30,10 @@ export interface ThinkView { model: string | null; awake: boolean; own: boolean;
 export interface ChatLine { n: number; who: 'you' | 'ai' | 'did'; text: string; at: string; brain: string | null; undo: boolean; save: boolean; picture: string | null; give?: string | null; proof?: Proof | null }
 export interface Recipe { id: string; name: string; says: string }
 export interface Sign { challenge: string; rpId: string; credential: string; seconds: number }
-export interface Ask { id: string; lines: string[]; why: string; doubt?: string[]; until: string; plan: string | null; sign: Sign | null; all?: boolean }
+export interface Ask { id: string; lines: string[]; why: string; doubt?: string[]; until: string; plan: string | null; sign: Sign | null; all?: boolean; draft?: MailDraft | null }
+export interface MailDraft { from: string; accounts: string[]; to: string; cc: string; subject: string; text: string; files: { name: string; size: string }[] }
+export interface MailAccount { address: string; name: string; host: string }
+export interface Reminder { id: string; text: string; say: string; often: string | null; due: boolean; why: string | null }
 export interface TurnEvent { n: number; chat: string; kind: 'text' | 'clear' | 'state' | 'brain' | 'step' | 'ask' | 'answered' | 'tasks' | 'watch' | 'done' | 'failed'; text: string; data: unknown }
 export interface BrainPart { name: string; state: 'Off' | 'Starting' | 'Ready' | 'Broken'; problem: string | null }
 export interface BrainView { small: BrainPart | null; main: BrainPart | null; why: string | null }
@@ -124,6 +127,28 @@ export function connect(base: string) {
   const deleteChat = (id: string) => call(`chats/${id}/delete`, {});
   const say = async (id: string, text: string) => ((await call(`chats/${id}/say`, { text })) as { follow: number }).follow;
   const answerAsk = (id: string, yes: boolean, proof?: unknown, all = false) => call(`approvals/${id}`, { yes, ...(proof ? { proof } : {}), ...(all ? { all } : {}) });
+  /** With what he changed on the card. Sending may take a while, but his tap itself is answered at once. */
+  const answerMail = (id: string, yes: boolean, draft: unknown, say?: string) => call(`approvals/${id}`, { yes, draft, ...(say ? { say } : {}) });
+  const listReminders = async () => (await call('reminders')) as Reminder[];
+  const addReminder = (text: string, at: string, every: string) => call('reminders', { text, at, ...(every ? { every } : {}) });
+  const tickReminder = (id: string) => call(`reminders/${id}/done`, {});
+  const deleteReminder = (id: string) => call(`reminders/${id}/delete`, {});
+  const listMail = async () => (await call('mail')) as MailAccount[];
+  // The PC signs in at the mail server first, and may try two of them.
+  const addMail = (m: { kind: string; address: string; name: string; password: string; place: string; host: string }) => call('mail', { ...m, address: m.address.trim() }, 130_000);
+  const removeMail = (address: string) => call('mail/remove', { address });
+  const earsWake = () => call('ears/wake', {}, 70_000);
+  /** One piece of speech, and what the PC heard in it. */
+  const hear = async (pcm: Int16Array, language: string): Promise<{ text: string; language: string | null; sure: number }> => {
+    let reply: Response;
+    try { reply = await fetch(`${base}/api/ears/${language}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: pcm.buffer as ArrayBuffer, credentials: base ? 'include' : 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(200_000) }); }
+    catch { throw new ApiError('away', 'The PC cannot be reached.'); }
+    if (reply.status === 401) throw new ApiError('sign-in', 'Sign in again.');
+    const data = await reply.json().catch(() => null) as { text?: string; language?: string | null; sure?: number; message?: string } | null;
+    if (reply.ok && typeof data?.text === 'string') return { text: data.text, language: data.language ?? null, sure: data.sure ?? 0 };
+    if (data?.message) throw new ApiError('said', data.message);
+    throw new ApiError('away', 'The PC cannot be reached.');
+  };
   /** The address of a download, whole: it may lie on another PC than the app. */
   const whole = <T,>(d: T): T => { const o = d as { url?: string } | null; if (o?.url?.startsWith('/')) o.url = base + o.url; return d; };
   const takeGiven = async (chat: string, n: number) => whole((await call(`chats/${chat}/give/${n}`, {})) as Fetched);
@@ -290,6 +315,6 @@ export function connect(base: string) {
     if (!a.sign || !(await meaningOf(a)).honest) throw new ApiError('said', 'The words on the screen are not what would be signed. Nothing was signed.');
     await call(to, { plan: a.plan, proof: await prove(a.sign.challenge, a.sign.rpId, [a.sign.credential], a.sign.seconds * 1000) });
   }
-  return { base, call, newKey, picture, signPlan, getState, getStatus, getLog, listChats, newChat, openChat, deleteChat, say, answerAsk, takeGiven, undo, getAskFirst, setAskFirst, listRecipes, saveRecipe, deleteRecipe, pressRecipe, getThink, thinkHarder, stopThink, setThinkAuto, stopTurn, wakeBrain, getBrain, leaveCard, follow, signOut, closeDoor, alertState, alertsOn, alertsOff, alertsForget, addThisPhone, signIn, signAsk, liveState, livePlan, liveStart, liveStop, liveAttention, fileAsk, putFile };
+  return { base, call, newKey, picture, signPlan, getState, getStatus, getLog, listChats, newChat, openChat, deleteChat, say, answerAsk, answerMail, listReminders, addReminder, tickReminder, deleteReminder, listMail, addMail, removeMail, earsWake, hear, takeGiven, undo, getAskFirst, setAskFirst, listRecipes, saveRecipe, deleteRecipe, pressRecipe, getThink, thinkHarder, stopThink, setThinkAuto, stopTurn, wakeBrain, getBrain, leaveCard, follow, signOut, closeDoor, alertState, alertsOn, alertsOff, alertsForget, addThisPhone, signIn, signAsk, liveState, livePlan, liveStart, liveStop, liveAttention, fileAsk, putFile };
 }
 export type Pc = ReturnType<typeof connect>;

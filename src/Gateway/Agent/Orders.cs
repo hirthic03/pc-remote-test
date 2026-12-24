@@ -20,6 +20,8 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
     public static Orders Of(string message)
     {
         var text = message.ReplaceLineEndings("\n").Trim();
+        // "Send this to azlan@perdana.my:" and the letter below it. Whatever stands in the letter is nothing to do here.
+        if (MailOrder.HoldsText(text)) return new Orders([new Order(1, text)], []);
         var parts = new List<(string Text, bool Listed)>();
         var limits = new List<string>();
         // "Tell me:" with a list below it: every line of the list is one thing to tell.
@@ -55,13 +57,17 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
                     (first, head) = (false, null);
                     continue;
                 }
-                if (Forbids(sentence)) { limits.Add(sentence); first = false; continue; }
+                // "Email Azlan. Tell him that we come at three. Don't mention the price.": all of it is about the mail.
+                if (parts.Count > 0 && (Mails(parts[^1].Text) && (MailOrder.GoesOn(sentence) || NotInMail().IsMatch(sentence)))) { Attach(parts, sentence); first = false; continue; }
+                if (Forbids(sentence) && ReminderOrder.Split(sentence) is null) { limits.Add(sentence); first = false; continue; }
                 // "Copies, not the originals." says how, and belongs to what he said before.
                 // "Write a letter to Maju. Save it as maju.docx." is one thing.
                 if (parts.Count > 0 && SavesIt().IsMatch(sentence) && (Wishes.Of(parts[^1].Text) & Wish.Write) != 0 && !Watch.Names(parts[^1].Text).Any(Path.HasExtension)) { Attach(parts, sentence); first = false; continue; }
                 if (parts.Count > 0 && Manner().IsMatch(sentence)) { Attach(parts, sentence); first = false; continue; }
                 // "Clean up:" with a list below it says nothing to do. The list says it.
                 if (!block.Listed && TidyHead().IsMatch(sentence)) { first = false; continue; }
+                // "Email Azlan:" with a list below it: one mail that says all of it, and not one mail for each line.
+                if (block.Listed && head is { } letter && Mails(letter.Text) && (first || !Asks(sentence))) { Attach(parts, "- " + sentence, "\n"); first = false; continue; }
                 foreach (var one in Pieces(sentence))
                 {
                     var piece = one;
@@ -92,6 +98,8 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
         // Words before the first order, such as "Hi, please do these:", belong to nobody. They are kept with the first one only when they say something.
         var all = parts.Select(p => p.Text.Trim()).Where(p => p.Any(char.IsLetterOrDigit)).ToList();
         if (all.Count == 0) all = [gone ?? text];
+        // "Email Azlan: 1. the total 2. when the boat comes. Remind me tomorrow to call." The list belongs to the mail, and the reminder is his own.
+        all = [.. all.SelectMany(p => Mails(p) && ThenRemind().Match(p) is { Success: true } cut ? [p[..cut.Index].TrimEnd() + ".", p[(cut.Index + cut.Length)..]] : (string[])[p])];
         var over = all.Count > Most;
         return new Orders([.. all.Take(Most).Select((t, i) => new Order(i + 1, t))], limits, over, context);
     }
@@ -101,6 +109,10 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
     private static bool Begin2(string piece) => StartsWithVerb(piece) || Question().IsMatch(piece);
     [GeneratedRegex(@"^\s*(?:(?:please|a|some|quick)\s+)*(?:clean(?:ing)?[\s-]?up|tidy(?:ing)?(?:[\s-]up)?|house ?keeping|kemas(?:kan)?|pembersihan)(?:\s+(?:time|list|please|today|for today))?\s*:\s*$", How)] private static partial Regex TidyHead();
     [GeneratedRegex(@"^\s*(?!(?:how|what|is|are|when)\b)[^\n]{3,}?\s(?:into|to|onto|ke(?:\s+dalam)?)\s+(?:(?:a|the|my|another|one)\s+)?(?:new\s+)?(?:folder|desktop|documents|downloads|pictures|music|videos|archive|[""“])", How)] private static partial Regex ThingToPlace();
+
+    [GeneratedRegex(@"(?:[.!?]\s+|\n\s*)(?=(?:(?:then|and|also|please)[\s,]+)*(?:remind\s+me|set\s+a\s+reminder|ingatkan\s+saya)\b)", How)] private static partial Regex ThenRemind();
+    private static bool Mails(string part) => Sentences(part).FirstOrDefault() is { } first && MailOrder.Is(first);
+    [GeneratedRegex(@"^\s*(?:(?:and|but|please|tapi|dan)[\s,]+)*(?:do\s+not|don['’]?t|dont|never|jangan)\s+(?:mention|tell|say|write|include|promise|name|sign|use|attach|ask|sound|be|sebut|beritahu|tulis|janji)\b", How)] private static partial Regex NotInMail();
 
     private static void Attach(List<(string Text, bool Listed)> parts, string more, string glue = " ")
     {
@@ -165,7 +177,7 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
     }
 
     /// <summary>Does it ask for something at all?</summary>
-    private static bool Asks(string s) => s.Contains('?', StringComparison.Ordinal) || Wishes.Of(s) != Wish.None || Question().IsMatch(s);
+    private static bool Asks(string s) => s.Contains('?', StringComparison.Ordinal) || Wishes.Of(s) != Wish.None || Question().IsMatch(s) || MailOrder.Is(s) || ReminderOrder.Split(s) is not null;
 
     /// <summary>"Leave all the others alone": only what he named, and nothing more.</summary>
     [GeneratedRegex(@"^(?:(?:and|but|please|just|tapi)\s+)*(?:(?:leave|keep)\s+(?:all\s+)?(?:of\s+)?(?:(?:the|my|any)\s+)?(?:others?|rest|other\s+\p{L}+|everything else|anything else)\s*(?:alone|as\s+(?:they|it)\s+(?:are|is)|untouched|there|where\s+(?:they|it)\s+(?:are|is))?|(?:and\s+)?nothing (?:else|more)|only (?:that|these|those|this)|(?:do not|don['’]?t|dont|never|jangan)\s+(?:touch|change|move|delete|remove|open|copy|rename|sentuh|usik|kacau|padam|ubah|pindah\w*)\s+(?:(?:any|all|of|the|my)\s+)*(?:others?|rest|other\s+(?:files?|ones?|things?|folders?|reports?)|yang lain|fail lain)|(?:and )?only these|biarkan yang lain(?:\s+\p{L}+){0,3}|itu sahaja|itu saja)[.! ]*$", How)] private static partial Regex Rest();
@@ -356,6 +368,8 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
 
     private static List<string> Pieces(string sentence)
     {
+        if (ReminderOrder.Split(sentence) is { } r) return r.Before.Trim().Length > 0 ? [.. Pieces(r.Before), r.Reminder] : [sentence];
+        if (MailOrder.Split(sentence) is { } mail) return [.. mail.Before.Trim().Length > 0 ? Pieces(mail.Before) : [], mail.Mail, .. mail.After.Trim().Length > 0 ? Pieces(mail.After) : []];
         var free = Mask(sentence);
         var all = new List<string>();
         // "If the PC is too hot, close Chrome" and "when that is done, tell me" stay whole.

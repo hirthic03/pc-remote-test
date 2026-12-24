@@ -9,7 +9,11 @@ rm -rf out && mkdir -p "$in/app" "$in/setup" "$to/package"
 common=(-c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:DebugType=none -v q --nologo)
 dotnet publish src/Gateway/Gateway.csproj "${common[@]}" -o "$in/app/gateway"
 dotnet publish src/Eyes/Eyes.csproj "${common[@]}" -p:PublishTrimmed=true -o "$in/app/eyes"
-find "$in/app" \( -name '*.xml' -o -name '*.pdb' \) -delete
+find "$in/app" \( -name '*.xml' -o -name '*.pdb' -o -name '*.h' -o -name '*.metal' \) -delete
+# The speech engine comes for every kind of machine; this one needs only its own.
+find "$in/app/gateway/runtimes" -mindepth 1 -maxdepth 1 ! -name win-x64 -exec rm -r {} + ; rm -rf "$in/app/gateway/kernels"
+[ -f "$in/app/gateway/runtimes/win-x64/whisper.dll" ]
+cp setup/LICENSE-speech-and-mail.txt "$in/app/gateway/"
 py() { if command -v python3 >/dev/null; then python3 "$@"; else python "$@"; fi; }
 take() { py - "$@" <<'P'
 import sys, zipfile, fnmatch, os

@@ -32,6 +32,7 @@ public sealed class Recipes(AppPaths paths, ChatStore chats, ChainedLog log)
         if (chats.Line(chat, n)?.Data is not { } data || JsonNode.Parse(data) is not JsonObject d || d["call"] is not JsonObject args) throw new RefusedException("Only something that was done can become a button.");
         // Checked again, as if it came from the AI: the book may have changed since then.
         var call = ToolBook.Check(d["tool"]?.GetValue<string>(), args);
+        if (call.Tool.Box == "own") throw new RefusedException("This cannot become a button.");
         if (call.Tool.Name == "undo") throw new RefusedException("Undo cannot become a button.");
         lock (_gate)
         {

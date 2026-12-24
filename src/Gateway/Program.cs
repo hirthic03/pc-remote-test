@@ -8,6 +8,8 @@ return args.FirstOrDefault() switch
 {
     null or "run" => await RunAsync(),
     "brain" => await ServiceHost.RunAsync("PcRemoteBrain", s => s.AddSingleton<BrainService>().AddHostedService(p => p.GetRequiredService<BrainService>()), paths),
+    // The speech engine, started by the model service when he speaks.
+    "ears" when args.Length == 5 => await Ears.RunAsync(args[1], int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture), args[3], args[4]),
     "hands" => await HandsAsync(),
     "admin" => await AdminAsync(),
     "allow-admin" => AtThePc.AllowAdmin(paths),
@@ -26,6 +28,7 @@ return args.FirstOrDefault() switch
     "leave" => HandsService.Leave(),
     "prepare-model" when args.Length == 4 => OllamaStore.Prepare(args[1], args[2], args[3]),
     "try-brain" when args.Length == 2 => await TryBrain.RunAsync(paths, args[1]),
+    "try-ears" when args.Length == 3 => await TryBrain.EarsAsync(paths, args[1], args[2]),
     _ => AtThePc.Help(),
 };
 
@@ -123,6 +126,7 @@ internal static class GatewayHost
             .AddSingleton<PhoneStore>().AddSingleton<SetupCode>().AddSingleton<Sessions>().AddSingleton<Passkeys>()
             .AddSingleton<ClosedSign>().AddSingleton<SetupTicket>().AddSingleton<MoveTicket>().AddSingleton<TailnetBook>().AddSingleton<Telemetry>()
             .AddSingleton<Door>()
+            .AddSingleton<IPostman>(p => new Postman(p.GetRequiredService<ILogger<Postman>>())).AddSingleton<PostBox>().AddSingleton<Reminders>().AddSingleton<OwnHands>().AddHostedService<ReminderClock>()
             .AddSingleton<ChatStore>().AddSingleton<ILanes, Lanes>().AddSingleton<Talker>().AddSingleton<IToolbox, Toolbox>().AddSingleton<ModelNews>().AddHostedService(p => p.GetRequiredService<ModelNews>()).AddSingleton<AtomicChat>().AddSingleton<IThinker, DeepSeek>().AddSingleton<Thoughts>().AddHostedService(p => p.GetRequiredService<Thoughts>()).AddSingleton<Approvals>().AddSingleton<Trust>().AddSingleton<Undoer>().AddSingleton<Doer>().AddSingleton<Recipes>().AddSingleton<Pictures>().AddSingleton<Notices>().AddSingleton<Alerts>().AddHostedService<AlertWatch>().AddSingleton<IWorker, Agent>().AddSingleton<Turns>().AddSingleton<LiveLink>();
         change?.Invoke(builder);
         var app = builder.Build();

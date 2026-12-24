@@ -772,7 +772,7 @@ public sealed class AgentTests : IDisposable
         Assert.StartsWith("I did not find “Farah” in any of your files", answer, StringComparison.Ordinal); Assert.DoesNotContain("16", answer, StringComparison.Ordinal);
         // The same with somebody who is there, and with a name that he wrote a little differently.
         says = [.. says[..4], .. Enumerable.Repeat("Aisyah has 7 days of leave left.", 4)];
-        foreach (var name in new[] { "Aisyah", "Aishah" }) Assert.StartsWith("Aisyah has 7 days", (await AskAsync($"How many days of leave does {name} have left?", says, Found)).Answer, StringComparison.Ordinal);
+        foreach (var name in new[] { "Aisyah", "Aishah", "Puan Aisyah", "Aisyah of Harmoni" }) Assert.StartsWith("Aisyah has 7 days", (await AskAsync($"How many days of leave does {name} have left?", says, Found)).Answer, StringComparison.Ordinal);
     }
 
     [Theory] [InlineData("It is not overdue; it is due in a month.", true)] [InlineData("It is not overdue; it is due in two weeks.", false)] [InlineData("It is not overdue. It is due on 9 January 2027.", false)] [InlineData("Not overdue, it is due in 2 months.", true)]
@@ -1537,7 +1537,7 @@ public sealed class AgentTests : IDisposable
         string Result(ToolCall c) { calls.Add(c.Args.ToJsonString()); return "1. Downloads/bill.txt (1 KB, x)\n   … total due … "; }
         var (brain, tools, _, _) = await AskAsync("What is the total that all customers owe us?", [Box("files"), Act("find_text", """{"words":"total"}"""), Act("answer"), Act("answer"), "x"], Result, same: no);
         Assert.Equal(["find_text", "find_text"], tools.Did);
-        Assert.Equal("""{"words":"customers owe"}""", calls[1]);
+        Assert.Equal("""{"words":"customers pelanggan owe hutang"}""", calls[1]);
         Assert.Equal(2, brain.Compared.Count);
         // What was found is the right thing: no second look, and it is compared only once.
         (brain, tools, _, _) = await AskAsync("What is the total that all customers owe us?", [Box("files"), Act("find_text", """{"words":"total"}"""), Act("answer"), "x"], Result);

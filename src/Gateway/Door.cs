@@ -80,7 +80,7 @@ public sealed class Door(GatewayConfig config, PhoneStore phones, SetupCode code
             if (!HttpMethods.IsPost(request.Method)) return "unusual request";
             if (origin != config.Origin && app is null) return "sent by another website";
             // Pieces of a file have a kind of their own. Like JSON, another website cannot send it without being asked first.
-            if (request.ContentType is not "application/json" && !(request.ContentType == "application/octet-stream" && request.Path.StartsWithSegments("/api/files/put"))) return "unusual content";
+            if (request.ContentType is not "application/json" && !(request.ContentType == "application/octet-stream" && (request.Path.StartsWithSegments("/api/files/put") || request.Path.StartsWithSegments("/api/ears")))) return "unusual content";
         }
         // Browsers let any website open such a line to anywhere. They only tell who it was.
         if (request.Headers.ContainsKey("Upgrade") && origin != config.Origin && app is null) return "a line opened by another website";
@@ -131,7 +131,7 @@ public sealed class Door(GatewayConfig config, PhoneStore phones, SetupCode code
         h["Referrer-Policy"] = "no-referrer";
         h["Cross-Origin-Opener-Policy"] = "same-origin";
         h["Cross-Origin-Resource-Policy"] = "same-origin";
-        h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), publickey-credentials-get=(self), publickey-credentials-create=(self)";
+        h["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=(), payment=(), usb=(), publickey-credentials-get=(self), publickey-credentials-create=(self)";
         h.CacheControl = "no-store";
     }
 }

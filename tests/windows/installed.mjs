@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { Stage, HOST, closeBrowser, sleep } from '../clicks/stage.mjs';
 import { failed, live, lock, part } from './live.mjs';
+import { recording } from '../voice/mic.mjs';
 
 const [, , step, heartbeat] = process.argv;
 const exe = 'C:\\Program Files\\PcRemote\\gateway\\PcRemote.Gateway.exe';
@@ -127,10 +128,19 @@ try {
   await s.tap('Try again'); await s.title('The PC refused this phone');
   assert.equal(atPc('open-door'), 'The door is open again.'); await s.tap('Try again'); await s.title('PC Remote'); await s.tap('Unlock'); await s.home(); await s.see(/whole, \d+ lines/);
 
-  // Another installation over this one keeps the phone.
+  // Another installation over this one keeps the phone. This time the ears are there: a very small model of the same kind, laid where a finished download lies.
+  ps("Copy-Item tests\\real\\tiny-ears.bin C:\\ProgramData\\PcRemote\\brain\\ears.bin -Force");
   const r = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'out\\to-pc\\files\\setup\\install.ps1', '-Quiet', '-Tailscale', process.env.FAKE_TAILSCALE, '-Heartbeat', heartbeat, '-Models', 'tests\\real\\tiny-store', '-AnyAnswer'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /Your phone from before still works/);
+  console.log(r.stdout.split('\n').filter((l) => /spoken sentence|ears|voice|listen/i.test(l)).join('\n')); assert.match(r.stdout, /understood a spoken sentence/);
   await s.title('PC Remote', 40_000); await s.tap('Unlock'); await s.home(); await s.see(/whole, \d+ lines/); await s.page.getByText('Working').waitFor({ timeout: 90_000 });
+
+  // Windows speaks, the phone hears it, and the installed service writes it down under its own account.
+  ps("Add-Type -AssemblyName System.Speech; $v = New-Object Speech.Synthesis.SpeechSynthesizer; $v.SetOutputToWaveFile((Join-Path (Get-Location) 'out\\spoken.wav')); $v.Speak('Please copy the report from Monday to my desktop.'); $v.Dispose()");
+  await s.tap('Chat'); await s.title('Chat'); await recording(s.page, 'out/spoken.wav'); await s.page.getByRole('button', { name: 'Talk', exact: true }).tap(); await s.see(/Listening, 0:0/);
+  await s.see(/Sending in|I am not sure/, 120_000); const words = await s.page.getByLabel('Message', { exact: true }).inputValue(); console.log(`the phone wrote: ${words}`); assert.match(words, /report.*Monday.*desktop/i);
+  await s.page.getByLabel('Message', { exact: true }).fill('');
+  assert.equal(ps("(Get-CimInstance Win32_Process -Filter \"Name='PcRemote.Gateway.exe'\" | Where-Object { $_.CommandLine -match ' ears ' } | ForEach-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User })"), 'PcRemoteBrain');
 
   atPc('forget-phone'); await s.title('The PC refused this phone');
   assert.deepEqual(s.faults, []); assert.deepEqual(s.otherHosts, []);

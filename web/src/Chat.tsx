@@ -3,7 +3,11 @@ import { meaningOf, sayWhy, type Ask, type ChatHead, type ChatLine, type Fetched
 import { usePc } from './pc';
 import { Words } from './Words';
 import { useAction } from './App';
+import { Icon } from './Icon';
+import { MailCard } from './MailCard';
+import { aloud, canSpeak, hush, setAloud, speak } from './speak';
 import { Loading, Ready, useTake } from './Take';
+import { Mic } from './Talk';
 
 interface Live { text: string; state: string | null; brain: string | null; steps: { n: number; text: string; undo: boolean; picture: string | null; give?: string | null }[]; ask: (Ask & { title: string }) | null; tasks?: Task[]; watch?: string[] }
 const NOTHING: Live = { text: '', state: null, brain: null, steps: [], ask: null };
@@ -26,6 +30,11 @@ export function Chat({ fail }: { fail: (e: unknown) => boolean }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const [think, setThink] = useState<ThinkView | null>(null);
   const [missed, setMissed] = useState(false);
+  // Spoken words are sent by themselves after three seconds. He can stop that, or change them first.
+  const [soon, setSoon] = useState<number | null>(null);
+  const [heardWhy, setHeardWhy] = useState<string | null>(null);
+  const [loud, setLoud] = useState(aloud);
+  const toRead = useRef(false);
 
   const show = useCallback((e: unknown) => { if (!fail(e)) setProblem(sayWhy(e)); }, [fail]);
 
@@ -140,13 +149,24 @@ export function Chat({ fail }: { fail: (e: unknown) => boolean }) {
   const send = () => run(async () => {
     const words = text.trim();
     if (!words || live) return;
-    setProblem(null);
+    setProblem(null); setSoon(null); setHeardWhy(null); hush(); toRead.current = loud;
     const id = chat ?? (await pc.newChat()).id;
     const after = await pc.say(id, words);
     current.current = id; remember(pc.base, id); setChat(id); setText('');
     setLines((l) => [...l, { n: -1, who: 'you', text: words, at: new Date().toISOString(), brain: null, undo: false, save: false, picture: null }]);
     void listen(id, after);
   }, fail);
+  const sending = useRef(send); sending.current = send;
+  useEffect(() => {
+    if (soon === null) return;
+    const t = window.setTimeout(() => { if (soon > 1) setSoon(soon - 1); else { setSoon(null); void sending.current(); } }, 1000);
+    return () => window.clearTimeout(t);
+  }, [soon]);
+  const onWords = useCallback((said: string, go: boolean) => { setText((t) => t.trim() ? `${t.trim()} ${said}` : said); setSoon(go ? 3 : null); }, []);
+  // The answer is read out once, when it is whole, and only while he is here.
+  const fresh_ = idle && newest?.who === 'ai' && newest.n > 0 ? newest : null;
+  useEffect(() => { if (fresh_ && toRead.current && document.visibilityState === 'visible') { toRead.current = false; speak(fresh_.text); } }, [fresh_]);
+  useEffect(() => hush, []);
   const key = (e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && matchMedia('(hover: hover)').matches) { e.preventDefault(); void send(); } };
 
   if (list) return <Chats list={list} current={chat} onOpen={(id) => open(id).catch(show)} onNew={fresh} onBack={() => setList(null)} onGone={(id) => { setList((l) => l?.filter((c) => c.id !== id) ?? null); if (id === chat) { setChat(null); setLines([]); setLive(null); current.current = null; remember(pc.base, null); } }} fail={fail} />;
@@ -156,6 +176,7 @@ export function Chat({ fail }: { fail: (e: unknown) => boolean }) {
       <header><h1>Chat</h1>
         <button className="small" onClick={() => pc.listChats().then(setList).catch(show)}>Chats</button>
         <button className="small" onClick={fresh}>New</button>
+        {canSpeak() && <button className={loud ? 'small on' : 'small'} aria-pressed={loud} aria-label="Read answers aloud" title="Read answers aloud" onClick={() => { setAloud(!loud); setLoud(!loud); toRead.current = !loud && live !== null; }}><Icon name="aloud" /></button>}
       </header>
       <div className="thread" role="log" aria-label="Conversation" tabIndex={0}>
         {lines.length === 0 && !live && <p className="quiet hello">Ask anything, also about your files and the PC. The AI on your own PC answers, and nothing leaves your private network.</p>}
@@ -174,8 +195,11 @@ export function Chat({ fail }: { fail: (e: unknown) => boolean }) {
         <div ref={end} />
       </div>
       <form className="say" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-        <textarea ref={box} rows={1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={key} aria-label="Message" placeholder="Message" enterKeyHint="send" />
-        {live ? <button type="button" className="stop" onClick={() => { pc.stopTurn().catch(show); }}>Stop</button> : <button className="main" disabled={busy || !text.trim()}>Send</button>}
+        {soon !== null && <div className="soon" role="status"><span>Sending in {soon}</span><button type="button" className="small" onClick={() => setSoon(null)}>Wait, let me change it</button></div>}
+        {heardWhy && <p className="bad" role="alert">{heardWhy}</p>}
+        <textarea ref={box} rows={1} value={text} onChange={(e) => { setText(e.target.value); setSoon(null); }} onFocus={() => setSoon(null)} onKeyDown={key} aria-label="Message" placeholder="Message" enterKeyHint="send" />
+        {!live && <Mic disabled={busy || soon !== null} onWords={onWords} onSaid={setHeardWhy} fail={fail} />}
+        {live ? <button type="button" className="stop" onClick={() => { pc.stopTurn().catch(show); }}>Stop</button> : <button className="main go" aria-label="Send" title="Send" disabled={busy || !text.trim()}><Icon name="send" /></button>}
       </form>
     </main>
   );
@@ -247,6 +271,7 @@ function AskCard({ a, fail }: { a: Ask & { title: string }; fail: (e: unknown) =
   useEffect(() => { if (a.sign) void meaningOf(a).then(setMeaning); }, [a]);
   const answer = (yes: boolean, all = false) => run(async () => { await (yes && a.sign ? pc.signAsk(a) : pc.answerAsk(a.id, yes, undefined, all)); }, fail);
   const lie = a.sign !== null && meaning !== null && !meaning.honest;
+  if (a.draft) return <MailCard a={a} fail={fail} />;
   return (
     <div className="ask card" role="alertdialog" aria-label={a.title}>
       <p><b>{a.sign ? 'With administrator rights: may I do this?' : 'May I do this?'}</b></p>

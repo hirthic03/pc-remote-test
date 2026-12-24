@@ -12,6 +12,7 @@ if (args.FirstOrDefault() == "prompts")
     return 0;
 }
 if (args.FirstOrDefault() == "-m") return await FakeLlama.RunAsync(args);
+if (args.FirstOrDefault() == "--ears") return FakeEars.Run(args[1]);
 if (args.FirstOrDefault() == "--pack") return await FakeMaya.RunAsync(args);
 if (args.FirstOrDefault()?.StartsWith("--query-gpu=index,uuid", StringComparison.Ordinal) == true) return FakeMaya.Card();
 
@@ -24,7 +25,7 @@ Directory.CreateDirectory(paths.BrainLog);
 if (args[1] == "part")
 {
     // One part as a process of its own, as on the PC. The long run ends them one by one, without a warning.
-    if (args[2] == "gateway") { await GatewayHost.Build(GatewayConfig.Load(paths.Config), paths, new StageClock(root), new StageMachine(root)).RunAsync(); return 0; }
+    if (args[2] == "gateway") { await GatewayHost.Build(GatewayConfig.Load(paths.Config), paths, new StageClock(root), new StageMachine(root), b => b.Services.AddSingleton<IPostman>(new StagePostman(root))).RunAsync(); return 0; }
     var h = Host.CreateApplicationBuilder();
     h.Logging.SetMinimumLevel(LogLevel.Warning);
     h.Services.AddSingleton<TimeProvider>(new StageClock(root)).AddSingleton<IHostedService>(p => args[2] switch { "brain" => Brain(p), "hands" => Hands(p), _ => Admin(p) });
@@ -40,7 +41,7 @@ if (args[1] != "run")
     };
 var clock = new StageClock(root);
 var app = GatewayHost.Build(GatewayConfig.Load(paths.Config), paths, clock, new StageMachine(root), b =>
-    b.Services.AddSingleton<IHostedService>(Brain).AddSingleton<IHostedService>(Admin).AddSingleton<IHostedService>(Hands));
+    b.Services.AddSingleton<IPostman>(new StagePostman(root)).AddSingleton<IHostedService>(Brain).AddSingleton<IHostedService>(Admin).AddSingleton<IHostedService>(Hands));
 await app.RunAsync();
 return 0;
 

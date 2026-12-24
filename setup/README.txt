@@ -14,7 +14,8 @@ PC REMOTE
 What it puts on this PC
   C:\Program Files\PcRemote       the program
   C:\ProgramData\PcRemote         your phone's record, your chats, the settings, the log,
-                                  and our own copies of two AI models (about 10 GB)
+                                  our own copies of two AI models (about 10 GB),
+                                  three speech models (0.8 GB), your reminders, and your mail account (its password locked)
   Service "PC Remote gateway"     runs under its own account with almost no rights
   Service "PC Remote AI"          runs the AI under its own account with almost no rights
   Service "PC Remote administrator"  carries out only what you signed on the phone; does nothing before "Allow admin"
