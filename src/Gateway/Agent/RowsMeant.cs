@@ -149,7 +149,11 @@ internal sealed partial record RowsMeant(string File, IReadOnlyList<string> With
     /// <summary>"How much is left to pay for her after the deposit?" The table has the price of all nights and the deposit, and both models gave the price as what is left.</summary>
     private List<(IReadOnlyList<string> Row, decimal All, decimal Paid, decimal Left)> Open()
     {
-        if (!Left_().IsMatch(Question) || Head.Any(h => Left_().IsMatch(h))) return [];
+        return Left_().IsMatch(Question) && !Head.Any(h => Left_().IsMatch(h)) ? Paying() : [];
+    }
+    /// <summary>For each row: the whole price, what was paid before, and the rest.</summary>
+    private List<(IReadOnlyList<string> Row, decimal All, decimal Paid, decimal Left)> Paying()
+    {
         var before = Enumerable.Range(0, Head.Count).Where(c => Before().IsMatch(Head[c]) && Rows.Concat(Rest).All(r => r[c].Length == 0 || Tables.Of(r[c]) is not null) && Rows.Concat(Rest).Any(r => r[c].Length > 0)).ToList();
         var product = Head.Count > 0 && Head[^1].Contains(" × ", StringComparison.Ordinal) ? Head.Count - 1 : -1;
         var whole = product >= 0 ? [product] : Enumerable.Range(0, Head.Count).Where(c => !before.Contains(c) && Altogether().IsMatch(Head[c]) && Rows.All(r => Tables.Of(r[c]) is not null)).ToList();
@@ -157,7 +161,20 @@ internal sealed partial record RowsMeant(string File, IReadOnlyList<string> With
         var all = Rows.Where(r => Tables.Of(r[w]) is not null).Select(r => (r, All: Tables.Of(r[w])!.Value, Paid: Tables.Of(r[b]) ?? 0)).Select(x => (x.r, x.All, x.Paid, x.All - x.Paid)).ToList();
         return all.Count == Rows.Count && all.All(x => x.Item4 >= 0) ? all : [];
     }
-    private string LeftOver => Open() is { Count: > 0 } open ? $". What is left to pay: {string.Join("; ", open.Select(o => $"{(open.Count > 1 ? Called(o.Row) + " " : "")}{Calculator.Number(o.All)} - {Calculator.Number(o.Paid)} = {Calculator.Number(o.Left)}"))}{(open.Count > 1 ? $"; together {Calculator.Number(open.Sum(o => o.Left))}" : "")}" : "";
+    /// <summary>What the one row comes to altogether, when there is a column for it or it was worked out.</summary>
+    public decimal? Price
+    {
+        get
+        {
+            if (Rows is not [var r]) return null;
+            var c = Head.Count > 0 && Head[^1].Contains(" × ", StringComparison.Ordinal) ? Head.Count - 1 : Enumerable.Range(0, Head.Count).Where(c => Altogether().IsMatch(Head[c]) && !Before().IsMatch(Head[c]) && Tables.Of(r[c]) is not null).ToList() is [var one] ? one : -1;
+            return c < 0 ? null : Tables.Of(r[c]);
+        }
+    }
+    /// <summary>"What does she have to pay altogether?" 1,080 for the nights, and the small model put the deposit of 300 on top. A deposit is a part of the price.</summary>
+    private (decimal All, decimal Paid)? Within_ => Rows.Count == 1 && !Left_().IsMatch(Question) && Pays().IsMatch(Question) && Paying() is [{ Paid: > 0 } p] ? (p.All, p.Paid) : null;
+    [GeneratedRegex(@"\b(?:pay|pays|costs?|price|totals?|altogether|owes?|charge\w*|bayar|jumlah|harga|kos)\b", How)] private static partial Regex Pays();
+    private string LeftOver => Within_ is var (all, paid) ? $". The whole price is {Calculator.Number(all)}, and what was paid before, {Calculator.Number(paid)}, is a part of it and not on top" : Open() is { Count: > 0 } open ? $". What is left to pay: {string.Join("; ", open.Select(o => $"{(open.Count > 1 ? Called(o.Row) + " " : "")}{Calculator.Number(o.All)} - {Calculator.Number(o.Paid)} = {Calculator.Number(o.Left)}"))}{(open.Count > 1 ? $"; together {Calculator.Number(open.Sum(o => o.Left))}" : "")}" : "";
     [GeneratedRegex(@"\b(?:left|remain\w*|balance|outstanding|still\s+(?:to\s+pay|open|owes?|has\s+to\s+pay)|after\s+the\s+deposit|baki|tinggal|selebihnya)\b", How)] private static partial Regex Left_();
     [GeneratedRegex(@"\b(?:deposits?|advance|down\s*payment|paid\s+(?:already|so\s+far|in\s+advance)|already\s+paid|cengkeram|wang\s+pendahuluan)\b", How)] private static partial Regex Before();
     [GeneratedRegex(@"\b(?:total|amount|sum|price|fee|cost|jumlah|harga|yuran)\b", How)] private static partial Regex Altogether();
@@ -170,6 +187,7 @@ internal sealed partial record RowsMeant(string File, IReadOnlyList<string> With
     /// <summary>He asks how many there are, and the answer gives another number. Or he asks whether something is free, and it is told the wrong way round.</summary>
     public string? Fault(string answer)
     {
+        if (Within_ is var (price, before) && FactReader.Of(answer).Any(f => f.Amount == price + before) && FactReader.Of(answer).All(f => f.Amount != price)) return $"{Text}. So it is {Calculator.Number(price)} altogether. Give that number.";
         if (Open() is { Count: > 0 } open && MuchLeft().IsMatch(Question) && FactReader.Of(answer).All(f => f.Amount != open.Sum(o => o.Left)) && (open.Count == 1 || open.Any(o => FactReader.Of(answer).All(f => f.Amount != o.Left))))
             return $"{Text}. {(open.Count == 1 ? $"So {Calculator.Number(open[0].Left)} is left to pay" : "He asks for what is left to pay")}, and not the whole price. Give that number.";
         if (Free().IsMatch(Question) && With.Count > 1 && (Busy().IsMatch(answer) ? true : Idle().IsMatch(answer) ? false : (bool?)null) is { } busy && busy != Rows.Count > 0)

@@ -301,6 +301,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             var known = _items.Count;
             await PrepareAsync(stop);
             // "In the offer" was found already: the same word is not looked for a second time.
+            if (_items.Count == known) await AroundAsync(stop);
             if (_items.Count == known) await ByNameAsync(stop);
             await HisPaperAsync(stop);
             var more = 0;
@@ -565,6 +566,20 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
                 catch (OperationCanceledException) when (!stop.IsCancellationRequested) { return; }
             }
             if (best is { } one) await ActAsync(new JsonObject { ["tool"] = "find_files", ["args"] = new JsonObject { ["words"] = one.Word } }, 1200, stop);
+        }
+
+        /// <summary>"Who is in the house on 31 December?" is asked of a table with guests and days, and none of his words stands in it. When there is such a paper, it is read before anything else.</summary>
+        private async Task AroundAsync(CancellationToken stop)
+        {
+            if (_box != "files" || !_onlyLooks || _seen || Watch.Names(Question).Any(Path.HasExtension) || Glossary.Around(Question) is not { Count: > 0 } words) return;
+            var holds = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            using var soon = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            soon.CancelAfter(TimeSpan.FromSeconds(12));
+            try { foreach (var w in words) foreach (var p in (await agent.Doing.InsideAsync(w, soon.Token) ?? []).Distinct(StringComparer.OrdinalIgnoreCase)) holds[p] = holds.GetValueOrDefault(p) + 1; }
+            catch (OperationCanceledException) when (!stop.IsCancellationRequested) { return; }
+            // Two of the words in one table: "guest" alone stands in every review.
+            if (!holds.Any(h => h.Value >= Math.Min(2, words.Count - 1) && Path.GetExtension(h.Key.TrimEnd('/', '\\')).ToLowerInvariant() is ".xlsx" or ".xlsm" or ".csv")) return;
+            await SearchAndReadAsync([.. words], stop);
         }
 
         private bool _otherPaper;
@@ -1047,7 +1062,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
                 // "By how many percent": 0.0721 is 7.21%.
                 if (sum is { Result: > -1 and < 1 and not 0 } part && Reckoner.InPercent(Question)) sum = ($"{part.Text[..(part.Text.LastIndexOf('=') + 1)]} {Math.Round(part.Result * 100, 2).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}%", Math.Round(part.Result * 100, 2));
             }
-            return new Reckoned(order, sum?.Text, sum?.Result, Reckoner.AsksForDays(Question) ? Checker.Calendar(_lines, agent.Time) : [], deeds) { Question = Question, Needed = needs && Reckoner.Enough(Question), NoSuch = there, Picked = DueRows.Of(Question, _lines, Today) is null ? RowsMeant.Of(Question, _lines) : null, Early = Terms.Early(Question, Papers()), Months = Reckoner.Months(Question, Papers()), Following = Terms.Following(Question, Papers(), Today), Rows = DueRows.Of(Question, _lines, Today) is { } due ? due with { Asked = Question } : null, Moves = Moved.Of(Checker.Reads(_lines, deeds: false).Where(r => r.Shown && r.From != Proof.WorkedOut).Select(r => r.Text)), Given = given, Absent = absent, NobodyElse = _nobodyElse, HowLong = Reckoner.HowLong(Question), IfOver = Reckoner.IfOver(Question), Tables = tables, Several = Reckoner.AsksSeveral(Question), Shares = shares, Ends = Terms.Wanted(Question) ? Terms.Facts(Checker.Reads(_lines, deeds: false).Where(r => r.Shown).Select(r => (r.From, r.Text))) : [], Range = Counted.Of(Question, await ThereAsync(stop)) };
+            return new Reckoned(order, sum?.Text, sum?.Result, Reckoner.AsksForDays(Question) ? Checker.Calendar(_lines, agent.Time) : [], deeds) { Question = Question, Needed = needs && Reckoner.Enough(Question), NoSuch = there, Picked = DueRows.Of(Question, _lines, Today) is null ? RowsMeant.Of(Question, _lines) : null, Early = Terms.Early(Question, Papers()), Months = Reckoner.Months(Question, Papers()), Following = Terms.Following(Question, Papers(), Today), Parts = Periods.Of(Question, Papers(), Today), Loan = Instalments.Of(Question, Papers(), Today), Off = Taken.Of(Question, RowsMeant.Of(Question, _lines), Papers()), Rows = DueRows.Of(Question, _lines, Today) is { } due ? due with { Asked = Question } : null, Moves = Moved.Of(Checker.Reads(_lines, deeds: false).Where(r => r.Shown && r.From != Proof.WorkedOut).Select(r => r.Text)), Given = given, Absent = absent, NobodyElse = _nobodyElse, HowLong = Reckoner.HowLong(Question), IfOver = Reckoner.IfOver(Question), Tables = tables, Several = Reckoner.AsksSeveral(Question), Shares = shares, Ends = Terms.Wanted(Question) ? Terms.Facts(Checker.Reads(_lines, deeds: false).Where(r => r.Shown).Select(r => (r.From, r.Text))) : [], Range = Counted.Of(Question, await ThereAsync(stop)) };
         }
 
         /// <summary>The model lists what is to be compared, and code compares.</summary>

@@ -659,4 +659,82 @@ public sealed class WorkedOutTests
     [InlineData("How much is the house insurance?", null)]
     [InlineData("Who is in charge of the shop?", null)]
     public void Words_that_stand_in_the_headings_of_such_a_paper(string asks, string? word) => Assert.Equal(word, Glossary.Around(asks).FirstOrDefault());
+
+    [Fact]
+    public void A_deposit_is_a_part_of_the_price()
+    {
+        const string Q = "How many nights does Lena stay and what does she have to pay altogether?"; var rows = RowsMeant.Of(Q, Sheet(Q, Guests))!;
+        Assert.Contains("whole price is 1,080", rows.Text, StringComparison.Ordinal); Assert.NotNull(rows.Fault("Lena stays for 6 nights. She has to pay a total of RM 1,380."));
+        Assert.Null(rows.Fault("Six nights, RM 1,080 altogether. RM 300 of it is the deposit."));
+        // No deposit was paid: then nothing is said about one.
+        Assert.DoesNotContain("whole price", RowsMeant.Of("What does Priya pay altogether?", Sheet("What does Priya pay altogether?", Guests))!.Text, StringComparison.Ordinal);
+    }
+
+    private const string Monsoon = "Island tour: 9 am to 1 pm, RM 75 a person\nNo trips from 10 January to 28 February because of the monsoon";
+    private static readonly DateOnly Now_ = new(2026, 12, 25);
+    [Theory]
+    [InlineData("Do we do boat trips in January?", Monsoon, "covers only 10 to 31 January 2027. Outside of it: 1 to 9 January 2027")]
+    [InlineData("Are there trips in February?", Monsoon, "all of February 2027 lies inside")]
+    [InlineData("Can we go on 5 January?", Monsoon, "5 January 2027 lies outside")]
+    [InlineData("Is there a trip on 28 February 2027?", Monsoon, "28 February 2027 lies inside")]
+    [InlineData("Are we open in December?", "Closed between 24 December 2026 and 2 January 2027.", "covers only 24 to 31 December 2026. Outside of it: 1 to 23 December 2026")]
+    [InlineData("Is the shop open in January?", "Closed from 24 December to 2 January", "covers only 1 to 2 January 2027. Outside of it: 3 to 31 January 2027")]
+    [InlineData("Adakah kedai buka pada Disember?", "Tutup dari 10 Disember 2026 hingga 12 Disember 2026", "covers only 10 to 12 December 2026. Outside of it: 1 to 9 December 2026 and 13 to 31 December 2026")]
+    public void Which_part_of_the_month_is_meant(string asks, string paper, string fact) => Assert.Contains(fact, Assert.Single(Periods.Of(asks, [("a.txt", paper)], Now_)).Text, StringComparison.Ordinal);
+    [Theory]
+    // No question of that kind, no such time, a time that does not touch the month, a list with many of them.
+    [InlineData("How much did we earn in January?", Monsoon)]
+    [InlineData("Do we do boat trips in January?", "Boat trips every day, RM 75, since 10 January 2026")]
+    [InlineData("Do we do boat trips in June?", Monsoon)]
+    [InlineData("Do we do boat trips?", Monsoon)]
+    [InlineData("Is anyone away in January?", "1 January to 3 January\n4 January to 5 January\n6 January to 7 January\n8 January to 9 January")]
+    public void Nothing_is_said_about_the_month(string asks, string paper) => Assert.Empty(Periods.Of(asks, [("a.txt", paper)], Now_));
+    [Fact]
+    public void An_answer_for_the_whole_month_is_not_enough()
+    {
+        var parts = Periods.Of("Do we do boat trips in January?", [("a.txt", Monsoon)], Now_);
+        Assert.NotNull(Periods.Fault(parts, "No, boat trips are not available in January because of the monsoon season."));
+        Assert.Null(Periods.Fault(parts, "Only until 9 January. From 10 January there are none.")); Assert.Null(Periods.Fault(parts, "Yes, until the monsoon begins on 10 January.")); Assert.Null(Periods.Fault([], "No."));
+    }
+
+    private const string Loan_ = "I, Dayang Suri, have borrowed RM 3,000.00 from Zainab Omar on 1 August 2026.\nI pay back RM 250.00 on the 1st of every month, beginning on 1 September 2026.";
+    [Theory]
+    [InlineData("How much does Dayang still owe me today?", Loan_, 2000, "2027-08-01")]
+    [InlineData("When will she have paid back everything?", Loan_, 2000, "2027-08-01")]
+    [InlineData("Berapa baki hutang?", "Pinjaman RM 1,000 kepada Ali. Ansuran RM 300 setiap bulan, bermula pada 5 Disember 2026.", 700, "2027-03-05")]
+    [InlineData("How much is left of the loan?", "Loan of RM 900.00 to Siti.\nMonthly payment RM 300.00. First payment on 1 June 2026.", 0, "2026-08-01")]
+    [InlineData("How much is left of the loan?", "Loan of RM 900.00 to Siti.\nRM 300.00 a month, starting on 1 February 2027.", 900, "2027-04-01")]
+    public void What_is_paid_back_month_by_month(string asks, string paper, int open, string last)
+    {
+        var loan = Instalments.Of(asks, [("loan.docx", paper)], Now_)!; Assert.Equal(open, loan.Open); Assert.Equal(DateOnly.Parse(last, System.Globalization.CultureInfo.InvariantCulture), loan.Last);
+    }
+    [Theory]
+    [InlineData("Who is Dayang?", Loan_)]
+    [InlineData("How much does Dayang still owe me?", Loan_ + "\nInterest: 5 percent a year.")]
+    [InlineData("How much does Dayang still owe me?", "Dayang has borrowed RM 3,000.00 on 1 August 2026 and pays it back when she can.")]
+    [InlineData("How much is left?", "Rent RM 900.00 a month, starting on 1 February 2027.")]
+    [InlineData("How much does Dayang still owe me?", Loan_ + "\nI have also borrowed RM 500.00 from her sister.")]
+    public void No_plain_plan_of_payments(string asks, string paper) => Assert.Null(Instalments.Of(asks, [("loan.docx", paper)], Now_));
+    [Fact]
+    public void The_wrong_rest_and_the_wrong_day_are_seen()
+    {
+        var much = Instalments.Of("How much does Dayang still owe me today?", [("l", Loan_)], Now_)!; Assert.NotNull(much.Fault("Dayang still owes you RM 2,250.")); Assert.Null(much.Fault("RM 2,000, if she paid every month."));
+        var when = Instalments.Of("When will she have paid back everything?", [("l", Loan_)], Now_)!; Assert.NotNull(when.Fault("On 1 January 2027.")); Assert.Null(when.Fault("On 1 August 2027.")); Assert.Null(when.Fault("In August 2027."));
+    }
+
+    [Theory]
+    [InlineData("What do we get for the booking of Marco after the commission?", "TravelNest gets 15 percent commission on every booking.", "1,100 less 15 percent commission (RM 165) = RM 935")]
+    [InlineData("How much does Lena pay after the discount?", "Guests who stay five nights get 10% discount.", "1,080 less 10 percent discount (RM 108) = RM 972")]
+    // Which percent, no percent, two of them, or he does not ask for it.
+    [InlineData("What do we get for the booking of Marco after the commission?", "The commission is agreed on every year.", null)]
+    [InlineData("What do we get for the booking of Marco after the commission?", "SST is 8 percent of the bill.", null)]
+    [InlineData("What do we get for the booking of Marco after the commission?", "Commission 15 percent on the site, commission 10 percent by phone.", null)]
+    [InlineData("What does Marco pay?", "TravelNest gets 15 percent commission on every booking.", null)]
+    [InlineData("What do we get after the commission?", "TravelNest gets 15 percent commission on every booking.", null)]
+    public void The_commission_is_taken_off(string asks, string paper, string? fact)
+    {
+        var off = Taken.Of(asks, RowsMeant.Of(asks, Sheet(asks, Guests)), [("agreement.docx", paper)]);
+        if (fact is null) { Assert.Null(off); return; }
+        Assert.Contains(fact, off!.Text, StringComparison.Ordinal); Assert.NotNull(off.Fault("It is 15 percent.")); Assert.Null(off.Fault($"RM {off.Result}"));
+    }
 }

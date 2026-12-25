@@ -216,6 +216,16 @@ public sealed class AgentTests : IDisposable
         (_called, _named) = (null, null);
     }
     [Fact]
+    public async Task Who_is_there_is_looked_up_in_the_table_of_guests()
+    {
+        _found = _within = ["/home/x/Documents/Bookings.xlsx"];
+        var (_, tools, _, _) = await AskAsync("Who is in the house on 31 December?", [Box("files"), Act("answer"), "Lena."], c => c.Tool.Name == "read_file" ? "Bookings.xlsx (Excel, 1 KB), the whole file:\n[sheet A]\n1: Guest | Arrives | Leaves\n2: Lena | 2026-12-27 | 2027-01-02\n3: Tom | 2026-12-01 | 2026-12-02\n4: Ann | 2027-02-01 | 2027-02-02" : "1 found");
+        Assert.Equal(["find_text", "read_file"], tools.Did);
+        // No table speaks of guests: then nothing is read that he did not ask for.
+        _found = _within = ["/home/x/Documents/House rules.docx"]; (_, tools, _, _) = await AskAsync("Who is in the house on 31 December?", [Box("files"), Act("answer"), "Nobody."]); Assert.DoesNotContain("read_file", tools.Did.Take(1));
+        (_found, _within) = (null, null);
+    }
+    [Fact]
     public async Task A_list_of_his_that_is_there_gets_no_second_one()
     {
         _called = ["/home/x/Desktop/shopping list.txt"]; _named = _called;
