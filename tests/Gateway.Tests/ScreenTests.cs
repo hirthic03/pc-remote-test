@@ -103,7 +103,9 @@ public sealed class ScreenTests : IDisposable
     {
         await Show("Order 77");
         var nag = await Nag();
-        var (gave, done) = (new StringBuilder(), 0);
+        var (gave, done, unsure) = (new StringBuilder(), 0, 0);
+        // A window that jumps in between "Ctrl" and "S" cannot be kept away. But the program has to notice it, and then it is looked at and done again.
+        void Sure(string said) { if (!said.Contains(Screen.Unsure, StringComparison.Ordinal)) return; unsure++; throw new RefusedException(said); }
         // A job that is disturbed may be refused. It may never do something else. The owner's AI tries again, and so does this.
         async Task Job(string name, Func<Task> work, string wanted, int n)
         {
@@ -124,12 +126,15 @@ public sealed class ScreenTests : IDisposable
             await Job("list", () => Click("Order 77", $"entry \"{(n % 2 == 0 ? "first" : "second")}.txt\""), $"chosen {(n % 2 == 0 ? "first" : "second")}.txt", n);
             await Job("question", async () => { if (!(await _screen.ReadAsync("Order 77", 1, 20_000, default)).Text.Contains("on top of it, \"A question\"", StringComparison.Ordinal)) { await Click("Order 77", "button \"Ask\""); await Asked(); } await Click("Order 77", i % 2 == 0 ? "button \"Abort\"" : "button \"Ignore\""); }, "answer " + (n % 2 == 0 ? "Abort" : "Ignore"), n);
             await Job("notes", async () => { var f = await Number("Order 77", "Notes"); await _screen.ToTypeAsync(f, $"line {i} பாலம்\n"); await _screen.TypeAsync(f, $"line {i} பாலம்\n"); }, "ready", n);
-            await Job("key", async () => { var (line, press) = await _screen.KeyAsync("Order 77", "f5"); Assert.Equal("Press f5 in the window \"Order 77\" (OrderForm)", line); await press(); }, "key F5", n);
-            await Job("shortcut", async () => await (await _screen.KeyAsync("Order 77", "ctrl+s")).Do(), "key S with ctrl", n);
+            await Job("key", async () => { var (line, press) = await _screen.KeyAsync("Order 77", "f5"); Assert.Equal("Press f5 in the window \"Order 77\" (OrderForm)", line); Sure(await press()); }, "key F5", n);
+            await Job("shortcut", async () => Sure(await (await _screen.KeyAsync("Order 77", "ctrl+s")).Do()), "key S with ctrl", n);
             await Job("picture", () => { var png = _screen.Picture("Order 77").Take(); Assert.InRange(png.Length, 2_000, 2_000_000); return Task.CompletedTask; }, "ready", n);
         }
         Console.WriteLine($"JOBS DONE {done}, refused on the way {gave.ToString().Split('\n').Length - 1}\n{gave}");
-        Assert.DoesNotContain("CAUGHT", Log(nag), StringComparison.Ordinal);
+        // Nothing else may ever land in the wrong window, and a key only when it was said: the key itself, its letter, and the one that is held.
+        var caught = Log(nag).Split('\n').Where(l => l.Contains("CAUGHT", StringComparison.Ordinal)).ToList();
+        Console.WriteLine($"NOT SURE {unsure}, caught by the other window: {string.Join("; ", caught)}");
+        Assert.DoesNotContain(caught, l => l.Contains("click", StringComparison.Ordinal)); Assert.InRange(caught.Count, 0, unsure * 3);
         var log = Log().Split('\n');
         Assert.Equal((10, 10, 10), (log.Count(l => l.StartsWith("saved ", StringComparison.Ordinal)), log.Count(l => l.StartsWith("paid ", StringComparison.Ordinal)), log.Count(l => l == "click Deep inside")));
         Assert.Equal("line 9 பாலம்", Log(_log + ".notes").Trim());

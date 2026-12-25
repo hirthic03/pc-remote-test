@@ -279,10 +279,16 @@ public sealed partial class Screen(TimeProvider time) : IScreen
             if (_uia.GetFocusedElement() is { } focus && focus.CurrentIsPassword != 0) throw new RefusedException("A field for a password is in use there, so no key was pressed.");
             if (GetForegroundWindow() != w.Handle) throw new RefusedException("Windows did not bring that window to the front, so no key was pressed.");
             Send(Press(k.Key, k.With));
-            return $"Pressed {key}.{(GetForegroundWindow() == w.Handle ? "" : " Another window is in front now.")} Read the window again to see what happened.";
+            // Windows takes all of it at once, and yet another program can jump to the front between "Ctrl" and "S". It happened once in some hundred tries with a window popping up several times a second. Nobody can prevent it, so it is said.
+            Thread.Sleep(30);
+            var front = GetForegroundWindow();
+            _ = GetWindowThreadProcessId(w.Handle, out var mine); _ = GetWindowThreadProcessId(front, out var its);
+            if (front != w.Handle && its != mine) return $"Pressed {key}, but another window came to the front at that very moment, so {Unsure} \"{PathRules.Cut(w.Title)}\". Read the window and look first, before you press it again.";
+            return $"Pressed {key}.{(front == w.Handle ? "" : " Another window of this program is in front now.")} Read the window again to see what happened.";
         }));
     }
 
+    internal const string Unsure = "it is not sure that the key arrived in";
     private static Input[] Press(ushort key, ushort[] with) => [.. with.Select(x => Of(x, 0)), Of(key, 0), Of(key, 2), .. with.Reverse().Select(x => Of(x, 2))];
     private static Input Of(ushort key, uint flags) => new() { Type = 1, Key = key, Flags = flags };
     private static void Send(Input[] a) { if (SendInput((uint)a.Length, a, Marshal.SizeOf<Input>()) != a.Length) throw new RefusedException("Windows did not take the keys. The PC may be locked."); }
