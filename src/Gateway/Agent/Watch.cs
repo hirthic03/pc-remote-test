@@ -449,7 +449,7 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
     {
         var said = Names(order).Where(n => !Spared(n)).ToList();
         // "Copy my notes as "notes backup.txt"": that is what the new one is to be called, and not what is to be copied.
-        if (call.Tool.Name is "copy_items" or "move_items") foreach (var made in NewNames(order).Concat(Renamed(order)).ToList()) said.Remove(made);
+        if (call.Tool.Name is "copy_items" or "move_items") foreach (var made in NewNames(order).Concat(Renamed(order)).ToList()) said.RemoveAll(s => Same(made, s));
         var taken = Targets(call).Select(Leaf).ToList();
         if (said.Count == 0 || taken.Count == 0) return null;
         // A name with an ending is a file. Words in quotes are one only when a file of that name was found.
@@ -468,19 +468,43 @@ internal sealed partial class Watch(string order, IReadOnlyList<string> limits, 
         return _warned.Add("other " + Key(call)) ? new Verdict(May.No, $"You wrote “{is_}”, and this is “{no}”.", $"He wrote \"{is_}\". \"{no}\" is another one. Take exactly what he named.") : new Verdict(May.Ask, $"You wrote “{is_}”, and this is “{no}”.");
     }
 
+    /// <summary>"Call it Timetable February.csv": the name is all of it, and not only its last word. Null when it has no spaces, or when a word in it belongs to the sentence, as in "to the desktop as a.txt".</summary>
+    internal static string? WholeName(string rest)
+    {
+        if (Spaced().Match(rest) is not { Success: true } m) return null;
+        var name = m.Groups["n"].Value.Trim();
+        return Words().Matches(Path.GetFileNameWithoutExtension(name)).Select(w => w.Value).All(w => (!AgentPrompts.IsSmallWord(w) || w.Length == 1 && char.IsUpper(w[0])) && !Placing().IsMatch(w) && !AnyFile().IsMatch(w) && !w.Contains('.', StringComparison.Ordinal)) ? name : null;
+    }
+    [GeneratedRegex(@"^(?<n>[\p{L}\p{M}\d(][\p{L}\p{M}\d()&+_'’-]*(?:[ ][\p{L}\p{M}\d()&+_'’-]+){1,6}\.\p{L}[\p{L}\d]{1,4})(?=$|[\s,.;!?)])", How)] private static partial Regex Spaced();
+    [GeneratedRegex(@"\s*(?:,|\band\b|\bdan\b|&)\s*(?:and\s+|as\s+)?", How)] private static partial Regex Between_();
+    [GeneratedRegex(@"^(?:desktop|documents|downloads|pictures|music|videos|folder|folders|inside|next|beside|then|also|again|please|lepas|dalam|desktopku)$", How)] private static partial Regex Placing();
+
     /// <summary>The names that stand right behind "as", "to" or "called".</summary>
-    private static IEnumerable<string> NewNames(string text) => NewOne().Matches(Orders.Mask(text)).Select(m => text[(m.Index + m.Length)..]).Select(rest => Names(rest).FirstOrDefault(n => rest.IndexOf(n, StringComparison.OrdinalIgnoreCase) is >= 0 and <= 2)).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase);
+    private static IEnumerable<string> NewNames(string text) => NewOne().Matches(Orders.Mask(text)).Select(m => text[(m.Index + m.Length)..]).Select(rest => WholeName(rest) ?? Names(rest).FirstOrDefault(n => rest.IndexOf(n, StringComparison.OrdinalIgnoreCase) is >= 0 and <= 2)).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>"Copy report-05.txt to my desktop three times: as a.txt, b.txt and c.txt": all the names that the copies are to have.</summary>
     internal static List<string> Renamed(string text)
     {
         foreach (Match m in NewOne().Matches(Orders.Mask(text)))
         {
-            if (NameList().Match(text[(m.Index + m.Length)..]) is not { Success: true } list) continue;
-            return [.. Names(list.Value).Where(Path.HasExtension)];
+            if (NameList().Match(text[(m.Index + m.Length)..]) is not { Success: true } list) { if (WholeName(text[(m.Index + m.Length)..]) is { } whole) return [whole]; continue; }
+            // "To my desktop as final.docx": behind "to" stands the place, and the name comes later.
+            var all = Between_().Split(list.Value).Select(one => one.Trim(' ', '"', '“', '”')).Select(one => WholeName(one) ?? (one.Contains(' ', StringComparison.Ordinal) ? null : Names(one).FirstOrDefault())).ToList();
+            if (all.All(n => n is not null && Path.HasExtension(n))) return [.. all.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase)];
         }
         return [];
     }
+    /// <summary>Rename it to "Jason exam 30 Dec.txt", and the AI made "message from Jason exam 30 Dec.txt" of it and said that it was done. A name that is nearly his gets exactly his. Null when it is his already, or when it is another name altogether.</summary>
+    internal static string? Exactly(string order, string to, string from)
+    {
+        var leaf = Leaf(to);
+        if (!Path.HasExtension(leaf) || Renamed(order) is not [var his] || his == leaf || his.Equals(Leaf(from), StringComparison.OrdinalIgnoreCase) || !Path.GetExtension(his).Equals(Path.GetExtension(leaf), StringComparison.OrdinalIgnoreCase)) return null;
+        var (a, b) = (Path.GetFileNameWithoutExtension(his), Path.GetFileNameWithoutExtension(leaf));
+        // The numbers that he writes behind it when there is one already belong to the program, and "final 2" is not "final".
+        return a.Equals(b, StringComparison.OrdinalIgnoreCase) || b.EndsWith(" " + a, StringComparison.OrdinalIgnoreCase) || a.EndsWith(" " + b, StringComparison.OrdinalIgnoreCase) || Flat(a) == Flat(b) ? to[..^leaf.Length] + his : null;
+        static string Flat(string x) => new([.. x.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant)]);
+    }
+
     /// <summary>He said how the copy is to be called, and the AI only names the folder.</summary>
     private Verdict? NoNewName(ToolCall call)
     {

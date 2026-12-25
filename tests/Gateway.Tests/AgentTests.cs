@@ -2173,4 +2173,35 @@ public sealed class AgentTests : IDisposable
         var (_, did, _) = await OrderAsync(message, [Box("change"), Act("copy_items", """{"items":"documents/b.txt","to":"desktop"}"""), Act("answer"), "ok"], before: before);
         Assert.Equal(order ? 1 : 0, did.Count); Assert.Equal(order ? 0 : 1, Stopped.Length);
     }
+
+    [Theory]
+    [InlineData("Make a copy of the January timetable and call it Timetable February.csv", "Timetable February.csv")]
+    [InlineData("Copy the offer to my desktop as Offer Maju final.docx", "Offer Maju final.docx")]
+    [InlineData("Copy offer 1.docx to the desktop as final.docx", "final.docx")]
+    [InlineData("Copy it to my desktop as notes.txt", "notes.txt")]
+    [InlineData("Salin surat itu dan namakan Surat Lama 2026.docx", "Surat Lama 2026.docx")]
+    [InlineData("Copy it twice, as Plan A.txt and Plan B.txt", "Plan A.txt|Plan B.txt")]
+    [InlineData("Copy the file to the folder with the file a.txt", "")]
+    public void A_new_name_counts_with_its_spaces(string order, string names) => Assert.Equal(names, string.Join('|', Watch.Renamed(order)));
+
+    [Fact]
+    public async Task The_watcher_names_the_whole_new_name()
+    {
+        _found = _named = ["/home/x/Documents/Timetable January.csv"];
+        var (_, tools, _, _) = await AskAsync("Make a copy of the January timetable and call it Timetable February.csv", [Box("change"), Act("find_files", """{"words":"January timetable"}"""), Act("copy_items", """{"items":[1],"to":"documents"}"""), Act("copy_items", """{"items":[1],"to":"documents/Timetable February.csv"}"""), Act("answer"), "It is copied."]);
+        Assert.Contains("Timetable February.csv", Assert.Single(tools.Calls), StringComparison.Ordinal);
+        (_found, _named) = (null, null);
+    }
+
+    [Theory]
+    [InlineData("Rename the message from Jason to \"Jason exam 30 Dec.txt\"", "Downloads/message from Jason exam 30 Dec.txt", "Downloads/message from Jason.txt", "Downloads/Jason exam 30 Dec.txt")]
+    [InlineData("Make a copy of the January timetable and call it Timetable February.csv", "Documents/February.csv", "Documents/Timetable January.csv", "Documents/Timetable February.csv")]
+    [InlineData("Copy the offer to my desktop as Offer Maju final.docx", "desktop/offer_maju_final.docx", "a/Offer Maju.docx", "desktop/Offer Maju final.docx")]
+    // His already, another name, another ending, two new names, and the name of the thing itself.
+    [InlineData("Copy offer 1.docx to the desktop as final.docx", "desktop/final.docx", "a/offer 1.docx", null)]
+    [InlineData("Copy offer 1.docx to the desktop as final.docx", "desktop/final 2.docx", "a/offer 1.docx", null)]
+    [InlineData("Copy offer 1.docx to the desktop as final.docx", "desktop/final.pdf", "a/offer 1.docx", null)]
+    [InlineData("Copy it twice, as Plan A.txt and Plan B.txt", "x/the Plan A.txt", "x/p.txt", null)]
+    [InlineData("Copy the file called a.txt to my desktop", "desktop/my a.txt", "x/a.txt", null)]
+    public void A_new_name_is_exactly_his(string order, string to, string from, string? right) => Assert.Equal(right, Watch.Exactly(order, to, from));
 }

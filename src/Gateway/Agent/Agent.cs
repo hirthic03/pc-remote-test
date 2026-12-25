@@ -728,6 +728,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
                 if (Rows.Sorted(Question, call.Text("text") ?? "") is { } sorted) call.Args["text"] = sorted;
                 else if (Rows.ByDay(Question, call.Text("text") ?? "") is { } soonest) call.Args["text"] = soonest;
             }
+            if (name is "copy_items" or "move_items" && call.Args["items"] is JsonArray { Count: 1 } single && call.Text("to") is { } aim && Watch.Exactly(Question, aim.TrimEnd('/', '\\'), single[0]!.ToString()) is { } exactly) { call.Args["to"] = exactly; args["to"] = exactly; }
             // "Write DONE behind the line about the bill": behind it, and not below it.
             if (name == "edit_file" && Terms.Wanted(Question) && call.Text("replace") is { Length: > 0 } anew && Dated(anew) is var dated && dated != anew) call.Args["replace"] = dated;
             if (name == "edit_file" && Behind(Question, call.Text("find") ?? "", call.Text("replace") ?? "") is { } behind) call.Args["replace"] = behind;
