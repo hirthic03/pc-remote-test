@@ -10,7 +10,7 @@ const set = process.env.SET ?? 'questions', folders = set.startsWith('long') ? '
 const all = (await import(`./${set}.mjs`)).default;
 const [exe, model, report, only] = process.argv.slice(2);
 const here = dirname(fileURLToPath(import.meta.url));
-const s = await Stage.start({ brain: { small: { name: 'qwen3.5:4b', exe, model, context: 16384, threads: 2, extra: ['--cache-ram', '700', '--ctx-checkpoints', '8'] } } });
+const s = await Stage.start({ brain: { small: { name: 'qwen3.5:4b', exe, model, context: Number(process.env.CTX ?? 16384), threads: 2, extra: (process.env.EXTRA ?? '--cache-ram 700 --ctx-checkpoints 8').split(' ') } } });
 const out = [];
 /** Every file with its fingerprint, so that afterwards nothing can have changed unseen. */
 const look = () => { const all = {}, go = (d, name) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name), n = name ? `${name}/${e.name}` : e.name; if (e.isDirectory()) go(p, n); else all[n] = createHash('sha256').update(readFileSync(p)).digest('hex'); } }; go(join(s.root, 'home'), ''); return all; };

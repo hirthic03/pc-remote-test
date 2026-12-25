@@ -183,8 +183,12 @@ internal static partial class Sums
         var language = AgentPrompts.Language(asked);
         var said = Agent.Telling(asked).SelectMany(w => Glossary.English(w, language) is { } english ? [w, english] : new[] { w }).Where(w => w.Length > 3).ToList();
         var hits = labels.Where(l => asked.Contains(l, StringComparison.OrdinalIgnoreCase) && l.Length > 3 || said.Any(w => Has(l, w) && labels.Count(o => Has(o, w)) == 1)).ToList();
+        // "From September to November": October is one of them.
+        if (hits is [var a, var b] && FromTo().Match(asked) is { Success: true } span && labels.FindIndex(l => l.Equals(a, StringComparison.OrdinalIgnoreCase)) is var i && labels.FindIndex(l => l.Equals(b, StringComparison.OrdinalIgnoreCase)) is var j && i >= 0 && j > i
+            && span.Groups["a"].Value.Contains(a.Split(' ')[0], StringComparison.OrdinalIgnoreCase) && span.Groups["b"].Value.Contains(b.Split(' ')[0], StringComparison.OrdinalIgnoreCase)) hits = labels[i..(j + 1)];
         return hits.Count < 2 || hits.Count == labels.Count ? [] : [.. hits.Select(h => (h, rows.Where(r => r.Label.Equals(h, StringComparison.OrdinalIgnoreCase)).Select(r => r.Row).ToHashSet()))];
     }
+    [GeneratedRegex(@"\b(?:from|between|dari|antara)?\s*(?<a>[\p{L}\p{M}\d]{3,}(?:\s\d{4})?)\s+(?:to|until|till|through|hingga|sampai|sehingga)\s+(?<b>[\p{L}\p{M}\d]{3,})|\b(?:between|antara)\s+(?<a>[\p{L}\p{M}\d]{3,})\s+(?:and|dan)\s+(?<b>[\p{L}\p{M}\d]{3,})", How)] private static partial Regex FromTo();
     /// <summary>"The total of both months, and how much of that was rent?" Two sums, and the rent is only the second.</summary>
     [GeneratedRegex(@"\b(?:of|in|from)\s+(?:that|it|this|them|these|those|which)\b|\bdaripada\s+(?:itu|nya|jumlah)\b|\bincluding\b|\btermasuk\b", How)] private static partial Regex PartOf();
     [GeneratedRegex(@"\b(?:together|totals?|sum|combined|altogether|in all|jumlah|semua sekali)\b|மொத்த", How)] private static partial Regex Together();
@@ -270,7 +274,8 @@ internal static partial class Sums
             if (rows.Count < 2) return;
             // The first row with words and without a number in it says what the columns are.
             var head = rows.Take(6).ToList().FindIndex(r => r.Count(c => c.Length > 0) >= 2 && r.All(c => Number(c) is null));
-            all.Add(new Sheet(sheet, head < 0 ? [] : rows[head], [.. rows.Skip(head + 1)]));
+            var (names, wide) = head < 0 ? ([], [.. rows]) : Tables.Widened(rows[head], [.. rows.Skip(head + 1)]);
+            all.Add(new Sheet(sheet, names, wide));
         }
     }
 
@@ -288,9 +293,7 @@ internal static partial class Sums
         // The one column that says whether it is paid, when every row of it says so.
         var state = Enumerable.Range(0, s.Head.Count).Where(c => StateName().IsMatch(s.Head[c]) && s.Rows.All(r => c >= r.Count || r.Any(x => TotalRow().IsMatch(x)) || r[c].Length == 0 || IsPaid(r[c]) is not null) && s.Rows.Count(r => c < r.Count && r[c].Length > 0) * 2 >= s.Rows.Count).ToList() is [var one] ? one : -1;
         // Pieces and the price of one: what the row comes to is added up, and the prices of single pieces never are.
-        var product = Tables.Product(s.Head, s.Rows);
-        if (product is { } p && s.Rows.Where(r => Tables.Times(r, p) is not null && !r.Any(c => TotalRow().IsMatch(c))).ToList() is { Count: > 0 } worth)
-            yield return new Column(s, p.Name, [.. worth.Select(r => (Tables.Times(r, p)!.Value, string.Join(" | ", r), state < 0 || state >= r.Count ? null : IsPaid(r[state])))]);
+        var product = s.Head.Count > 0 && s.Head[^1].Contains(" × ", StringComparison.Ordinal) ? Tables.Product([.. s.Head.Take(s.Head.Count - 1)], s.Rows) : null;
         for (var i = 0; i < s.Rows.Max(r => r.Count); i++)
         {
             if (product is { } one_ && i == one_.Price) continue;

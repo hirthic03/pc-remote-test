@@ -15,11 +15,14 @@ internal static partial class Tables
     private const int MostRows = 300;
 
     /// <summary>The tables that were read for the newest question. A file that was read only in part is left out: the row that decides may stand in the rest.</summary>
-    public static IReadOnlyList<Table> Of(IReadOnlyList<ChatLine> lines)
+    /// <param name="earlier">When nothing was read for the newest question, also what was read for the one before it.</param>
+    public static IReadOnlyList<Table> Of(IReadOnlyList<ChatLine> lines, bool earlier = false)
     {
         var last = lines.Select((l, i) => (l, i)).LastOrDefault(x => x.l.Who == "you").i;
         var all = new List<Table>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // "And how much is left for her?" Nothing is read again for that. Then the tables of the question before it are meant.
+        if (earlier && !lines.Skip(last + 1).Any(l => l.Who == "did" && l.Data?.Contains("\"read_file\"", StringComparison.Ordinal) == true)) last = lines.Take(last).Select((l, i) => (l, i)).LastOrDefault(x => x.l.Who == "you" && lines.Skip(x.i + 1).Any(l => l.Who == "did" && l.Data?.Contains("\"read_file\"", StringComparison.Ordinal) == true), (l: lines[0], i: -1)).i;
         foreach (var l in lines.Skip(last + 1).Where(l => l.Who == "did" && l.Data is not null))
         {
             if (JsonNode.Parse(l.Data!) is not JsonObject d || d["tool"]?.GetValue<string>() != "read_file" || d["call"]?["file"]?.ToString() is not { } path || d["result"]?.GetValue<string>() is not { } text) continue;
@@ -27,11 +30,7 @@ internal static partial class Tables
             var file = path.Split('\\', '/')[^1];
             var csv = file.EndsWith(".csv", StringComparison.OrdinalIgnoreCase);
             var (sheet, head, rows) = ("", (string[]?)null, new List<IReadOnlyList<string>>());
-            void Close()
-            {
-                if (head is not null && rows.Count >= 2) all.Add(Product(head, rows) is { } p ? new Table(file, sheet, [.. head, p.Name], [.. rows.Select(r => (IReadOnlyList<string>)[.. r, Times(r, p) is { } m ? Calculator.Number(m) : ""])]) : new Table(file, sheet, head, rows));
-                (head, rows) = (null, []);
-            }
+            void Close() { if (head is not null && rows.Count >= 2) { var (wide, all_) = Widened(head, rows); all.Add(new Table(file, sheet, wide, all_)); } (head, rows) = (null, []); }
             foreach (var raw in Evidence.Body(text).Split('\n'))
             {
                 if (Sheet().Match(raw) is { Success: true } m) { Close(); sheet = m.Groups[1].Value; continue; }
@@ -39,6 +38,8 @@ internal static partial class Tables
                 var cells = csv ? row.Contains('"') ? [row] : row.Split(',') : row.Split(" | ");
                 cells = [.. cells.Select(c => c.Trim())];
                 if (cells.Length < 2) { Close(); continue; }
+                // Empty cells at the end of a row are not shown at all: "Aina Sofea | 78" below a heading of four.
+                if (head is not null && cells.Length < head.Length && !csv) cells = [.. cells, .. Enumerable.Repeat("", head.Length - cells.Length)];
                 if (head is not null && cells.Length == head.Length) { rows.Add(cells); continue; }
                 Close();
                 // The first row names the columns only if it holds no figures.
@@ -48,6 +49,46 @@ internal static partial class Tables
         }
         return all;
     }
+
+    /// <summary>The table with what can be worked out for every row: the nights between two days, and what so many of something come to.</summary>
+    internal static (IReadOnlyList<string> Head, IReadOnlyList<IReadOnlyList<string>> Rows) Widened(IReadOnlyList<string> head, IReadOnlyList<IReadOnlyList<string>> rows)
+    {
+        if (Between_(head, rows) is { } b)
+        {
+            rows = [.. rows.Select(r => (IReadOnlyList<string>)[.. r, .. Enumerable.Repeat("", Math.Max(0, head.Count - r.Count)), Day(r, b.From) is { } from && Day(r, b.To) is { } to && to >= from ? Calculator.Number(to.DayNumber - from.DayNumber + (b.Name == "Days" ? 1 : 0)) : ""])];
+            head = [.. head, b.Name];
+        }
+        if (Product(head, rows) is { } p)
+        {
+            rows = [.. rows.Select(r => (IReadOnlyList<string>)[.. r, Times(r, p) is { } m ? Calculator.Number(m) : ""])];
+            head = [.. head, p.Name];
+        }
+        return (head, rows);
+    }
+    /// <summary>The two columns that say from when until when.</summary>
+    internal static (int From, int To)? Stay(IReadOnlyList<string> head, IReadOnlyList<IReadOnlyList<string>> rows)
+    {
+        bool Days(int c) => rows.All(r => c >= r.Count || r[c].Length == 0 || Day(r, c) is not null) && rows.Any(r => Day(r, c) is not null);
+        var from = Enumerable.Range(0, head.Count).Where(c => Comes().IsMatch(head[c]) && Days(c)).ToList();
+        var to = Enumerable.Range(0, head.Count).Where(c => Goes().IsMatch(head[c]) && Days(c)).ToList();
+        return from is [var a] && to is [var b] && a != b ? (a, b) : null;
+    }
+    internal static bool Overnight(IReadOnlyList<string> head) => head.Contains("Nights");
+    internal static DateOnly? Day(IReadOnlyList<string> row, int column) => column < row.Count && FactReader.Of(row[column]) is [{ Whole: { } d }] ? d : null;
+    /// <summary>"Arrives" and "Leaves", with a price per night: the small model counted five nights from 27 December to 2 January.</summary>
+    private static (int From, int To, string Name)? Between_(IReadOnlyList<string> head, IReadOnlyList<IReadOnlyList<string>> rows)
+    {
+        if (Stay(head, rows) is not var (a, b) || head.Any(h => Many().IsMatch(h) && NightOrDay().IsMatch(h))) return null;
+        // Nights are counted between the days, and days with both ends. Which of the two it is, the price or the words say.
+        return head.Any(h => Nightly().IsMatch(h)) || Guest().IsMatch(head[a]) ? (a, b, "Nights") : head.Any(h => Daily().IsMatch(h)) ? (a, b, "Days") : null;
+    }
+    private const RegexOptions How = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+    [GeneratedRegex(@"^\W*(?:arriv\w*|check-?\s?in|from|start\w*|begin\w*|first\s+day|pick-?up|tiba|masuk|mula|dari)\b", How)] private static partial Regex Comes();
+    [GeneratedRegex(@"^\W*(?:leav\w*|depart\w*|check-?\s?out|until|till|to|end\w*|last\s+day|return\w*|keluar|balik|tamat|hingga|sehingga)\b", How)] private static partial Regex Goes();
+    [GeneratedRegex(@"\b(?:arriv\w*|check-?\s?in|tiba|masuk)\b", How)] private static partial Regex Guest();
+    [GeneratedRegex(@"\b(?:nights?|nightly|malam|semalam)\b", How)] private static partial Regex Nightly();
+    [GeneratedRegex(@"\b(?:(?:per|a|each)\s+day|daily|sehari)\b", How)] private static partial Regex Daily();
+    [GeneratedRegex(@"\b(?:nights?|days?|malam|hari)\b", How)] private static partial Regex NightOrDay();
 
     /// <summary>
     /// "Pieces" and "Price each": what one row comes to stands in no column. Without it the prices of single pieces were added up, and three cakes at RM 38 were a debt of RM 38.
@@ -59,9 +100,12 @@ internal static partial class Tables
         var price = Enumerable.Range(0, head.Count).Where(c => One().IsMatch(head[c]) && All(c)).ToList();
         if (price is not [var p]) return null;
         var count = Enumerable.Range(0, head.Count).Where(c => c != p && Many().IsMatch(head[c]) && All(c)).ToList();
+        // Persons and nights, and a price per night: the nights are meant.
+        if (count.Count > 1) count = [.. count.Where(c => Words().Matches(head[c]).Select(w => w.Value.TrimEnd('s')).Any(w => w.Length > 1 && Words().Matches(head[p]).Any(x => x.Value.TrimEnd('s').Equals(w, StringComparison.OrdinalIgnoreCase))))];
         if (count is not [var n] || Enumerable.Range(0, head.Count).Any(c => c != p && c != n && Whole().IsMatch(head[c]) && All(c))) return null;
         return (n, p, $"{head[n]} × {head[p]}");
     }
+    [GeneratedRegex(@"\p{L}+")] private static partial Regex Words();
     internal static decimal? Times(IReadOnlyList<string> row, (int Count, int Price, string Name) p) => p.Count < row.Count && p.Price < row.Count && Of(row[p.Count]) is { } n && Of(row[p.Price]) is { } m ? n * m : null;
     internal static decimal? Of(string cell) => Figure().Match(cell) is { Success: true } m && decimal.TryParse(m.Groups["n"].Value.Replace(",", "", StringComparison.Ordinal), System.Globalization.NumberStyles.AllowDecimalPoint | System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : null;
     [GeneratedRegex(@"^\s*(?:RM|MYR|USD|SGD|EUR|\$|€)?\s*(?<n>-?\d[\d,]*(?:\.\d+)?)\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Figure();

@@ -20,6 +20,8 @@ public interface IToolbox
     /// <summary>Everything whose name begins with that word and has a number in it: report-01.txt, report 2 final.docx. Null when that could not be found out for certain.</summary>
     Task<IReadOnlyList<string>?> NumberedAsync(string noun, string? folder, CancellationToken stop) => Task.FromResult<IReadOnlyList<string>?>(null);
     /// <summary>Files whose name holds all these words, at most fifty. Null when that could not be found out for certain.</summary>
+    /// <summary>The files that hold these words, looked for by code and not by the AI. Null when it is not known.</summary>
+    Task<IReadOnlyList<string>?> InsideAsync(string words, CancellationToken stop) => Task.FromResult<IReadOnlyList<string>?>(null);
     Task<IReadOnlyList<string>?> LikeAsync(string words, CancellationToken stop) => Task.FromResult<IReadOnlyList<string>?>(null);
     Task<Planned> PlanAsync(ToolCall call, CancellationToken stop);
     Task<Carried> CarryOutAsync(ToolCall call, Planned plan, JsonObject? proof, CancellationToken stop);
@@ -93,6 +95,11 @@ public sealed class Toolbox(AppPaths paths, Telemetry telemetry, OwnHands? own =
         catch (PipeException) { return null; }
     }
 
+    public async Task<IReadOnlyList<string>?> InsideAsync(string words, CancellationToken stop)
+    {
+        try { return await RunAsync(ToolBook.Check("find_text", new JsonObject { ["words"] = words }), 1, 3000, stop) is var seen && !seen.Text.Contains("just like that", StringComparison.Ordinal) ? seen.Items : []; }
+        catch (Exception e) when (e is PipeException or RefusedException) { return null; }
+    }
     public Task<IReadOnlyList<string>?> LikeAsync(string words, CancellationToken stop) => NamesAsync("like", words, null, stop);
     public Task<IReadOnlyList<string>?> NumberedAsync(string noun, string? folder, CancellationToken stop) => NamesAsync("numbered", noun, folder, stop);
     private async Task<IReadOnlyList<string>?> NamesAsync(string what, string name, string? folder, CancellationToken stop)

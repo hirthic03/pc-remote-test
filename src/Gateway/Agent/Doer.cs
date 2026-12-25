@@ -27,6 +27,12 @@ public sealed class Doer(IToolbox toolbox, Approvals approvals, Trust trust, Und
         return toolbox.NumberedAsync(noun, folder, stop);
     }
 
+    public Task<IReadOnlyList<string>?> InsideAsync(string words, CancellationToken stop)
+    {
+        log.Write("look", $"Looking inside files for {PathRules.Cut(words)}");
+        return toolbox.InsideAsync(words, stop);
+    }
+
     public Task<IReadOnlyList<string>?> LikeAsync(string words, CancellationToken stop)
     {
         log.Write("look", $"Looking for files whose name holds {PathRules.Cut(words)}");

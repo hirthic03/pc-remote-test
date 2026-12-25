@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace PcRemote.Gateway;
@@ -16,7 +17,7 @@ internal sealed partial record RowsMeant(string File, IReadOnlyList<string> With
     public static RowsMeant? Of(string question, IReadOnlyList<ChatLine> lines)
     {
         RowsMeant? found = null;
-        foreach (var t in Tables.Of(lines).Where(t => t.Rows.Count is >= 3 and <= 300))
+        foreach (var t in Tables.Of(lines, earlier: true).Where(t => t.Rows.Count is >= 3 and <= 300))
         {
             if (In(question, t) is not { } one) continue;
             // Two tables that both speak of it, such as two months: nothing is said about one of them alone.
@@ -38,6 +39,10 @@ internal sealed partial record RowsMeant(string File, IReadOnlyList<string> With
             if (named.Count == 0 || t.Rows.All(r => named.Contains(r[at], StringComparer.OrdinalIgnoreCase))) continue;
             picks.Add(($"{t.Head[at]} {string.Join(" or ", named.Take(4))}", r => named.Contains(r[at], StringComparer.OrdinalIgnoreCase)));
         }
+        var there = There(question, t);
+        if (there is { } then) picks.Add(then);
+        var month = Month(question, t);
+        if (month is { } inside) picks.Add(inside);
         var limited = Limit(question, t);
         if (limited is { } limit) picks.Add(limit);
         if (picks.Count is 0 or > 4) return null;
@@ -47,8 +52,47 @@ internal sealed partial record RowsMeant(string File, IReadOnlyList<string> With
         var rows = t.Rows.Where(r => picks.All(p => p.Is(r))).ToList();
         if (rows.Count > Most) return null;
         return new($"{t.File}{(t.Sheet.Length > 0 && !t.File.Contains(t.Sheet, StringComparison.OrdinalIgnoreCase) ? $", {t.Sheet}" : "")}", [.. picks.Select(p => p.With)], rows,
-            rows.Count == 0 && picks.Count > 1 ? [.. picks.Select(p => (p.With, (IReadOnlyList<IReadOnlyList<string>>)[.. t.Rows.Where(p.Is).Take(6)]))] : [], t.Rows.Count) { Head = t.Head, Question = question, Others = limited is null ? [] : [.. t.Rows.Where(r => !rows.Contains(r)).Select(Called).OfType<string>().Except(rows.Select(Called).OfType<string>(), StringComparer.OrdinalIgnoreCase)] };
+            rows.Count == 0 && picks.Count > 1 ? [.. picks.Select(p => (p.With, (IReadOnlyList<IReadOnlyList<string>>)[.. t.Rows.Where(p.Is).Take(6)]))] : [], t.Rows.Count) { Head = t.Head, Question = question, Sure = limited is not null || month is not null || there is not null, Rest = [.. t.Rows.Where(r => !rows.Contains(r))], Others = limited is null && month is null ? [] : [.. t.Rows.Where(r => !rows.Contains(r)).Select(Called).OfType<string>().Except(rows.Select(Called).OfType<string>(), StringComparer.OrdinalIgnoreCase)] };
     }
+    /// <summary>A number, a day or a month decides, and not only a name.</summary>
+    public bool Sure { get; private init; }
+    private IReadOnlyList<IReadOnlyList<string>> Rest { get; init; } = [];
+    /// <summary>What is about to be written holds a row that is not meant, or leaves one out: "everyone who arrives in January", and two who come in December were in the file.</summary>
+    public string? Unfit(string text) => Sure ? new DueRows($"with {string.Join(" and ", With)}", Rows, Rest, false).Unfit(text) : null;
+
+    /// <summary>"Everyone who arrives in January", "what is due in December?": the rows with a day in that month, in the column that he speaks of.</summary>
+    private static (string With, Func<IReadOnlyList<string>, bool> Is)? Month(string question, Table t)
+    {
+        // "In Documents" is no month.
+        if (InMonth().Matches(question).Where(x => Watch.Month(x.Groups["m"].Value) is not null).ToList() is not [var m]) return null;
+        var month = Watch.Month(m.Groups["m"].Value)!.Value;
+        var days = Enumerable.Range(0, t.Head.Count).Where(c => t.Rows.All(r => r[c].Length == 0 || Tables.Day(r, c) is not null) && t.Rows.Any(r => Tables.Day(r, c) is not null)).ToList();
+        if (days.Count == 0) return null;
+        var stay = Tables.Stay(t.Head, t.Rows);
+        int? column = stay is var (from, to) ? Arrives().IsMatch(question) ? from : Leaves().IsMatch(question) ? to : null : days is [var only] ? only : days.Where(c => Word().Matches(t.Head[c]).Any(w => w.Value.Length > 2 && Glossary.Whole(w.Value, question))).ToList() is [var named] ? named : null;
+        if (column is not { } at) return null;
+        var year = int.TryParse(m.Groups["y"].Value, out var y) ? y : (int?)null;
+        return ($"{t.Head[at]} in {CultureInfo.InvariantCulture.DateTimeFormat.GetMonthName(month)}{(year is null ? "" : $" {year}")}", r => Tables.Day(r, at) is { } d && d.Month == month && (year is null || d.Year == year));
+    }
+    [GeneratedRegex(@"\b(?:in|during|for|within|pada|dalam|untuk|bulan)\s+(?:bulan\s+)?(?<m>\p{L}{3,9})\b(?:\s+(?<y>20\d{2}))?", How)] private static partial Regex InMonth();
+    [GeneratedRegex(@"\b(?:arriv\w*|check\w*\s?-?in|com(?:e|es|ing)|start\w*|begin\w*|tiba|masuk|datang|mula)\b", How)] private static partial Regex Arrives();
+    [GeneratedRegex(@"\b(?:leav(?:e|es|ing)|depart\w*|check\w*\s?-?out|end|ends|keluar|balik|tamat)\b", How)] private static partial Regex Leaves();
+
+    /// <summary>"Who is in the house on 31 December?", "is Hibiscus free on 2 January?": whoever came before that day and leaves after it.</summary>
+    private static (string With, Func<IReadOnlyList<string>, bool> Is)? There(string question, Table t)
+    {
+        if (Coming().IsMatch(question) || Tables.Stay(t.Head, t.Rows) is not var (from, to) || FactReader.Of(question).Where(f => f.Kind == "date" && f.Day is not null && f.Month is not null).ToList() is not [var said]) return null;
+        // "31 December" without a year: the one that fits to the days in the table.
+        var years = t.Rows.SelectMany(r => new[] { Tables.Day(r, from)?.Year, Tables.Day(r, to)?.Year }).OfType<int>().Distinct().Order().ToList();
+        var days = said.Whole is { } whole ? [whole] : years.Where(y => said.Day <= DateTime.DaysInMonth(y, said.Month!.Value)).Select(y => new DateOnly(y, said.Month!.Value, said.Day!.Value)).ToList();
+        var night = Tables.Overnight(t.Head);
+        bool Is(IReadOnlyList<string> r, DateOnly d) => Tables.Day(r, from) is { } a && Tables.Day(r, to) is { } b && a <= d && (night ? d < b : d <= b);
+        if (days.Count == 0) return null;
+        var day = days.FirstOrDefault(d => t.Rows.Any(r => Is(r, d)), days.MinBy(d => t.Rows.Min(r => Math.Abs((Tables.Day(r, from)?.DayNumber ?? 0) - d.DayNumber))));
+        return ($"there on {day.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)}", r => Is(r, day));
+    }
+    [GeneratedRegex(@"\b(?:arriv\w*|leav\w*|depart\w*|check\w*\s?-?(?:in|out)|com(?:e|es|ing)|book\w*\s+on|starts?|begins?|ends?|due|tiba|keluar|masuk)\b", How)] private static partial Regex Coming();
+
     /// <summary>"Who failed, if you need 50 to pass?", "which invoices are over RM 5,000?": the rows on that side of the number.</summary>
     private static (string With, Func<IReadOnlyList<string>, bool> Is)? Limit(string question, Table t)
     {
@@ -88,7 +132,7 @@ internal sealed partial record RowsMeant(string File, IReadOnlyList<string> With
         if (!cell.Any(char.IsLetter)) return false;
         if (Glossary.Whole(cell, question)) return true;
         // "Siva" for "Mr Siva", "Tuesday" for "Tuesday 29 December". A word that several cells have in common names none of them.
-        return Word().Matches(cell) is { Count: <= 5 } words && words.Select(w => w.Value).Any(w => w.Length >= 4 && !AgentPrompts.IsSmallWord(w) && Watch.Month(w) is null && Glossary.Whole(w, question) && all.Count(o => Glossary.Whole(w, o)) == 1);
+        return Word().Matches(cell) is { Count: <= 5 } words && words.Select(w => w.Value).Any(w => (w.Length >= 4 || w.Length == 3 && char.IsUpper(w[0]) && question.Contains(w, StringComparison.Ordinal)) && !AgentPrompts.IsSmallWord(w) && Watch.Month(w) is null && Glossary.Whole(w, question) && all.Count(o => Glossary.Whole(w, o)) == 1);
     }
 
     private string Say(IEnumerable<IReadOnlyList<string>> rows) => string.Join("; ", rows.Select(r => string.Join(", ", r.Select((v, i) => (v, i)).Where(x => x.v.Length > 0).Select(x => Bare(x.i) ? $"{Head[x.i]} {x.v}" : x.v))));

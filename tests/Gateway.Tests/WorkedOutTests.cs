@@ -302,6 +302,7 @@ public sealed class WorkedOutTests
     [InlineData("Item|Pieces|Price each|Total", "a|2|3|6", null)]
     [InlineData("Item|Pieces|Colour", "a|2|red", null)]
     [InlineData("Item|Pieces|Boxes|Price each", "a|2|1|3", null)]
+    [InlineData("Guest|Persons|Nights|Price per night", "a|2|3|100", "Nights × Price per night")]
     public void What_a_row_comes_to(string head, string row, string? name) => Assert.Equal(name, Tables.Product(head.Split('|'), [row.Split('|')])?.Name);
 
     private const string Stock = "[sheet Stock]\n1: Item | In stock | Unit | Order when below\n2: Flour | 18 | kg | 20\n3: Sugar | 25 | kg | 10\n4: Butter | 6 | kg | 8\n5: Eggs | 120 | pieces | 90\n6: Ground almonds | 2 | kg | 3\n7: Coconut milk | 9 | litre | 5";
@@ -515,4 +516,81 @@ public sealed class WorkedOutTests
     {
         const string asks = "Who failed, if you need 50 to pass?"; Assert.Equal(fault, RowsMeant.Of(asks, Sheet(asks, Marks))!.Fault(answer) is not null);
     }
+
+    private const string Bookings = "[sheet B]\n1: Guest | Room | Arrives | Leaves | Persons | Price per night RM | Deposit RM | Source\n2: Lena Hoffmann | Coconut | 2026-12-27 | 2027-01-02 | 2 | 180 | 300 | Website\n3: Tom Baker | Mangrove | 2026-12-26 | 2026-12-29 | 1 | 140 | 0 | Agent\n4: Marco Rossi | Coconut | 2027-01-08 | 2027-01-15 | 2 | 160 | 0 | Agent";
+    [Fact]
+    public void Nights_are_counted_between_two_days()
+    {
+        const string asks = "How many nights does Lena stay and what does she have to pay altogether?";
+        var r = RowsMeant.Of(asks, Sheet(asks, Bookings))!; Assert.Contains("Nights 6, Nights × Price per night RM 1,080", r.Text, StringComparison.Ordinal); Assert.Null(r.Fault("She stays 6 nights and pays RM 1,080."));
+        Assert.Contains(Sums.Facts(Sheet("How much do all of them pay in total?", Bookings), "How much do all of them pay in total?"), f => f.Contains("column Nights × Price per night RM: all 3 rows together are 2,620 = 1,080 (Lena Hoffmann) + 420 (Tom Baker) + 1,120 (Marco Rossi)", StringComparison.Ordinal));
+        // A question that goes on, for which nothing is read again.
+        List<ChatLine> more = [.. Sheet(asks, Bookings), new(3, "ai", "6 nights, RM 1,080.", default, null, null), new(4, "you", "And how much does Tom pay?", default, null, null)];
+        Assert.Contains("RM 420", RowsMeant.Of("And how much does Tom pay?", more)!.Text, StringComparison.Ordinal);
+    }
+    [Fact]
+    public void A_row_with_empty_cells_at_its_end_belongs_to_the_table()
+    {
+        const string asks = "Who failed, if you need 50 to pass?";
+        Assert.Equal("Emir Haziq", Assert.Single(RowsMeant.Of(asks, Sheet(asks, "[sheet R]\n1: Name | Maths | Physics | Science\n2: Aina Sofea | 78\n3: Benjamin Teo |  | 54\n4: Emir Haziq |  |  | 47\n5: Farhana Aziz | 62"))!.Rows)[0]);
+    }
+
+    [Theory]
+    [InlineData("Who is in the house on 31 December?", "Lena Hoffmann")]
+    [InlineData("Who is there on 28 December 2026?", "Lena Hoffmann,Tom Baker")]
+    [InlineData("Is Coconut free on 2 January?", "")]
+    [InlineData("Is Coconut free on 10 January?", "Marco Rossi")]
+    public void Who_is_there_on_a_day(string question, string names) => Assert.Equal(names, string.Join(',', RowsMeant.Of(question, Sheet(question, Bookings))!.Rows.Select(r => r[0])));
+
+    [Theory]
+    [InlineData("The agreement runs from 1 April 2026 for 24 months.", "31 March 2028")]
+    [InlineData("Tenancy for 2 years from 1 January 2026.", "31 December 2027")]
+    [InlineData("This offer is valid for 60 days from 1 December 2026.", "30 January 2027")]
+    [InlineData("Warranty: 24 months from 14 July 2025.", "14 July 2027")]
+    public void An_agreement_ends_the_day_before(string paper, string day) => Assert.Contains($"end on {day}", Assert.Single(Terms.Facts([("a.docx", paper)])), StringComparison.Ordinal);
+    [Fact]
+    public void The_following_month_has_a_name()
+    {
+        var f = Terms.Following("When does TravelNest pay out the money for December?", [("a.docx", "Paid out on the 5th of the following month.")], Christmas);
+        Assert.Equal("for December, the 5th of the following month is 5 January 2027 (a.docx)", Assert.Single(f));
+        Assert.NotNull(Terms.Unnamed(f, "On the 5th of the following month.")); Assert.Null(Terms.Unnamed(f, "On 5 January 2027.")); Assert.Null(Terms.Unnamed(f, "On the 5th of the following month, which is 5 January.")); Assert.Null(Terms.Unnamed(f, "By transfer."));
+        Assert.Empty(Terms.Following("When do they pay?", [("a.docx", "on the 5th of the following month")], Christmas));
+    }
+
+    private const string Income = "[sheet I]\n1: Month | Rooms RM | Breakfast RM\n2: August | 5000 | 400\n3: September | 5400 | 480\n4: October | 6150 | 615\n5: November | 3900 | 330\n6: December | 4100 | 350";
+    [Theory]
+    [InlineData("How much did breakfast bring in from September to November?", "column Breakfast RM: 1,425")]
+    [InlineData("Total for breakfast between September and November", "column Breakfast RM: 1,425")]
+    [InlineData("How much did breakfast bring in in September and November together?", "column Breakfast RM: 810")]
+    public void From_one_month_to_another_includes_those_between(string asks, string fact) => Assert.Contains(Sums.Facts(Sheet(asks, Income), asks), f => f.Contains(fact, StringComparison.Ordinal));
+
+    [Theory]
+    [InlineData("By when do I have to renew the licence?", "You must renew it at least 30 days before 14 February 2027.", "30 days before 14 February 2027 is 15 January 2027")]
+    [InlineData("When must it be paid?", "Two weeks after 3 March 2027.", "2 weeks after 3 March 2027 is 17 March 2027")]
+    [InlineData("By when do I have to renew the licence?", "By 15 January 2027, that is 30 days before 14 February 2027.", null)]
+    [InlineData("What does it cost?", "RM 220, to be paid 30 days before 14 February 2027.", null)]
+    public void Days_before_a_day_are_counted(string question, string answer, string? day)
+    {
+        Assert.Equal(day, Terms.Behind(question, answer)); Assert.Equal(day is not null, (Reckoned.Nothing with { Question = question }).Fault(answer) is not null);
+    }
+    [Fact]
+    public void A_licence_from_one_day_to_another_has_its_last_day() => Assert.Contains("is 15 January 2027", Assert.Single(Terms.Early("By when do I have to renew the licence?", [("l.pdf", "Valid from 15 February 2026 to 14 February 2027\nRenewal: at least 30 days before the end, fee RM 220.00")])), StringComparison.Ordinal);
+
+    [Fact]
+    public void Only_those_who_arrive_in_that_month_are_written_down()
+    {
+        const string order = "Write a csv file january.csv in Documents with guest, room, arrival and departure of everyone who arrives in January"; var r = RowsMeant.Of(order, Sheet(order, Bookings))!;
+        Assert.Equal("Marco Rossi", Assert.Single(r.Rows)[0]); Assert.True(r.Sure);
+        Assert.Contains("Lena Hoffmann", r.Unfit("Guest,Room,Arrives,Leaves\nLena Hoffmann,Coconut,2026-12-27,2027-01-02\nMarco Rossi,Coconut,2027-01-08,2027-01-15"), StringComparison.Ordinal);
+        Assert.Null(r.Unfit("Guest,Room,Arrives,Leaves\nMarco Rossi,Coconut,2027-01-08,2027-01-15"));
+        const string leaves = "Who leaves in January?"; Assert.Equal(["Lena Hoffmann", "Marco Rossi"], RowsMeant.Of(leaves, Sheet(leaves, Bookings))!.Rows.Select(x => x[0]));
+        // Only a name decides: then nothing is held back.
+        const string name = "Write tom.txt with the booking of Tom Baker"; Assert.Null(RowsMeant.Of(name, Sheet(name, Bookings))!.Unfit("Lena Hoffmann, Coconut, 2026-12-27"));
+    }
+    [Theory]
+    [InlineData("Take it off the list of things to repair.", "things repair")] [InlineData("Add toilet paper to the shopping list", "shopping")] [InlineData("Cross the milk off my shopping list", "shopping")]
+    public void What_he_calls_his_paper(string order, string paper) => Assert.Equal([paper], Watch.Papers(order));
+    [Theory]
+    [InlineData("The owner did not send a new message in this turn.", true)] [InlineData("The reply is on your desktop.", false)] [InlineData("The owner of the shop is Madam Goh.", false)]
+    public void He_is_spoken_to_himself(string answer, bool fault) => Assert.Equal(fault, (Reckoned.Nothing with { Question = "Write it" }).Fault(answer) is not null);
 }

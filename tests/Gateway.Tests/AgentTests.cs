@@ -56,12 +56,16 @@ public sealed class AgentTests : IDisposable
         public Task<Seen> RunAsync(ToolCall call, int first, int room, CancellationToken stop) { Did.Add(call.Tool.Name); return Task.FromResult(new Seen(result(call), call.Tool.Name == "find_text" ? Found : call.Tool.Name == "find_files" ? Named : [], "read")); }
         public Task<Planned> PlanAsync(ToolCall call, CancellationToken stop) => refuse is null ? Task.FromResult(new Planned("p", [call.Say()])) : throw new PipeException(refuse);
         public Task<Carried> CarryOutAsync(ToolCall call, Planned plan, JsonObject? proof, CancellationToken stop) { Did.Add(call.Tool.Name); Calls.Add(call.Args.ToJsonString()); return Task.FromResult(new Carried("Done.", "done", "u")); }
+        /// <summary>Files that are called like a word. None is the usual case here.</summary>
+        public string[]? Called, Within;
+        public Task<IReadOnlyList<string>?> InsideAsync(string words, CancellationToken stop) => Task.FromResult<IReadOnlyList<string>?>(Within);
+        public Task<IReadOnlyList<string>?> LikeAsync(string words, CancellationToken stop) => Task.FromResult<IReadOnlyList<string>?>(Called?.Where(c => c.Contains(words, StringComparison.OrdinalIgnoreCase)).ToList());
         public Task<string> UndoAsync(string id, CancellationToken stop) => Task.FromResult("Undone.");
         public Task<string?> FateAsync(string id) => Task.FromResult<string?>(null);
     }
 
     private JsonObject? _proof;
-    private string[]? _found, _named;
+    private string[]? _found, _named, _called, _within;
     private readonly List<string> _whys = [];
     private string[]? _doubt;
     private readonly string _root = Directory.CreateTempSubdirectory("pcr-agent-").FullName;
@@ -73,7 +77,7 @@ public sealed class AgentTests : IDisposable
         var paths = AppPaths.Under(Path.Combine(_root, Guid.NewGuid().ToString("N")));
         Directory.CreateDirectory(paths.Data);
         using var chats = new ChatStore(paths, time, NullLogger<ChatStore>.Instance);
-        var (log, trust, brain, tools) = (new ChainedLog(paths.Log, time), new Trust(paths), new Puppet(says), new Shelf(result ?? (_ => "nothing special"), refuse) { Found = _found ?? ["/home/x/a.txt"], There = there, Named = _named ?? [] });
+        var (log, trust, brain, tools) = (new ChainedLog(paths.Log, time), new Trust(paths), new Puppet(says), new Shelf(result ?? (_ => "nothing special"), refuse) { Found = _found ?? ["/home/x/a.txt"], There = there, Named = _named ?? [], Called = _called, Within = _within });
         var asking = new Approvals(log, time);
         if (same is not null) brain.Same = same;
         if (values is not null) brain.Values = values;
@@ -188,6 +192,38 @@ public sealed class AgentTests : IDisposable
         Assert.Contains("120 + 10 = 130, so 130 from January", brain.Asked[^1].Rest, StringComparison.Ordinal); Assert.DoesNotContain("140", brain.Asked[^1].Rest, StringComparison.Ordinal);
         // For an order that changes something there are no notes.
         (brain, _, _, _) = await AskAsync("Create a folder Test in Documents", [Box("change"), Act("make_folder", """{"folder":"documents/Test"}"""), Act("answer"), "Done."]); Assert.Empty(brain.Noted);
+    }
+    [Fact]
+    public async Task A_word_that_stands_in_nothing_that_was_read_leads_to_the_other_paper()
+    {
+        _found = _within = ["/home/x/Agreement TravelNest.docx"];
+        string Result(ToolCall c) => c.Tool.Name == "find_text" ? "1 files hold \"commission\", newest first.\n1. Agreement TravelNest.docx (Word)\n   … 15 percent commission …" : c.Args.ToJsonString().Contains("TravelNest", StringComparison.Ordinal) ? "Agreement TravelNest.docx (1 KB, 1 Dec 2026), the whole file:\n15 percent commission on every booking." : "Bookings.txt (1 KB, 1 Dec 2026), the whole file:\nMarco Rossi, booking, RM 1,120.00";
+        var (brain, tools, _, _) = await AskAsync("What do we get for the booking of Marco Rossi after the commission?", [Box("files"), Act("read_file", """{"file":"documents/Bookings.txt"}"""), Act("answer"), Act("answer"), "You get RM 952."], Result);
+        Assert.Equal(["read_file", "find_text", "read_file"], tools.Did); Assert.Contains("15 percent commission on every booking", brain.Asked[^1].Rest, StringComparison.Ordinal);
+        // Every word of the question stands in what was read: nothing more is looked for.
+        (_, tools, _, _) = await AskAsync("What does Marco Rossi pay for his booking?", [Box("files"), Act("read_file", """{"file":"documents/Bookings.txt"}"""), Act("answer"), "RM 1,120."], Result); Assert.Equal(["read_file"], tools.Did);
+        _found = _within = null;
+    }
+    [Fact]
+    public async Task A_file_that_is_called_after_a_word_of_the_question_is_seen_first()
+    {
+        _called = ["/home/x/Desktop/things to repair.txt", "/home/x/Bills/Boat repair.pdf", "/home/x/disrepair.txt"]; _named = _called[..2];
+        var (_, tools, _, _) = await AskAsync("What needs to be repaired?", [Box("files"), Act("read_file", """{"file":1}"""), Act("answer"), "The shower."], c => c.Tool.Name == "read_file" ? "things to repair.txt (1 KB, 1 Dec 2026), the whole file:\n- shower" : "2 found, newest first.");
+        Assert.Equal(["find_files", "read_file"], tools.Did);
+        // Too many are called like that, or he names the file himself.
+        _called = [.. Enumerable.Range(1, 9).Select(i => $"/home/x/repair {i}.txt")];
+        (_, tools, _, _) = await AskAsync("What needs to be repaired?", [Box("files"), Act("answer"), "Nothing."]); Assert.DoesNotContain("find_files", tools.Did);
+        (_called, _named) = (null, null);
+    }
+    [Fact]
+    public async Task A_list_of_his_that_is_there_gets_no_second_one()
+    {
+        _called = ["/home/x/Desktop/shopping list.txt"]; _named = _called;
+        var (_, tools, _, _) = await AskAsync("Add toilet paper to the shopping list", [Box("change"), Act("write_file", """{"file":"shopping_list.txt","text":"toilet paper"}"""), Act("add_to_file", """{"file":1,"text":"toilet paper"}"""), Act("answer"), "It is on your list."]);
+        Assert.Equal(["find_files", "add_to_file"], tools.Did); Assert.Contains("/home/x/Desktop/shopping list.txt", Assert.Single(tools.Calls), StringComparison.Ordinal);
+        (_called, _named) = (null, null);
+        // There is none: then a new one is written.
+        (_, tools, _, _) = await AskAsync("Add toilet paper to the shopping list", [Box("change"), Act("write_file", """{"file":"documents/shopping_list.txt","text":"toilet paper"}"""), Act("answer"), "It is on your list."]); Assert.Contains("write_file", tools.Did);
     }
     [Fact]
     public async Task What_stands_in_his_files_is_not_answered_out_of_its_own_head()
@@ -592,7 +628,7 @@ public sealed class AgentTests : IDisposable
 
     [Theory]
     [InlineData("Valid for 60 days from 1 December 2026.", "60 days from 1 December 2026 end on 30 January 2027")] [InlineData("The warranty runs for twelve (12) months after 15/03/2026", "12 months from 15 March 2026 end on 15 March 2027")] [InlineData("Sah selama 30 hari dari 5 Januari 2027", "30 days from 5 January 2027 end on 4 February 2027")]
-    [InlineData("from 1 December 2026 for 2 weeks", "2 weeks from 1 December 2026 end on 15 December 2026")] [InlineData("Lease from 1 January 2026, for a period of 2 years", "2 years from 1 January 2026 end on 1 January 2028")]
+    [InlineData("from 1 December 2026 for 2 weeks", "2 weeks from 1 December 2026 end on 15 December 2026")] [InlineData("Lease from 1 January 2026, for a period of 2 years", "2 years from 1 January 2026 end on 31 December 2027")]
     [InlineData("Claims within 90 days after the expiry date.", "")] [InlineData("14 working days from 1 December 2026", "")] [InlineData("Pay within 30 days.", "")] [InlineData("60 days from now, see 1 December 2026", "")] [InlineData("Completion time: 22 weeks.", "")]
     public void When_a_time_ends_is_worked_out_by_the_calendar(string paper, string end) => Assert.Equal(end, string.Join('|', Terms.Facts([("a.docx", paper)])).Replace(" (a.docx)", "", StringComparison.Ordinal));
 

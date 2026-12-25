@@ -27,7 +27,7 @@ jobs:
         with: { global-json-file: global.json }
       - uses: actions/setup-node@v4
         with: { node-version: 24.19.0 }
-      - run: scripts/test.sh > /dev/null
+      - run: scripts/test.sh > /tmp/units.txt 2>&1 || { grep -aE "FAIL|Failure|Expected|Actual|Error|at PcRemote" /tmp/units.txt | tail -60; exit 1; }
       - run: cd web && for i in 1 2 3; do timeout 8m npx playwright-core install chromium && exit 0; sleep 5; done; exit 1
       - run: mkdir -p /tmp/small && sudo mount -t tmpfs -o size=61440k tmpfs /tmp/small && sudo chmod 777 /tmp/small
       - env: { ONLY: "${{ matrix.only }}", HOW: "${{ matrix.how }}", QUIET: "${{ matrix.quiet || '6' }}" }

@@ -29,7 +29,9 @@ internal sealed partial record Reckoned(Ranking? Order, string? Sum, decimal? Re
     public IReadOnlyList<string> Early { get; init; } = [];
     /// <summary>"Two months of rent", with the rent standing in the same paper.</summary>
     public IReadOnlyList<string> Months { get; init; } = [];
-    private IReadOnlyList<string> Worked => [.. Early, .. Months];
+    /// <summary>"The 5th of the following month", with the day that it is.</summary>
+    public IReadOnlyList<string> Following { get; init; } = [];
+    private IReadOnlyList<string> Worked => [.. Early, .. Months, .. Following];
     /// <summary>Sums out of the notes that the AI wrote for itself. Code has worked them out again, and all their numbers were read.</summary>
     public IReadOnlyList<string> Noted { get; init; } = [];
     /// <summary>Which rows are overdue, unpaid or paid.</summary>
@@ -114,6 +116,9 @@ internal sealed partial record Reckoned(Ranking? Order, string? Sum, decimal? Re
     }
 
     /// <summary>"How much did we spend on the van this year?" "RM 540 on the service and RM 620 on tyres." Both are right, and he has to add them up himself.</summary>
+    /// <summary>"The owner did not send a new message in this turn." That was the whole answer after his file had been written.</summary>
+    private string? Beside(string answer) => Odd().IsMatch(answer) && !Odd().IsMatch(Question) ? "You speak to him himself, on his phone. Do not speak of an owner, a user, a message or a turn. Say in one or two sentences what he asked for, or what was done." : null;
+    [GeneratedRegex(@"\b(?:the\s+(?:owner|user)\s+(?:did|has|have|is|was|asked|wants|sent)|no\s+new\s+message|(?:in\s+)?this\s+turn|newest\s+message)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Odd();
     /// <summary>He asked in Tamil which subject Benjamin takes, and the answer was "You will study Maths from January".</summary>
     private string? Tongue(string answer) => (AgentPrompts.Language(Question), AgentPrompts.Language(answer)) switch
     {
@@ -157,6 +162,13 @@ internal sealed partial record Reckoned(Ranking? Order, string? Sum, decimal? Re
     [GeneratedRegex(@"\b(?:enough|sufficient|cukup)\b|^\s*(?:yes|ya)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Plenty();
     [GeneratedRegex(@"\b(?:yes|no|not|enough|sufficient|suffices?|cukup|ya|tidak|tak)\b|n['’]t\b|போதும்|போதாது|ஆம்|இல்லை", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Says_();
     [GeneratedRegex(@"\b(?:not\s+(?:found|stated|given|mentioned|named|known|say|clear|set|fixed)|(?:did|do|does|could|can)(?:\s+not|n['’]t)\s+(?:find|say|state|mention|name|know|give|show)|no\s+(?:date|day|time|information|info|mention|number|price|amount|record|entry|details?|data)|nothing|none|never|unknown|tidak\s+(?:jumpa|menjumpai|menemui|ditemui|dinyatakan|disebut\w*|menyatakan|menyebut|tahu|dapat|ada)|tak\s+(?:jumpa|tahu|ada)|tiada|belum\s+(?:ditetapkan|dinyatakan))\b|^\s*(?:no|tidak)\b|இல்லை|தெரியவில்லை|காணவில்லை|கிடைக்கவில்லை", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Nothing_();
+    /// <summary>The answer names a number of days before or after a day, and code says which day that is.</summary>
+    private string? Counting(string answer)
+    {
+        if (Terms.Behind(Question, answer) is not { } day) return null;
+        if (!_added.Contains(day)) _added.Add(day);
+        return $"The answer leaves the counting to him. {day}. Give that day.";
+    }
     private readonly List<string> _added = [];
     private string? NotAdded(string answer)
     {
@@ -176,9 +188,9 @@ internal sealed partial record Reckoned(Ranking? Order, string? Sum, decimal? Re
     [GeneratedRegex(@"(?:RM|MYR|USD|SGD|\$|€)\s?[\d,.]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Priced();
 
     /// <summary>What an answer has wrong, said to the model. Null when it fits what code found.</summary>
-    public string? Fault(string answer) => Deeds.Fault(answer) ?? Unknown(answer) ?? NoSuch?.Fault(answer) ?? Turned(answer) ?? Terms.Fault(Ends, answer) ?? Terms.Uncounted(Early, answer) ?? Reckoner.Uncounted(Months, answer) ?? Rows?.Fault(answer) ?? Picked?.Fault(answer) ?? NotAdded(answer) ?? LeftOut(answer) ?? Tongue(answer) ?? Given.Select(g => g.Fault(answer)).FirstOrDefault(f => f is not null) ?? Moves.Select(m => m.Fault(Question, answer)).FirstOrDefault(f => f is not null) ?? Sums.Fault(Tables, answer) ?? Order?.Fault(answer) ?? (Range is { } r && !r.Told(answer) ? $"The answer does not name them all. {r.Text}" : null) ?? (GivesResult(answer) ? null : $"The PC has worked it out: {Sum}. The answer has to give that result.");
+    public string? Fault(string answer) => Beside(answer) ?? Deeds.Fault(answer) ?? Unknown(answer) ?? NoSuch?.Fault(answer) ?? Turned(answer) ?? Terms.Fault(Ends, answer) ?? Terms.Uncounted(Early, answer) ?? Counting(answer) ?? Reckoner.Uncounted(Months, answer) ?? Terms.Unnamed(Following, answer) ?? Rows?.Fault(answer) ?? Picked?.Fault(answer) ?? NotAdded(answer) ?? LeftOut(answer) ?? Tongue(answer) ?? Given.Select(g => g.Fault(answer)).FirstOrDefault(f => f is not null) ?? Moves.Select(m => m.Fault(Question, answer)).FirstOrDefault(f => f is not null) ?? Sums.Fault(Tables, answer) ?? Order?.Fault(answer) ?? (Range is { } r && !r.Told(answer) ? $"The answer does not name them all. {r.Text}" : null) ?? (GivesResult(answer) ? null : $"The PC has worked it out: {Sum}. The answer has to give that result.");
     /// <summary>The same, said to the owner.</summary>
-    public string? Told(string answer) => Unknown(answer) is not null ? $"the PC searched all files, and {string.Join(" and ", Absent.Select(n => $"“{n}”"))} stands in none of them" : Turned(answer) is not null ? $"the calendar says, {string.Join(' ', Calendar)}" : NoSuch?.Fault(answer) is not null ? $"no paper that was found speaks of “{NoSuch.Thing}” together with “{NoSuch.Name}”" : Terms.Fault(Ends, answer) is not null ? $"by the calendar, {string.Join("; ", Ends)}" : Terms.Uncounted(Early, answer) is not null ? $"by the calendar, {string.Join("; ", Early)}" : Reckoner.Uncounted(Months, answer) is not null ? string.Join("; ", Months) : Rows?.Fault(answer) is not null ? Rows.Seen : Picked?.Fault(answer) is not null ? Picked.Text : Given.FirstOrDefault(g => g.Fault(answer) is not null) is { } price ? $"the PC worked it out, {price.Text}" : Moves.FirstOrDefault(m => m.Fault(Question, answer) is not null) is { } day ? $"{day.Old.Said} no longer holds, the paper says: “{PathRules.Cut(day.Line)}”" : Sums.Fault(Tables, answer) is not null ? $"the PC added it up, {string.Join("; ", Sums.Right(Tables))}" : Order?.Fault(answer) is not null ? $"the PC compared the values, {Order.Text}" : Range is { } r && !r.Told(answer) ? $"the PC counted the names. {r.Text}" : GivesResult(answer) ? null : $"the PC worked it out, {Sum}";
+    public string? Told(string answer) => Unknown(answer) is not null ? $"the PC searched all files, and {string.Join(" and ", Absent.Select(n => $"“{n}”"))} stands in none of them" : Turned(answer) is not null ? $"the calendar says, {string.Join(' ', Calendar)}" : NoSuch?.Fault(answer) is not null ? $"no paper that was found speaks of “{NoSuch.Thing}” together with “{NoSuch.Name}”" : Terms.Fault(Ends, answer) is not null ? $"by the calendar, {string.Join("; ", Ends)}" : Terms.Uncounted(Early, answer) is not null ? $"by the calendar, {string.Join("; ", Early)}" : Reckoner.Uncounted(Months, answer) is not null ? string.Join("; ", Months) : Terms.Unnamed(Following, answer) is not null ? $"by the calendar, {string.Join("; ", Following)}" : Rows?.Fault(answer) is not null ? Rows.Seen : Picked?.Fault(answer) is not null ? Picked.Text : Given.FirstOrDefault(g => g.Fault(answer) is not null) is { } price ? $"the PC worked it out, {price.Text}" : Moves.FirstOrDefault(m => m.Fault(Question, answer) is not null) is { } day ? $"{day.Old.Said} no longer holds, the paper says: “{PathRules.Cut(day.Line)}”" : Sums.Fault(Tables, answer) is not null ? $"the PC added it up, {string.Join("; ", Sums.Right(Tables))}" : Order?.Fault(answer) is not null ? $"the PC compared the values, {Order.Text}" : Range is { } r && !r.Told(answer) ? $"the PC counted the names. {r.Text}" : GivesResult(answer) ? null : $"the PC worked it out, {Sum}";
 
     private bool GivesResult(string answer) => Several || Result is not { } r || FactReader.Of(answer).Any(f => f.StandsIn(Fact.Number(r.ToString("0.############", CultureInfo.InvariantCulture), ""), rounded: true));
 }
