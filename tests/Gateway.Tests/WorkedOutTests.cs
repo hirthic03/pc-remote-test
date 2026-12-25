@@ -370,6 +370,10 @@ public sealed class WorkedOutTests
     [InlineData("Write a text file shopping.txt on my desktop with milk, eggs and bread", false)]
     [InlineData("Create a file notes.txt in my Documents folder with the text hello", false)]
     [InlineData("What does each recipe contain?", false)]
+    [InlineData("Make an Excel file documents/prices.xlsx with the columns Item and Price. Pipe costs 88.40 and sand costs 45.", false)]
+    [InlineData("Make a table in Excel with the columns Name and Phone", false)]
+    [InlineData("Write a csv file with the heading day, hours and two rows: Monday 8, Tuesday 7", false)]
+    [InlineData("Write unpaid.csv with the names and the amounts of all customers who owe more than 2000 and less than 5000", true)]
     public void What_is_to_be_written_stands_in_his_files(string order, bool sourced) => Assert.Equal(sourced, Sourced.Is(order));
 
     [Theory]
