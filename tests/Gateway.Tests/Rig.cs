@@ -26,6 +26,8 @@ internal sealed class FakeMachine : IMachine
 internal sealed class Rig : IAsyncDisposable
 {
     /// <summary>Clears a folder of a test. Something that is just ending may still write into it for a moment.</summary>
+    /// <summary>Windows lets nobody write a file that a program is reading at that very moment. A moment later it does.</summary>
+    public static void Write(string path, string text) { for (var i = 0; ; i++) try { File.WriteAllText(path, text); return; } catch (Exception e) when ((e is IOException or UnauthorizedAccessException) && i < 80) { Thread.Sleep(25); } }
     public static void Sweep(string folder) { for (var i = 0; ; i++) try { Directory.Delete(folder, true); return; } catch (Exception e) when (e is IOException or UnauthorizedAccessException && i < 40) { Thread.Sleep(100); } }
 
     public const string Host = "pc.tail1234.ts.net";

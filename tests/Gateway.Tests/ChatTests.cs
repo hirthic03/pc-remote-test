@@ -48,7 +48,7 @@ public sealed class ChatTests : IDisposable
             for (var i = 4096; i < bytes.Length; i++) bytes[i] = (byte)(i * 7);
             File.WriteAllBytes(_paths.Chats, bytes);
         }
-        else File.WriteAllText(_paths.Chats, content);
+        else Rig.Write(_paths.Chats, content);
         using var fresh = Store();
         Assert.Empty(fresh.List());
         fresh.Add(fresh.Create().Id, "you", "works");
@@ -165,7 +165,7 @@ public sealed class ChatTests : IDisposable
     {
         var now = _time.GetUtcNow();
         if (file is "nofile" or "trouble") File.WriteAllBytes(_paths.NightInbox, JsonSerializer.SerializeToUtf8Bytes(new NightStatus { ReadAt = now, Problem = file == "nofile" ? NightStatus.NoFile : "x" }, CoreJson.Default.NightStatus));
-        else if (file is not null) File.WriteAllText(_paths.NightInbox, file);
+        else if (file is not null) Rig.Write(_paths.NightInbox, file);
         Assert.Equal(free, new BrainService(_paths, new FakeMachine(), _time, NullLogger<BrainService>.Instance).Worker(now) is null);
     }
 }

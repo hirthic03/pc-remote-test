@@ -34,7 +34,7 @@ public sealed class EarsTests : IDisposable
     private Ears Make(string mood)
     {
         var (script, model) = (Path.Combine(_root, "engine.js"), Path.Combine(_root, "model.bin"));
-        File.WriteAllText(script, Engine); File.WriteAllText(model, "");
+        Rig.Write(script, Engine); Rig.Write(model, "");
         return _ears = new Ears(new EarsSettings { Model = model, Threads = 2, Exe = "node", Args = [script, mood] }, _time, NullLogger.Instance);
     }
     private int Starts => File.ReadAllText(Path.Combine(_root, "model.bin.starts")).Length;

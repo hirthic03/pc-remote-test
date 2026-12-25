@@ -17,7 +17,7 @@ public sealed class WakeTests : IDisposable
     public void Dispose() { for (var i = 0; ; i++) try { Directory.Delete(_root, true); return; } catch (IOException) when (i < 40) { Thread.Sleep(100); } }
 
     private void Worker(string note, TimeSpan? beatAgo = null, TimeSpan? readAgo = null, string? problem = null, TimeSpan? jobsAgo = null) =>
-        File.WriteAllText(_paths.NightInbox, JsonSerializer.Serialize(new { readAt = _time.GetUtcNow() - (readAgo ?? default), beatAt = problem is null ? _time.GetUtcNow() - (readAgo ?? default) - (beatAgo ?? default) : (DateTimeOffset?)null, jobsAt = _time.GetUtcNow() - jobsAgo, note, problem }));
+        Rig.Write(_paths.NightInbox, JsonSerializer.Serialize(new { readAt = _time.GetUtcNow() - (readAgo ?? default), beatAt = problem is null ? _time.GetUtcNow() - (readAgo ?? default) - (beatAgo ?? default) : (DateTimeOffset?)null, jobsAt = _time.GetUtcNow() - jobsAgo, note, problem }));
 
     /// <summary>Time goes on, and the worker's helper goes on writing. It writes first: between the two the keeper may look, and an old sign of life means that nobody knows.</summary>
     private void Pass(int seconds)
@@ -29,7 +29,7 @@ public sealed class WakeTests : IDisposable
     private DeepKeeper Keeper(string onWake, string onSleep = "say({state:'asleep'})", string onLook = "say({look:{model:'a/DeepSeek-V4.1-Flash-1214'}})", string? program = null)
     {
         var file = Path.Combine(_root, "p.mjs");
-        File.WriteAllText(file, $$"""
+        Rig.Write(file, $$"""
             import { writeFileSync } from 'node:fs'; import { createInterface } from 'node:readline';
             writeFileSync({{JsonSerializer.Serialize(Path.Combine(_root, "pid"))}}, String(process.pid));
             let order = 0; const say = (o) => process.stdout.write((typeof o === 'string' ? o : JSON.stringify(o.state ? { ...o, n: order } : o)) + '\n'); say({ state: 'asleep' });
@@ -142,7 +142,7 @@ public sealed class WakeTests : IDisposable
         Worker("", problem: NightStatus.NoFile, readAgo: TimeSpan.FromDays(9)); Assert.Null(Why());
         Worker("working", beatAgo: TimeSpan.FromHours(25), readAgo: TimeSpan.FromDays(9)); Assert.Null(Why());
         Worker("", problem: "The heartbeat file could not be read just now."); Assert.Contains("not known", Why(), StringComparison.Ordinal);
-        File.WriteAllText(_paths.NightInbox, "{ half"); Assert.Contains("not known", Why(), StringComparison.Ordinal);
+        Rig.Write(_paths.NightInbox, "{ half"); Assert.Contains("not known", Why(), StringComparison.Ordinal);
         File.Delete(_paths.NightInbox); Assert.Contains("not known", Why(), StringComparison.Ordinal);
         // It comes back one day: then it is first again at once.
         Worker("working"); Assert.Contains("is using", Why(), StringComparison.Ordinal);

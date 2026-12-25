@@ -52,7 +52,7 @@ public sealed class BrainTests : IAsyncDisposable
 
     private void Worker(string note) => AtomicFile.Write(_paths.NightInbox, JsonSerializer.SerializeToUtf8Bytes(new NightStatus { ReadAt = _time.GetUtcNow(), BeatAt = _time.GetUtcNow(), Note = note }, CoreJson.Default.NightStatus));
     private string Model(string name) => Path.Combine(_paths.Brain, name + ".json");
-    private void Says(string name, string json) => File.WriteAllText(Model(name), json);
+    private void Says(string name, string json) => Rig.Write(Model(name), json);
     private const string Simple = """{"rules":[{"if":".","say":"one two three four five six seven eight nine ten"}]}""";
 
     private async Task Start(bool main = false, bool small = true)
