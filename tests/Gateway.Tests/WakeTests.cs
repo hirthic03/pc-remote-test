@@ -17,7 +17,8 @@ public sealed class WakeTests : IDisposable
     public void Dispose() { for (var i = 0; ; i++) try { Directory.Delete(_root, true); return; } catch (IOException) when (i < 40) { Thread.Sleep(100); } }
 
     private void Worker(string note, TimeSpan? beatAgo = null, TimeSpan? readAgo = null, string? problem = null, TimeSpan? jobsAgo = null) =>
-        Rig.Write(_paths.NightInbox, JsonSerializer.Serialize(new { readAt = _time.GetUtcNow() - (readAgo ?? default), beatAt = problem is null ? _time.GetUtcNow() - (readAgo ?? default) - (beatAgo ?? default) : (DateTimeOffset?)null, jobsAt = _time.GetUtcNow() - jobsAgo, note, problem }));
+        // Swapped in as a whole, as the real helper does it. Written in place, the file is empty for a moment, and then nobody knows.
+        AtomicFile.Write(_paths.NightInbox, JsonSerializer.SerializeToUtf8Bytes(new { readAt = _time.GetUtcNow() - (readAgo ?? default), beatAt = problem is null ? _time.GetUtcNow() - (readAgo ?? default) - (beatAgo ?? default) : (DateTimeOffset?)null, jobsAt = _time.GetUtcNow() - jobsAgo, note, problem }));
 
     /// <summary>Time goes on, and the worker's helper goes on writing. It writes first: between the two the keeper may look, and an old sign of life means that nobody knows.</summary>
     private void Pass(int seconds)
