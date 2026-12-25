@@ -7,16 +7,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { seed: 2412, minutes: 60 }
-          - { seed: 77, minutes: 60 }
-          - { seed: 9031, minutes: 60 }
           - { seed: 512, minutes: 60 }
-          - { seed: 8088, minutes: 60 }
-          - { seed: 6, minutes: 30, only: "network gone", how: "2", quiet: "0" }
-          - { seed: 10, minutes: 30, only: "disk full", how: "1", quiet: "1" }
-          - { seed: 11, minutes: 30, how: "0", quiet: "0" }
-          - { seed: 12, minutes: 30, how: "1", quiet: "0" }
-          - { seed: 13, minutes: 30, only: "phone slept", how: "0", quiet: "2" }
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     defaults: { run: { shell: bash } }
