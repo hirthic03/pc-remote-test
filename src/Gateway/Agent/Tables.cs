@@ -47,14 +47,40 @@ internal static partial class Tables
                 if (head is not null && cells.Length < head.Length) cells = [.. cells, .. Enumerable.Repeat("", head.Length - cells.Length)];
                 if (head is not null && cells.Length == head.Length) { rows.Add(cells); continue; }
                 Close();
-                // The first row names the columns only if it holds no figures.
-                if (cells.All(c => c.Length > 0) && cells.All(c => FactReader.Of(c).Count == 0)) (head, wide) = (cells, 0);
+                // The first row names the columns only if it holds no figures. "December paid" and "January" are names of columns too, but not all of them can be months.
+                if (cells.All(c => c.Length > 0) && cells.All(c => FactReader.Of(c).Count == 0 || !c.Any(char.IsDigit)) && cells.Any(c => FactReader.Of(c).Count == 0)) (head, wide) = (cells, 0);
                 else if (cells.Length >= wide) Cut();
             }
             Close();
             if (broken) all.RemoveAll(t => t.File == file);
         }
         return all;
+    }
+
+    /// <summary>
+    /// He wants certain rows in a new file, and the small model leaves one out. When every column of its own heading is one of the table, code writes the rows itself. Null when that is not clear.
+    /// </summary>
+    internal static string? Refilled(string text, IReadOnlyList<string> head, IReadOnlyList<IReadOnlyList<string>> rows)
+    {
+        var lines = text.ReplaceLineEndings("\n").Split('\n').Where(l => l.Trim().Length > 0).ToList();
+        if (lines.Count < 2 || rows.Count == 0) return null;
+        var bars = lines[0].Contains(" | ", StringComparison.Ordinal);
+        var by = bars ? '|' : Sums.Mark(lines[0]);
+        var names = Sums.Cells(lines[0], by).Select(c => c.Trim()).ToList();
+        if (names.Count < 2 || names.Any(n => n.Length == 0 || n.Any(char.IsDigit))) return null;
+        var columns = new List<int>();
+        foreach (var n in names)
+        {
+            var words = Words().Matches(n).Select(w => w.Value).ToList();
+            var same = Enumerable.Range(0, head.Count).Where(c => head[c].Trim().Equals(n, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (same.Count == 0) same = [.. Enumerable.Range(0, head.Count).Where(c => words.Count > 0 && words.All(w => Words().Matches(head[c]).Any(h => h.Value.Equals(w, StringComparison.OrdinalIgnoreCase))))];
+            if (same is not [var one] || columns.Contains(one)) return null;
+            columns.Add(one);
+        }
+        string Cell(string v) => !bars && (v.Contains(by) || v.Contains('"')) ? $"\"{v.Replace("\"", "\"\"", StringComparison.Ordinal)}\"" : v;
+        var between = bars ? " | " : by.ToString();
+        // What stands around the rows, such as a line of thanks, is not lost by accident: then it is left to the model.
+        return lines.Skip(1).Any(l => Sums.Cells(l, by).Count != names.Count) ? null : string.Join('\n', rows.Select(r => string.Join(between, columns.Select(c => Cell(c < r.Count ? r[c] : "")))).Prepend(lines[0]));
     }
 
     /// <summary>The table with what can be worked out for every row: the nights between two days, and what so many of something come to.</summary>

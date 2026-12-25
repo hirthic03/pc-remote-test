@@ -79,10 +79,14 @@ internal static class Watching
 
 internal sealed class StageClock(string root) : TimeProvider
 {
+    private double _ahead;
     public override DateTimeOffset GetUtcNow()
     {
+        // The test writes this file at the same time. While it is empty for a moment, the clock stays as it was.
         var file = Path.Combine(root, "minutes-ahead");
-        return base.GetUtcNow().AddMinutes(File.Exists(file) ? double.Parse(File.ReadAllText(file), CultureInfo.InvariantCulture) : 0);
+        try { if (File.Exists(file) && double.TryParse(File.ReadAllText(file), NumberStyles.Float, CultureInfo.InvariantCulture, out var m)) _ahead = m; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Not there, or just being written. */ }
+        return base.GetUtcNow().AddMinutes(_ahead);
     }
 }
 

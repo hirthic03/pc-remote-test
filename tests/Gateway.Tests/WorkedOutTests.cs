@@ -737,4 +737,41 @@ public sealed class WorkedOutTests
         if (fact is null) { Assert.Null(off); return; }
         Assert.Contains(fact, off!.Text, StringComparison.Ordinal); Assert.NotNull(off.Fault("It is 15 percent.")); Assert.Null(off.Fault($"RM {off.Result}"));
     }
+
+    private const string Students = "[sheet Students]\n1: Name | Form | Subject | Fee RM | December paid | Parent phone\n2: Aina Sofea | 4 | Maths | 120 | yes | 011-555 2001\n3: Benjamin Teo | 5 | Physics | 150 | no | 011-555 2002\n4: Chandran Pillai | 5 | Maths | 140 | yes | 011-555 2003\n5: Emir Haziq | 3 | Science | 100 | no | 011-555 2005\n6: Farhana Aziz | 5 | Maths | 140 | no | 011-555 2006\n7: Gan Li Ting | 3 | Science | 100 | yes | 011-555 2007";
+    [Theory]
+    // One is left out, one is there that is not meant, other words for the columns, and bars instead of commas.
+    [InlineData("Name,Fee RM,Parent phone\nBenjamin Teo,150,011-555 2002\nEmir Haziq,100,011-555 2005", "Name,Fee RM,Parent phone\nBenjamin Teo,150,011-555 2002\nEmir Haziq,100,011-555 2005\nFarhana Aziz,140,011-555 2006")]
+    [InlineData("name,phone,fee\nAina Sofea,011-555 2001,120\nBenjamin Teo,011-555 2002,150", "name,phone,fee\nBenjamin Teo,011-555 2002,150\nEmir Haziq,011-555 2005,100\nFarhana Aziz,011-555 2006,140")]
+    [InlineData("Name | Subject\nBenjamin Teo | Physics", "Name | Subject\nBenjamin Teo | Physics\nEmir Haziq | Science\nFarhana Aziz | Maths")]
+    // A column that is not in the table, words around it, no heading: then the model has to do it.
+    [InlineData("Name,Address\nBenjamin Teo,here", null)]
+    [InlineData("Name,Fee RM\nBenjamin Teo,150\nThank you for paying soon", null)]
+    [InlineData("Benjamin Teo,150\nEmir Haziq,100", null)]
+    public void A_row_that_is_missing_is_written_by_code(string text, string? whole)
+    {
+        const string Q = "Write a csv file unpaid.csv on my desktop with the name, fee and parent phone of every student who has not paid December";
+        var due = DueRows.Of(Q, Sheet(Q, Students), Now_)!; Assert.Equal(3, due.In.Count); if (!text.Contains("Address", StringComparison.Ordinal)) Assert.NotNull(due.Unfit(text)); Assert.Equal(whole, due.Filled(text));
+    }
+    [Fact]
+    public void The_month_that_he_names_decides_which_column()
+    {
+        const string Two = "[sheet S]\n1: Name | November paid | December paid\n2: Aina | yes | no\n3: Ben | no | yes\n4: Chan | yes | yes";
+        Assert.Equal("Aina", Assert.Single(DueRows.Of("Who has not paid December?", Sheet("Who has not paid December?", Two), Now_)!.In)[0]);
+        Assert.Equal("Ben", Assert.Single(DueRows.Of("Who has not paid November?", Sheet("Who has not paid November?", Two), Now_)!.In)[0]);
+        Assert.Null(DueRows.Of("Who has not paid?", Sheet("Who has not paid?", Two), Now_));
+    }
+    [Theory]
+    [InlineData("1: Item | January | February\n2: Rent | 500 | 500\n3: Water | 20 | 22", 2)]
+    public void Months_as_names_of_columns(string rows, int there) => Assert.Equal(there, Tables.Of(Sheet("Q", "[sheet A]\n" + rows)).Sum(x => x.Rows.Count));
+
+    [Theory]
+    [InlineData("Bila bomba datang dan apa yang perlu saya sediakan?", "Pemeriksaan akan dibuat pada 12 Januari 2027, jam 10.00 pagi.", true)]
+    [InlineData("Bila bomba datang dan apa yang perlu saya sediakan?", "Pada 12 Januari 2027, jam 10 pagi. Dua alat pemadam api mesti berfungsi.", false)]
+    [InlineData("When does the school begin and what do I have to bring?", "On 4 January 2027.", true)]
+    [InlineData("When does the school begin and what do I have to bring?", "On 4 January 2027, and bring the report card.", false)]
+    [InlineData("How many nights does Lena stay and what does she have to pay altogether?", "6 nights, RM 1,080 altogether. The deposit is a part of it.", false)]
+    [InlineData("When does the school begin?", "On 4 January 2027.", false)]
+    [InlineData("Which supplier is cheaper, Maju and Jaya?", "Jaya.", false)]
+    public void Both_parts_of_a_question_are_answered(string asks, string answer, bool fault) => Assert.Equal(fault, (Reckoned.Nothing with { Question = asks }).Fault(answer) is not null);
 }

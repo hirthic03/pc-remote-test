@@ -91,7 +91,9 @@ public sealed partial class ModelNews : BackgroundService
         {
             while (true)
             {
-                if (await AskAsync(stoppingToken) && Main?.Before is not null && _alerts is not null) await _alerts.SendAsync(Alerts.Notice, stoppingToken);
+                try { if (await AskAsync(stoppingToken) && Main?.Before is not null && _alerts is not null) await _alerts.SendAsync(Alerts.Notice, stoppingToken); }
+                // The name of a model is never worth the whole program.
+                catch (Exception e) when (e is not OperationCanceledException || !stoppingToken.IsCancellationRequested) { System.Diagnostics.Trace.TraceWarning("The news about the models could not be read: " + e.Message); }
                 await Task.Delay(TimeSpan.FromMinutes(1), _time, stoppingToken);
             }
         }

@@ -718,7 +718,11 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
                 if (!_toldSilent && name == "write_file" && PaperNames.Silent(call.Text("text") ?? "", _wanted) is { Count: > 0 } silent) { _toldSilent = true; Note(name, args, $"Your text says nothing about {string.Join(" and ", silent.Select(s => $"\"{s.TrimEnd('/', '\\').Split('/', '\\')[^1]}\""))}, and he named that too. Read it if you have not, and then use {name} again with the whole text."); return; }
                 if (Terms.Wanted(Question) && call.Text("text") is { Length: > 0 } open && Dated(open) is var filled && filled != open) call.Args["text"] = filled;
                 if (!_toldTerm && Terms.Wanted(Question) && Terms.Unwritten(Terms.Facts(Checker.Reads(_lines, deeds: false).Where(r => r.Shown).Select(r => (r.From, r.Text))), call.Text("text") ?? "") is { } term) { _toldTerm = true; Note(name, args, term); return; }
-                if (_toldRows < 2 && (DueRows.Of(Question, _lines, Today)?.Unfit(call.Text("text") ?? "") ?? RowsMeant.Of(Question, _lines)?.Unfit(call.Text("text") ?? "")) is { } unfit) { _toldRows++; Note(name, args, unfit); return; }
+                if (_toldRows < 2 && (DueRows.Of(Question, _lines, Today)?.Unfit(call.Text("text") ?? "") ?? RowsMeant.Of(Question, _lines)?.Unfit(call.Text("text") ?? "")) is { } unfit)
+                {
+                    if ((DueRows.Of(Question, _lines, Today) is { } due_ ? due_.Filled(call.Text("text") ?? "") : RowsMeant.Of(Question, _lines)?.Filled(call.Text("text") ?? "")) is { } whole_) call.Args["text"] = whole_;
+                    else { _toldRows++; Note(name, args, unfit); return; }
+                }
                 if (name == "add_to_file" && Rows.There(Question, call.Text("file") ?? "", call.Text("text") ?? "", _lines) is { } there) { Note(name, args, there); return; }
                 if (!_toldMissing && Rows.Missing(Question, call.Text("text") ?? "", _lines) is { } rows) { _toldMissing = true; Note(name, args, rows); return; }
                 if (Rows.Sorted(Question, call.Text("text") ?? "") is { } sorted) call.Args["text"] = sorted;

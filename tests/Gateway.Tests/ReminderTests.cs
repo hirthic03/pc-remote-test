@@ -271,6 +271,21 @@ public sealed class ReminderTests : IDisposable
     }
 
     [Fact]
+    public async Task One_that_breaks_does_not_hold_up_the_others_and_does_not_end_the_program()
+    {
+        var (rig, store, clock, wire, alerts) = await StartAsync();
+        await using var _ = rig; using var __ = alerts;
+        store.Add("Call Azlan", At("2026-12-24 14:30"), null); store.Add("Drink water", At("2026-12-24 14:30"), null);
+        _time.Advance(TimeSpan.FromMinutes(10));
+        var calls = 0; wire.Answer = () => ++calls == 1 ? throw new InvalidOperationException("nobody thought of this") : System.Net.HttpStatusCode.Created;
+        await clock.LookAsync(default); Assert.Single(wire.Sent);
+        // Not at once again, but after a minute. Then both are told, each one once.
+        _time.Advance(ReminderClock.Look); await clock.LookAsync(default); Assert.Single(wire.Sent);
+        _time.Advance(TimeSpan.FromMinutes(1)); for (var i = 0; i < 5; i++) { await clock.LookAsync(default); _time.Advance(ReminderClock.Look); }
+        Assert.Equal(2, wire.Sent.Count); Assert.Equal(2, wire.Topics.Distinct().Count());
+    }
+
+    [Fact]
     public async Task The_phone_is_told_once_and_at_the_right_time()
     {
         var (rig, store, clock, wire, alerts) = await StartAsync();

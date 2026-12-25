@@ -602,7 +602,24 @@ public sealed class MailTests : IDisposable
     [InlineData("Thank you for the offer.\n\nThank you,\nOmar", "Thank you for the offer.")]
     [InlineData("Salam sejahtera,\n\nPejabat ditutup pada 1 Januari.\n\nSekian, terima kasih.\nOmar", "Pejabat ditutup pada 1 Januari.")]
     [InlineData("வணக்கம்,\n\nவரைபடங்கள் வேண்டும்.\n\nநன்றி,\nOmar", "வரைபடங்கள் வேண்டும்.")]
+    [InlineData("Dear Greenfield Farm,\n\nYour invoice is overdue.\n\nBest regards, Omar", "Your invoice is overdue.")]
+    [InlineData("Your invoice is overdue. Best regards, Omar bin Ali", "Your invoice is overdue.")]
+    [InlineData("We come at 3.\n\nThanks, we bring the keys.", "We come at 3.\n\nThanks, we bring the keys.")]
+    [InlineData("Please give him my best regards.", "Please give him my best regards.")]
     public void What_stands_between_the_two(string text, string middle) => Assert.Equal(middle, Agent.Between(text));
+    [Theory]
+    [InlineData("It was due on 2026-11-15.", "English", "It was due on 15 November 2026.")]
+    [InlineData("Perlu dibayar sebelum 2026-08-01", "Malay", "Perlu dibayar sebelum 1 Ogos 2026")]
+    [InlineData("2027-01-23", "Tamil", "23/01/2027")]
+    [InlineData("See report 2026-11-15.pdf and INV-2026-11-15 and 2026-13-45", null, "See report 2026-11-15.pdf and INV-2026-11-15 and 2026-13-45")]
+    public void Days_as_people_write_them(string text, string? language, string said) => Assert.Equal(said, Agent.Days(text, language));
+    [Theory]
+    [InlineData("raj@nusa.example க்கு மின்னஞ்சல் அனுப்பு: வரைபடங்கள் 23 டிசம்பருக்குள் வேண்டும்", "வரைபடங்கள்", "23 டிசம்பருக்குள் வேண்டும்.", "வரைபடங்கள்")]
+    [InlineData("raj@nusa.example க்கு மின்னஞ்சல் அனுப்பு: வரைபடங்கள் 23 டிசம்பருக்குள் வேண்டும்", "வரைபடங்கள்", "வரைபடங்கள் 23 டிசம்பருக்குள் வேண்டும்.", null)]
+    [InlineData("Email Raj that the drawings are needed by Friday", "Drawings", "Needed by Friday.", "Drawings")]
+    [InlineData("Email Raj that the drawings are needed by Friday", "Drawings by Friday", "Please send the drawing by Friday.", null)]
+    [InlineData("Email Azlan that we come on 7 January at 3 pm", "Meeting on 7 January", "We come on 7 January at 3 pm.", null)]
+    public void What_stands_only_in_the_subject(string order, string subject, string text, string? lost) => Assert.Equal(lost, Agent.OnlyAbove(order, subject, text));
     [Fact]
     public void Exactly_this_is_exactly_this() => Assert.Equal("The bank closes at 4. Please go before that.", MailOrder.Of("Email wl.tan@nusa.example exactly this: \"The bank closes at 4. Please go before that.\"")!.Exact);
     [Theory]

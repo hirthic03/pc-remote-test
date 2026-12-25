@@ -67,6 +67,9 @@ internal sealed partial record RowsMeant(string File, IReadOnlyList<string> With
     /// <summary>What is about to be written holds a row that is not meant, or leaves one out: "everyone who arrives in January", and two who come in December were in the file.</summary>
     public string? Unfit(string text) => Sure ? new DueRows($"with {string.Join(" and ", With)}", Rows, Rest, false).Unfit(text) : null;
 
+    /// <summary>The same text with exactly the rows that are meant.</summary>
+    public string? Filled(string text) => !Sure || Tables.Refilled(text, Head, Rows) is not { } whole || Unfit(whole) is not null ? null : whole;
+
     /// <summary>"Everyone who arrives in January", "what is due in December?": the rows with a day in that month, in the column that he speaks of.</summary>
     private static (string With, Func<IReadOnlyList<string>, bool> Is)? Month(string question, Table t)
     {

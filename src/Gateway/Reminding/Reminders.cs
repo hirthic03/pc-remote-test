@@ -215,6 +215,9 @@ public sealed class ReminderClock(Reminders reminders, Alerts alerts, TimeProvid
         {
             try { await LookAsync(stoppingToken); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { logger.LogWarning("The reminders could not be read or written: {Why}", e.Message); }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
+            // Whatever it is: an error here must never end the whole program.
+            catch (Exception e) { logger.LogError(e, "A look at the reminders failed."); }
             try { await Task.Delay(Look, time, stoppingToken); } catch (OperationCanceledException) { return; }
         }
     }
@@ -224,16 +227,27 @@ public sealed class ReminderClock(Reminders reminders, Alerts alerts, TimeProvid
         var now = time.GetUtcNow();
         foreach (var r in reminders.Due(now))
         {
-            (DateTimeOffset At, DateTimeOffset Next, int N) tried = _tries.TryGetValue(r.Id, out var t) && t.At == r.At ? t : (r.At, now, 0);
-            if (tried.Next > now) continue;
-            var late = now - r.At > Late;
-            var clock = r.Clock.ToString(r.Clock.Date == reminders.Now.Date ? "HH:mm" : "d MMMM, HH:mm", CultureInfo.InvariantCulture);
-            var text = (late ? $"Late, it was for {clock}: " : "") + r.Text;
-            var why = await alerts.SendAsync(text.Length > 400 ? text[..399] + "…" : text, stop, "reminder-" + r.Id, TimeSpan.FromHours(24));
-            // Without internet it is tried again: after half a minute, and then every minute, for a day.
-            if (why is not null && why != Alerts.Off && now - r.At < Tries) { _tries[r.Id] = (r.At, now + TimeSpan.FromSeconds(tried.N == 0 ? 30 : 60), tried.N + 1); continue; }
-            _tries.Remove(r.Id);
-            reminders.Went(r, why);
+            // One that cannot be told must not hold up the others.
+            try { await TellAsync(r, now, stop); }
+            catch (Exception e) when (e is not (OperationCanceledException or IOException or UnauthorizedAccessException))
+            {
+                logger.LogError(e, "A reminder could not be told.");
+                _tries[r.Id] = (r.At, now + TimeSpan.FromMinutes(1), _tries.TryGetValue(r.Id, out var t) && t.At == r.At ? t.N + 1 : 1);
+            }
         }
+    }
+
+    private async Task TellAsync(Reminder r, DateTimeOffset now, CancellationToken stop)
+    {
+        (DateTimeOffset At, DateTimeOffset Next, int N) tried = _tries.TryGetValue(r.Id, out var t) && t.At == r.At ? t : (r.At, now, 0);
+        if (tried.Next > now) return;
+        var late = now - r.At > Late;
+        var clock = r.Clock.ToString(r.Clock.Date == reminders.Now.Date ? "HH:mm" : "d MMMM, HH:mm", CultureInfo.InvariantCulture);
+        var text = (late ? $"Late, it was for {clock}: " : "") + r.Text;
+        var why = await alerts.SendAsync(text.Length > 400 ? text[..399] + "…" : text, stop, "reminder-" + r.Id, TimeSpan.FromHours(24));
+        // Without internet it is tried again: after half a minute, and then every minute, for a day.
+        if (why is not null && why != Alerts.Off && now - r.At < Tries) { _tries[r.Id] = (r.At, now + TimeSpan.FromSeconds(tried.N == 0 ? 30 : 60), tried.N + 1); return; }
+        _tries.Remove(r.Id);
+        reminders.Went(r, why);
     }
 }

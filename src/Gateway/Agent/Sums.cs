@@ -339,7 +339,7 @@ internal static partial class Sums
     internal static bool SpeaksOfOpen(string words) => Open_().IsMatch(words);
     internal static bool SpeaksOfPaid(string words) => Paid_().IsMatch(Open_().Replace(words, " "));
     internal static bool? IsPaid(string cell) => cell.Trim() is "" ? false : NotPaid().IsMatch(cell) ? false : Paid().IsMatch(cell) ? true : null;
-    [GeneratedRegex(@"^\s*(?:paid|paid\?|settled|received|status|payment|payment status|dibayar|bayaran|status bayaran|lunas|jelas)\s*\??\s*$", How)] private static partial Regex StateName();
+    [GeneratedRegex(@"^\s*(?:(?:\p{L}+\s+){0,2}(?:paid|settled|received|dibayar|lunas)|(?:paid|dibayar)\s+(?:for\s+|untuk\s+)?\p{L}+|status|payment|payment status|bayaran|status bayaran|jelas)\s*\??\s*$", How)] private static partial Regex StateName();
     [GeneratedRegex(@"^\s*(?:no|n|x|✗|✘|unpaid|not (?:yet )?paid|open|pending|due|overdue|outstanding|belum(?: (?:di)?bayar| lunas| jelas)?|tidak|tertunggak|இல்லை)\s*$", How)] private static partial Regex NotPaid();
     [GeneratedRegex(@"^\s*(?:yes|y|✓|✔|paid(?: on .+)?|settled|received|done|closed|ya|sudah(?: (?:di)?bayar)?|telah dibayar|dibayar|lunas|jelas|ஆம்)\s*$", How)] private static partial Regex Paid();
 

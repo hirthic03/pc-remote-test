@@ -163,8 +163,8 @@ public sealed partial class Agent
                 known.AddRange(one.Steps.Select(st => new ChatLine(0, "did", st.Text, default, null, st.Data.ToJsonString())));
                 continue;
             }
-            var subject = order.Subject ?? OneLine(said["subject"]?.GetValue<string>() ?? "");
-            var text = exact ?? Tidy(said["text"]?.GetValue<string>() ?? "");
+            var subject = order.Subject ?? OneLine(Days(said["subject"]?.GetValue<string>() ?? "", language));
+            var text = exact ?? Days(Tidy(said["text"]?.GetValue<string>() ?? ""), language);
             if (hello.Length > 0 && Between(text) is { Length: > 0 } middle) text = $"{hello}\n\n{middle}\n\n{bye}";
             if (subject.Length == 0) subject = Cut(OneLine(text.Split('\n').FirstOrDefault(x => x.Trim().Length > 25) ?? text), 60);
             if (exact is null && text.Length == 0 && attempt >= 3) throw new ModelException("The AI wrote no email. Ask again in other words.");
@@ -179,10 +179,12 @@ public sealed partial class Agent
             var middle_ = Between(text);
             var himself = exact is null && who is not null && Person(who) is { } person && Regex.IsMatch(middle_, $@"(?<!\p{{L}}){Regex.Escape(person)}(?!\p{{L}})", How, TimeSpan.FromSeconds(1)) && !Regex.IsMatch(Regex.Replace(lines[^1].Text, @"\s+", " "), $@"(?<!\p{{L}}){Regex.Escape(person)}(?!\p{{L}}).*(?<!\p{{L}}){Regex.Escape(person)}(?!\p{{L}})", How, TimeSpan.FromSeconds(1)) ? person : null;
             var turned = exact is null && wish is null && order.AsksForFacts && facts.Count > 0 && !order.WantsToKnow && LetMeKnow().IsMatch(middle_);
-            if (told < 2 && (other || himself is not null || turned || invented.Count > 0 || gap.Success || text.Length < 8 || stale is not null))
+            // "Drawings needed by 23 December": the drawings stood in the subject, and the text said "Needed by 23 December."
+            var lost = exact is null && wish is null && order.Subject is null ? OnlyAbove(lines[^1].Text, subject, middle_) : null;
+            if (told < 2 && (lost is not null || other || himself is not null || turned || invented.Count > 0 || gap.Success || text.Length < 8 || stale is not null))
             {
                 told++;
-                wrong = other ? $"You wrote:\n{text}\nThat is not {language}. The subject and the whole text have to be in {(language == "Malay" ? "Malay (Bahasa Malaysia)" : "Tamil")}. Translate them, and change nothing else." : himself is not null ? $"You wrote \"{Cut(middle_, 300)}\". But {who} is the one who reads this. Speak to that person directly, with \"you\" (in Malay \"tuan\", \"puan\" or \"anda\", in Tamil \"நீங்கள்\"), and not about that person. Write it again." : turned ? $"You wrote \"{Cut(middle_, 300)}\". He does not want to ask that. He wants to tell it: {string.Join(' ', facts)} Write it again." : invented.Count > 0 ? $"You wrote {string.Join(" and ", invented.Take(4).Select(i => $"\"{i}\""))}. That stands nowhere, so it is made up. Write it again without that." : gap.Success ? $"\"{gap.Value}\" is a gap. Write it again without any gaps in brackets." : stale is not null ? stale + " Write it again." : "That was no email. Write the whole text.";
+                wrong = other ? $"You wrote:\n{text}\nThat is not {language}. The subject and the whole text have to be in {(language == "Malay" ? "Malay (Bahasa Malaysia)" : "Tamil")}. Translate them, and change nothing else." : himself is not null ? $"You wrote \"{Cut(middle_, 300)}\". But {who} is the one who reads this. Speak to that person directly, with \"you\" (in Malay \"tuan\", \"puan\" or \"anda\", in Tamil \"நீங்கள்\"), and not about that person. Write it again." : turned ? $"You wrote \"{Cut(middle_, 300)}\". He does not want to ask that. He wants to tell it: {string.Join(' ', facts)} Write it again." : invented.Count > 0 ? $"You wrote {string.Join(" and ", invented.Take(4).Select(i => $"\"{i}\""))}. That stands nowhere, so it is made up. Write it again without that." : gap.Success ? $"\"{gap.Value}\" is a gap. Write it again without any gaps in brackets." : stale is not null ? stale + " Write it again." : lost is not null ? $"You wrote:\n{text}\n\"{lost}\" stands only in the subject. The text has to say it as well, in a whole sentence. Write it again, and change nothing else." : "That was no email. Write the whole text.";
                 continue;
             }
             return (subject, GapLine().Replace(text, "").TrimEnd());
@@ -219,9 +221,23 @@ public sealed partial class Agent
         if (bye > 0 && rows.Skip(bye + 1).Sum(r => r.Trim().Length) <= 60) rows.RemoveRange(bye, rows.Count - bye);
         // "Dear Azlan, we come at 3." in one line.
         if (rows.Count > 0) rows[0] = Hello2().Replace(rows[0], "");
-        var middle = string.Join('\n', rows).Trim();
+        var middle = Bye2().Replace(string.Join('\n', rows).Trim(), "").Trim();
         return middle.Length > 0 ? char.ToUpper(middle[0], CultureInfo.InvariantCulture) + middle[1..] : "";
     }
+
+    /// <summary>A word of his that stands in the subject and is missing in a short text.</summary>
+    internal static string? OnlyAbove(string order, string subject, string text)
+    {
+        if (text.Length > 160) return null;
+        static string Stem(string w) => w.Length > 6 ? w[..Math.Max(5, w.Length - 3)] : w;
+        return Letters.Matches(subject).Select(m => m.Value).FirstOrDefault(w => w.Length >= 4 && !AgentPrompts.IsSmallWord(w) && Watch.Month(w) is null && order.Contains(Stem(w), StringComparison.OrdinalIgnoreCase) && !text.Contains(Stem(w), StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>"It was due on 2026-11-15" stands so in his table. In a letter to a customer it is 15 November 2026.</summary>
+    internal static string Days(string text, string? language) => IsoDay().Replace(text, m => DateOnly.TryParseExact(m.Value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+        ? language == "Tamil" ? d.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) : language == "Malay" ? $"{d.Day} {MalayMonths[d.Month - 1]} {d.Year}" : d.ToString("d MMMM yyyy", CultureInfo.InvariantCulture) : m.Value);
+    private static readonly string[] MalayMonths = ["Januari", "Februari", "Mac", "April", "Mei", "Jun", "Julai", "Ogos", "September", "Oktober", "November", "Disember"];
+    [GeneratedRegex(@"(?<![\w/\\.-])20\d{2}-\d{2}-\d{2}(?![\w/\\-]|\.\w)")] private static partial Regex IsoDay();
 
     private static string Cut(string s, int most) => s.Length > most ? s[..most] + "…" : s;
     private static string OneLine(string s) => string.Join(' ', s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim('"', '“', '”');
@@ -309,7 +325,11 @@ public sealed partial class Agent
     [GeneratedRegex(@"^(?:landlord|landlady|owner|accountant|auditor|bank|lawyer|solicitor|supplier|client|customer|contractor|boss|manager|secretary|director|tenant|agent|insurance.*|council|consultant|architect|plumber|electrician|tuan rumah|akauntan|peguam|pembekal|pelanggan|bos|pengurus|majikan|penyewa)$", How)] private static partial Regex Post_();
     [GeneratedRegex(@"^\s*(?:dear|hi|hello|hey|good\s+(?:morning|afternoon|evening|day)|to\s+whom|salam\w*|assalam\w*|selamat\s+(?:pagi|tengah\s*hari|petang|sejahtera)|kepada|tuan|puan|yang\s+dihormati|வணக்கம்|அன்புள்ள|அன்பான)\b?[^,.!?\n]{0,50}[,!:.]?\s*$", How)] private static partial Regex Hello_();
     [GeneratedRegex(@"^\s*(?:dear|hi|hello|hey|salam\s+sejahtera|assalam\w*|வணக்கம்)(?:\s[^,.!?\n]{1,40})?,\s+(?=\S)", How)] private static partial Regex Hello2();
-    [GeneratedRegex(@"^\s*(?:(?:best|kind|warm|with\s+(?:best|kind|warm))?\s*regards|yours\s+(?:sincerely|faithfully|truly)|sincerely|cheers|thanks?(?:\s+you)?(?:\s+and\s+regards)?|many\s+thanks|sekian(?:,?\s*terima\s+kasih)?|terima\s+kasih|yang\s+(?:benar|ikhlas|menjalankan\s+tugas)|salam\s+hormat|நன்றி|அன்புடன்|இப்படிக்கு)[\s,.!]*$", How)] private static partial Regex Bye_();
+    [GeneratedRegex(@"^\s*(?:(?:best|kind|warm|with\s+(?:best|kind|warm))?\s*regards|yours\s+(?:sincerely|faithfully|truly)|sincerely|cheers|thanks?(?:\s+you)?(?:\s+and\s+regards)?|many\s+thanks|sekian(?:,?\s*terima\s+kasih)?|terima\s+kasih|yang\s+(?:benar|ikhlas|menjalankan\s+tugas)|salam\s+hormat|நன்றி|அன்புடன்|இப்படிக்கு)(?:[\s,.!]*$|\s*,\s*" + HisName + "$)", How)] private static partial Regex Bye_();
+    /// <summary>"Best regards, Omar" in one line, and not "Thanks, we come at three".</summary>
+    private const string HisName = @"(?-i:\p{Lu}[\p{L}\p{M}'’.-]*(?:\s+(?:bin|binti|a/l|a/p|\p{Lu}[\p{L}\p{M}'’.-]*)){0,4})\s*";
+    /// <summary>The same behind the last sentence.</summary>
+    [GeneratedRegex(@"(?<=[.!?])\s+(?:(?:best|kind|warm)\s+regards|regards|(?:yours\s+)?sincerely|sekian,?\s+terima\s+kasih)[\s,.]*(?:" + HisName + ")?$", How)] private static partial Regex Bye2();
     [GeneratedRegex(@"\A(?:Not sent|Tidak dihantar|அனுப்பப்படவில்லை|The connection broke)[^\n]*\n+\*\*(?<s>[^\n]+)\*\*\n")] private static partial Regex Kept();
     [GeneratedRegex(@"\A(?:[^\n]{0,120}\n+)?\W*(?:Subject|Subjek|Perkara|பொருள்)\W*:\W*(?<s>[^\n]+)\n", How)] private static partial Regex SubjectLine();
 }

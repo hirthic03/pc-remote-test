@@ -19,6 +19,8 @@ internal sealed partial record DueRows(string What, IReadOnlyList<IReadOnlyList<
         foreach (var t in Tables.Of(lines).Where(t => t.Rows.Count <= 300))
         {
             var state = Enumerable.Range(0, t.Head.Count).Where(c => Sums.SaysIfPaid(t.Head[c]) && t.Rows.All(r => Sums.IsPaid(r[c]) is not null)).ToList();
+            // "November paid" and "December paid": the one whose month he names.
+            if (state.Count > 1) state = [.. state.Where(c => t.Head[c].Split(' ').Any(w => w.Length > 2 && !Sums.SaysIfPaid(w) && Glossary.Whole(w, question)))];
             var due = Enumerable.Range(0, t.Head.Count).Where(c => DueName().IsMatch(t.Head[c]) && t.Rows.All(r => r[c].Length == 0 || Day(r[c]) is not null)).ToList();
             if (over ? due.Count != 1 : state.Count != 1) continue;
             if (state.Count > 1) return null;
@@ -28,7 +30,7 @@ internal sealed partial record DueRows(string What, IReadOnlyList<IReadOnlyList<
             var rows = t.Rows.Where(r => !r.Any(c => Total().IsMatch(c))).ToList();
             // "The unpaid ones of Perdana", "over RM 3,000": what else he wants is not looked at here, only that no wrong row comes in.
             var narrower = More().IsMatch(free) || rows.SelectMany(r => r).Where(c => c.Any(char.IsLetter) && Day(c) is null && Sums.IsPaid(c) is null).SelectMany(c => c.Split(' ')).Any(w => w.Length > 3 && Glossary.Whole(w, free));
-            found = new(over ? $"overdue today, {today.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)}" : paid ? "paid" : "not paid", [.. rows.Where(Is)], [.. rows.Where(r => !Is(r))], narrower);
+            found = new(over ? $"overdue today, {today.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)}" : paid ? "paid" : "not paid", [.. rows.Where(Is)], [.. rows.Where(r => !Is(r))], narrower) { Head = t.Head };
         }
         return found;
     }
@@ -50,6 +52,9 @@ internal sealed partial record DueRows(string What, IReadOnlyList<IReadOnlyList<
         }
         return found;
     }
+    private IReadOnlyList<string> Head { get; init; } = [];
+    /// <summary>The same text with exactly the rows that are meant.</summary>
+    public string? Filled(string text) => Narrower || Tables.Refilled(text, Head, In) is not { } whole || Unfit(whole) is not null ? null : whole;
     /// <summary>Also a row that is named and not meant is a fault.</summary>
     public bool Strict { get; init; }
 

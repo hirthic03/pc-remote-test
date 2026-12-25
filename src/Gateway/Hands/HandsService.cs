@@ -37,7 +37,7 @@ public sealed class HandsService(AppPaths paths, TimeProvider time, ILogger<Hand
             {
                 while (true)
                 {
-                    try { _hands.TidyUp(o.Recycle); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { logger.LogWarning(e, "Old kept files could not be tidied up."); }
+                    try { _hands.TidyUp(o.Recycle); } catch (Exception e) { logger.LogWarning(e, "Old kept files could not be tidied up."); }
                     await Task.Delay(TimeSpan.FromHours(24), stoppingToken);
                 }
             }, stoppingToken);
