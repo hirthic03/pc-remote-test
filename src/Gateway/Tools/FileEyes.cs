@@ -211,7 +211,9 @@ public sealed partial class FileEyes(PathRules rules, Func<string, CancellationT
         {
             foreach (var f in Walk(folder, limit))
             {
-                var count = need.Count(w => f.Name.Contains(w, StringComparison.OrdinalIgnoreCase) || f is FileInfo && Kinds.TryGetValue(w, out var kinds) && kinds.Contains(f.Extension, StringComparer.OrdinalIgnoreCase));
+                // "todo" is also "to do.txt" and "to-do list.docx".
+                var close = new string([.. f.Name.Where(char.IsLetterOrDigit)]);
+                var count = need.Count(w => f.Name.Contains(w, StringComparison.OrdinalIgnoreCase) || w.Length >= 4 && close.StartsWith(w.Replace("-", "", StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase) || f is FileInfo && Kinds.TryGetValue(w, out var kinds) && kinds.Contains(f.Extension, StringComparer.OrdinalIgnoreCase));
                 // ".pdf, .docx, .xlsx" means one of them.
                 if (count == need.Length || ends && need.Any(w => f.Name.EndsWith(w, StringComparison.OrdinalIgnoreCase))) found.Add(f); else if (count * 2 >= need.Length) some.Add((f, count));
             }

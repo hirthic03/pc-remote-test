@@ -66,7 +66,8 @@ internal static partial class Sums
                     all.AddRange(settled);
                     if (settled.Any(s => s.StartsWith(Theirs, StringComparison.Ordinal))) continue;
                 }
-                foreach (var c in list.Take(14)) all.Add($"{Place(c.Of, name)}, {what}: all {c.Cells.Count} rows together are {Say(c.Sum)}");
+                foreach (var c in list.Take(14)) all.Add($"{Place(c.Of, name)}, {what}: all {c.Cells.Count} rows together are {Say(c.Sum)}{(c.Name.Contains(" × ", StringComparison.Ordinal) && c.Cells.Count <= 8 ? $" = {string.Join(" + ", c.Cells.Select(x => $"{Say(x.Amount)} ({x.Row.Split(" | ").FirstOrDefault(w => w.Any(char.IsLetter))})"))}" : "")}");
+                if (Changed(list, asked, what) is { } changed) all.Add(changed);
                 if (list.Count > 1)
                 {
                     var named = list.Where(c => Named(c.Of.Name, asked)).ToList();
@@ -107,8 +108,41 @@ internal static partial class Sums
         return all.Count > 40 ? all[..40] : all;
     }
 
+    /// <summary>"Did November cost more than October, and why?" The small model gave both totals, and as the reason that one is larger than the other.</summary>
+    private static string? Changed(List<Column> list, string asked, string what)
+    {
+        if (!Differs().IsMatch(asked)) return null;
+        var two = list.Where(c => Named(c.Of.Name, asked)).ToList();
+        if (two.Count == 0 && list.Count == 2) two = list;
+        if (two is not [var a, var b]) return null;
+        static string? Label(string row) => row.Split(" | ").FirstOrDefault(w => w.Any(char.IsLetter));
+        var (was, now) = (Of(a), Of(b));
+        if (was is null || now is null) return null;
+        var rows = was.Keys.Union(now.Keys, StringComparer.OrdinalIgnoreCase).Select(k => (Name: k, Was: was.GetValueOrDefault(k), Now: now.GetValueOrDefault(k), Only: !was.ContainsKey(k) ? b.Of.Name : !now.ContainsKey(k) ? a.Of.Name : null)).Where(r => r.Was != r.Now).OrderByDescending(r => Math.Abs(r.Now - r.Was)).ToList();
+        return rows.Count is 0 or > 20 ? null : $"From {a.Of.Name} to {b.Of.Name}, {what}, this changed, the largest first: {string.Join("; ", rows.Take(8).Select(r => $"{r.Name} {(r.Now > r.Was ? "+" : "-")}{Say(Math.Abs(r.Now - r.Was))}{(r.Only is null ? $" ({Say(r.Was)} to {Say(r.Now)})" : $" (only in {r.Only})")}"))}. Altogether {(b.Sum >= a.Sum ? "+" : "-")}{Say(Math.Abs(b.Sum - a.Sum))}";
+        static Dictionary<string, decimal>? Of(Column c)
+        {
+            var all = c.Cells.Select(x => (Name: Label(x.Row), x.Amount)).ToList();
+            return all.Any(x => x.Name is null) || all.Select(x => x.Name!).Distinct(StringComparer.OrdinalIgnoreCase).Count() != all.Count ? null : all.ToDictionary(x => x.Name!, x => x.Amount, StringComparer.OrdinalIgnoreCase);
+        }
+    }
+    [GeneratedRegex(@"\b(?:more|less|higher|lower|why|chang\w*|differ\w*|compar\w*|rise|rose|went\s+up|went\s+down|increase\w*|kenapa|mengapa|lebih|beza|banding\w*)\b|ஏன்", How)] private static partial Regex Differs();
+
     /// <summary>The same for the files that were read to their end in this chat.</summary>
-    public static List<string> Facts(IReadOnlyList<ChatLine> lines, string asked) => Facts(Whole(lines), asked);
+    public static List<string> Facts(IReadOnlyList<ChatLine> lines, string asked) => Facts(Whole(lines).Where(f => !Apart(asked, f.Name, f.Text)), asked);
+
+    /// <summary>"How much did we spend on the van this year?" The list of invoices was read as well, because it says 2026, and all of them together were given as the price of the van. A table that does not speak of the van has no sum for it.</summary>
+    internal static bool Apart(string asked, string name, string text)
+    {
+        // "Write it into october.txt on my desktop" speaks of no desktop.
+        if ((Wishes.Of(asked) & Wish.Change) != 0) return false;
+        var things = OnWhat().Matches(asked).Select(m => m.Groups["n"].Value).Where(w => !AgentPrompts.IsSmallWord(w) && Watch.Month(w) is null && !NoThing().IsMatch(w)).ToList();
+        var language = AgentPrompts.Language(asked);
+        bool Speaks(string w) => $"{name} {text}" is var all && (all.Contains(w.Length > 4 && w.EndsWith('s') ? w[..^1] : w, StringComparison.OrdinalIgnoreCase) || Glossary.StandsIn(w, all, language) || Glossary.StandsIn(w, all, null) || w.EndsWith('s') && Glossary.StandsIn(w[..^1], all, language));
+        return things.Count > 0 && !things.Any(Speaks);
+    }
+    [GeneratedRegex(@"\b(?:on|for|untuk|bagi)\s+(?:(?:the|our|my|a|an|all|this|that|new|old)\s+)*(?<n>\p{L}{3,})", How)] private static partial Regex OnWhat();
+    [GeneratedRegex(@"^(?:everything|anything|something|each|both|all|years?|months?|weeks?|days?|quarter|hours?|first|last|next|average|total|whole|me|us|them|him|her|sale|semua|bulan|tahun|minggu|hari|setiap|people|one|two|three|desktop|documents|downloads|\p{L}*day)$", How)] private static partial Regex NoThing();
 
     private static IEnumerable<(string Name, string Text)> Whole(IReadOnlyList<ChatLine> lines)
     {
@@ -157,7 +191,7 @@ internal static partial class Sums
     [GeneratedRegex(@"\b(?:all|everyone|everybody|every|each month|overall|whole|semua|keseluruhan|setiap|share|per ?cent\w*|peratus)\b|%|எல்லா", How)] private static partial Regex Everyone();
     [GeneratedRegex(@"[\p{L}\p{M}]+")] private static partial Regex Letters();
     [GeneratedRegex(@"\b(?:without|exclud(?:ing|e|ed)|except(?:\s+for)?|not\s+(?:including|counting)|(?:do\s+not|don['’]?t)\s+(?:include|count)|other\s+than|apart\s+from|besides|leaving\s+out|(?:tidak|tak)\s+(?:termasuk|kira)|kecuali|tanpa|selain)\s+(?:(?:the|my|dari|daripada)\s+)?(?<w>[\p{L}\p{M}]+(?:(?:\s*,\s*|\s+(?:and|or|dan|atau)\s+)(?:(?:the|my)\s+)?[\p{L}\p{M}]+)*)", How)] private static partial Regex Excluding();
-    [GeneratedRegex(@"\b(?:totals?|sum|how much|how many|spen[dt]\w*|expen[sc]\w*|costs?|paid|pay|altogether|together|combined|average|amount|budget|belanja\w*|perbelanjaan|jumlah\w*|berapa|kos|bayar\w*|purata|semua sekali)\b|மொத்த|எவ்வளவு|செலவு", How)] private static partial Regex Asks();
+    [GeneratedRegex(@"\bwhat\s+(?:do|does|did|will)\b[^?\n]{1,50}\b(?:get|earn|receive|owe|make|come\s+to)\b|\b(?:totals?|sum|how much|how many|spen[dt]\w*|expen[sc]\w*|costs?|paid|pay|altogether|together|combined|average|amount|budget|belanja\w*|perbelanjaan|jumlah\w*|berapa|kos|bayar\w*|purata|semua sekali)\b|மொத்த|எவ்வளவு|செலவு", How)] private static partial Regex Asks();
     [GeneratedRegex(@"\b(?:difference|per ?cent|half|double|twice|remain\w*|left over|more than|less than|cheaper|dearer|save[ds]?|beza|selisih|peratus|baki|minus|without|except|excluding|tanpa|kecuali)\b|%|\bhow much (?:more|less)\b", How)] private static partial Regex Other();
 
     /// <summary>He wants a sum or a percent in a file, and what was written holds none of the results. Null when it fits, or when there is nothing to compare.</summary>
@@ -253,8 +287,13 @@ internal static partial class Sums
     {
         // The one column that says whether it is paid, when every row of it says so.
         var state = Enumerable.Range(0, s.Head.Count).Where(c => StateName().IsMatch(s.Head[c]) && s.Rows.All(r => c >= r.Count || r.Any(x => TotalRow().IsMatch(x)) || r[c].Length == 0 || IsPaid(r[c]) is not null) && s.Rows.Count(r => c < r.Count && r[c].Length > 0) * 2 >= s.Rows.Count).ToList() is [var one] ? one : -1;
+        // Pieces and the price of one: what the row comes to is added up, and the prices of single pieces never are.
+        var product = Tables.Product(s.Head, s.Rows);
+        if (product is { } p && s.Rows.Where(r => Tables.Times(r, p) is not null && !r.Any(c => TotalRow().IsMatch(c))).ToList() is { Count: > 0 } worth)
+            yield return new Column(s, p.Name, [.. worth.Select(r => (Tables.Times(r, p)!.Value, string.Join(" | ", r), state < 0 || state >= r.Count ? null : IsPaid(r[state])))]);
         for (var i = 0; i < s.Rows.Max(r => r.Count); i++)
         {
+            if (product is { } one_ && i == one_.Price) continue;
             var name = i < s.Head.Count ? s.Head[i] : "";
             if (NoSum().IsMatch(name)) continue;
             var cells = s.Rows.Where(r => i < r.Count && r[i].Length > 0 && !r.Any(c => TotalRow().IsMatch(c))).Select(r => (Amount: Number(r[i]), Row: string.Join(" | ", r.Where((_, n) => n != i)), Paid: state < 0 || state >= r.Count ? null : IsPaid(r[state]))).ToList();
@@ -290,7 +329,11 @@ internal static partial class Sums
     [GeneratedRegex(@"^\s*(?:taken|used|spent|gone|consumed|diambil|digunakan|dipakai|telah\s+(?:diambil|guna))\s*$", How)] private static partial Regex Used();
     [GeneratedRegex(@"\b(?:left|remain\w*|balance|baki)\b", How)] private static partial Regex Remains();
 
-    private static bool? IsPaid(string cell) => cell.Trim() is "" ? false : NotPaid().IsMatch(cell) ? false : Paid().IsMatch(cell) ? true : null;
+    /// <summary>Is this the name of a column that says whether something is paid?</summary>
+    internal static bool SaysIfPaid(string head) => StateName().IsMatch(head);
+    internal static bool SpeaksOfOpen(string words) => Open_().IsMatch(words);
+    internal static bool SpeaksOfPaid(string words) => Paid_().IsMatch(Open_().Replace(words, " "));
+    internal static bool? IsPaid(string cell) => cell.Trim() is "" ? false : NotPaid().IsMatch(cell) ? false : Paid().IsMatch(cell) ? true : null;
     [GeneratedRegex(@"^\s*(?:paid|paid\?|settled|received|status|payment|payment status|dibayar|bayaran|status bayaran|lunas|jelas)\s*\??\s*$", How)] private static partial Regex StateName();
     [GeneratedRegex(@"^\s*(?:no|n|x|✗|✘|unpaid|not (?:yet )?paid|open|pending|due|overdue|outstanding|belum(?: (?:di)?bayar| lunas| jelas)?|tidak|tertunggak|இல்லை)\s*$", How)] private static partial Regex NotPaid();
     [GeneratedRegex(@"^\s*(?:yes|y|✓|✔|paid(?: on .+)?|settled|received|done|closed|ya|sudah(?: (?:di)?bayar)?|telah dibayar|dibayar|lunas|jelas|ஆம்)\s*$", How)] private static partial Regex Paid();

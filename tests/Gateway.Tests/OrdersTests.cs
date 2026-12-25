@@ -80,6 +80,17 @@ public sealed class OrdersTests
     public void And_so_is_a_wish_for_what_stands_below(string heading) => Assert.StartsWith(heading, Cut($"{heading}\n- a.pdf\n- b.pdf")[0], StringComparison.Ordinal);
     [Theory] [InlineData("Ignore my last message if there is one. New list:")] [InlineData("New list:")] [InlineData("Here is my list for today:")] [InlineData("My list:")]
     public void A_list_of_orders_below_the_word_list_is_no_dictation(string heading) => Assert.Equal(["How many weeks does Binaan Jaya need?", "Create Documents/Trips/Penang"], Cut($"{heading}\n1) How many weeks does Binaan Jaya need?\n2) Create Documents/Trips/Penang"));
+    [Theory]
+    [InlineData("Write a text file called allergens.txt on my desktop with each recipe and what it contains, only what the recipes say")]
+    [InlineData("Make a list of all contracts and when they end in contracts.txt")]
+    [InlineData("Write a csv with every invoice and who has to pay it")]
+    [InlineData("How much do I pay myself if I have an accident and make a claim?")]
+    [InlineData("What happens when we end the lease early and move out?")]
+    [InlineData("Tulis senarai semua kontrak dan bila ia tamat dalam kontrak.txt")]
+    public void A_column_of_a_list_is_no_question_of_its_own(string message) => Assert.Single(Cut(message));
+    [Theory]
+    [InlineData("Write a list of my suppliers in s.txt and what does the lease cost?")] [InlineData("Write a list of my suppliers in s.txt and tell me when the lease ends")]
+    public void But_a_question_after_an_order_is_one(string message) => Assert.Equal(2, Cut(message).Length);
     [Fact] public void But_what_belongs_into_a_file_is_one() => Assert.Single(Cut("Write a list in shop.txt:\n1) Call Tan\n2) Copy the keys"));
 
     [Theory]

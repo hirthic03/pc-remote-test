@@ -48,9 +48,9 @@ export default [
   { q: 'Delete the old proposal for the Lotus Hotel, version 2.', tap: 'yes', home: (h) => h.changed.length === 1 && h.changed[0] === '-Documents/Clients/Lotus Hotel/Proposal Lotus Hotel v2.docx' },
   { q: 'Create a folder "Invoices 2027" next to the 2026 one', tap: 'yes', home: (h) => h.changed.length === 1 && /Invoices 2027/.test(h.changed[0]) || h.is('Documents/Invoices/Invoices 2027') },
   { q: 'Save a short note called azlan.txt in Documents that says: meeting on 7 January, 3 pm, Menara Perdana', tap: 'yes', home: (h) => /7 January/.test(h.text('Documents/azlan.txt')) && /Menara Perdana/.test(h.text('Documents/azlan.txt')) },
-  { q: 'Move all files from Downloads into Documents/Inbox', tap: 'yes', home: (h) => h.is('Documents/Inbox/Email Azlan 18 Dec.txt') && h.is('Documents/Inbox/Quote laptops Harvey.txt') && h.is('Documents/Inbox/Surat Majlis Bandaraya.docx') && h.changed.length === 6 },
-  { q: 'Undo that', tap: 'yes', home: (h) => h.is('Downloads/Email Azlan 18 Dec.txt') && h.is('Downloads/Surat Majlis Bandaraya.docx') },
-  { q: 'Write an excel file overdue.xlsx in Documents with client, amount and due date of the invoices that are overdue', tap: 'yes', home: (h) => h.is('Documents/overdue.xlsx') },
+  { q: 'Move all files from Downloads into Documents/Inbox', tap: 'yes', home: (h) => h.is('Documents/Inbox/Email Azlan 18 Dec.txt') && h.is('Documents/Inbox/Quote laptops Harvey.txt') && h.is('Documents/Inbox/Surat Majlis Bandaraya.docx') && h.changed.length === 6,
+    then: { q: 'Undo that', tap: 'yes', home: (h) => h.is('Downloads/Email Azlan 18 Dec.txt') && h.is('Downloads/Surat Majlis Bandaraya.docx') } },
+  { q: 'Write a csv file overdue.csv in Documents with client, amount and due date of the invoices that are overdue', tap: 'yes', home: (h) => /Greenfield/.test(h.text('Documents/overdue.csv')) && !/Perdana|Lotus/.test(h.text('Documents/overdue.csv')) },
   { q: 'What is the difference between a quotation and an invoice? One sentence.', yes: /before|after|offer|request|bill|pay/i, used: 'none' },
   { q: 'Translate into Tamil: Please pay the invoice by Friday.', yes: /வெள்ளி/, used: 'none' },
 ];

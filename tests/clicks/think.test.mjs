@@ -114,13 +114,13 @@ on('what the big model invents is found out like everything else', async (s) => 
 on('a long contract is read to its end, and he is told what the big model could not take in', async (s) => {
   await s.addPhone('chat'); s.card('free');
   const rows = Array.from({ length: 420 }, (_, i) => i === 388 ? '388. The deposit is lost when the tenant leaves early.' : `${i}. The parties agree on point ${i} of the general rules as they are written down in the annex.`);
-  put(s, 'lease.txt', `Lease of the shop in Klang\n${rows.join('\n')}`);
+  put(s, 'lease.txt', `Lease of the shop in Melaka\n${rows.join('\n')}`);
   s.ai([{ if: '.', say: 'It is a lease of a shop.' }], { boxes: FILES, acts: reads('lease.txt') });
   s.loadDeep([{ if: '.', thought: 'Hm.', say: 'The risk is the deposit: it is lost when you leave early.' }]);
   assert.match(await s.ask('What are the risks of the deposit in the lease?'), /Only part 1 of \d+ of lease\.txt was read\./);
   await thought(s).waitFor({ timeout: 40_000 });
   const sent = s.deep.asked[0].messages[1].content;
-  assert.match(sent, /\[lease\.txt\]\nLease of the shop in Klang/); assert.match(sent, /388\. The deposit is lost/); assert.match(sent, /…/); assert.ok(sent.length < 7000, `${sent.length}`);
+  assert.match(sent, /\[lease\.txt\]\nLease of the shop in Melaka/); assert.match(sent, /388\. The deposit is lost/); assert.match(sent, /…/); assert.ok(sent.length < 7000, `${sent.length}`);
   assert.match(await thought(s).innerText(), /It could not read everything, only \d+ of 421 lines of lease\.txt/); await shot(s, 'thought-long');
 });
 

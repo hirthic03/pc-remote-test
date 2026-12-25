@@ -153,6 +153,10 @@ internal static partial class AgentPrompts
     }
     [GeneratedRegex(@"\b(in|into|to|ke|dalam)\s+(bahasa|english|inggeris|malay|melayu|tamil|chinese|mandarin|cina)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Named();
     [GeneratedRegex(@"\p{L}+", RegexOptions.CultureInvariant)] private static partial Regex Words();
+    public const string InEnglishShape = "root ::= word (\" \" word){0,5}\nword ::= [A-Za-z][A-Za-z-]{1,24}";
+    public const string InEnglish = """
+        Nothing was found with the words of his question. The files may be in English. Write two to five words in English that his question is about, with names of people and places in Latin letters as they are usually spelt. Write only these words.
+        """;
     /// <summary>A word such as "the" or "yang", which says nothing about the thing itself.</summary>
     internal static bool IsSmallWord(string w) => Malay.Contains(w) || English.Contains(w);
     private static readonly HashSet<string> Malay = new(StringComparer.OrdinalIgnoreCase)

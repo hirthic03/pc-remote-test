@@ -92,6 +92,21 @@ internal static class Glossary
         repair,repairs|baiki,pembaikan|பழுது
         price,cost|harga,kos|விலை
         notice|notis|அறிவிப்பு
+        doctor,physician|doktor|மருத்துவர்,டாக்டர்
+        dentist,dental|pergigian,gigi|பல்
+        clinic|klinik|கிளினிக்
+        hospital|hospital|மருத்துவமனை
+        appointment|temujanji|சந்திப்பு
+        flight,plane|penerbangan,kapal terbang|விமானம்
+        ticket|tiket|டிக்கெட்
+        hotel|hotel|ஹோட்டல்,விடுதி
+        bank|bank|வங்கி
+        recipe|resipi|செய்முறை
+        wedding,marriage|perkahwinan,kahwin|திருமணம்,கல்யாணம்
+        birthday|harijadi|பிறந்தநாள்
+        exam,examination|peperiksaan|தேர்வு
+        shift|syif|ஷிப்ட்
+        order,orders|pesanan|ஆர்டர்
         january|januari|ஜனவரி
         february|februari|பிப்ரவரி
         march|mac|மார்ச்

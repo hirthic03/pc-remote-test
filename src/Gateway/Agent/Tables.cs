@@ -27,7 +27,11 @@ internal static partial class Tables
             var file = path.Split('\\', '/')[^1];
             var csv = file.EndsWith(".csv", StringComparison.OrdinalIgnoreCase);
             var (sheet, head, rows) = ("", (string[]?)null, new List<IReadOnlyList<string>>());
-            void Close() { if (head is not null && rows.Count >= 2) all.Add(new Table(file, sheet, head, rows)); (head, rows) = (null, []); }
+            void Close()
+            {
+                if (head is not null && rows.Count >= 2) all.Add(Product(head, rows) is { } p ? new Table(file, sheet, [.. head, p.Name], [.. rows.Select(r => (IReadOnlyList<string>)[.. r, Times(r, p) is { } m ? Calculator.Number(m) : ""])]) : new Table(file, sheet, head, rows));
+                (head, rows) = (null, []);
+            }
             foreach (var raw in Evidence.Body(text).Split('\n'))
             {
                 if (Sheet().Match(raw) is { Success: true } m) { Close(); sheet = m.Groups[1].Value; continue; }
@@ -44,6 +48,26 @@ internal static partial class Tables
         }
         return all;
     }
+
+    /// <summary>
+    /// "Pieces" and "Price each": what one row comes to stands in no column. Without it the prices of single pieces were added up, and three cakes at RM 38 were a debt of RM 38.
+    /// </summary>
+    /// <returns>The two columns, and what the one that is worked out is called. Null when there is a column with the amount already, or when it is not clear.</returns>
+    internal static (int Count, int Price, string Name)? Product(IReadOnlyList<string> head, IEnumerable<IReadOnlyList<string>> rows)
+    {
+        bool All(int c) => rows.All(r => c >= r.Count || r[c].Length == 0 || Of(r[c]) is not null) && rows.Any(r => c < r.Count && Of(r[c]) is not null);
+        var price = Enumerable.Range(0, head.Count).Where(c => One().IsMatch(head[c]) && All(c)).ToList();
+        if (price is not [var p]) return null;
+        var count = Enumerable.Range(0, head.Count).Where(c => c != p && Many().IsMatch(head[c]) && All(c)).ToList();
+        if (count is not [var n] || Enumerable.Range(0, head.Count).Any(c => c != p && c != n && Whole().IsMatch(head[c]) && All(c))) return null;
+        return (n, p, $"{head[n]} × {head[p]}");
+    }
+    internal static decimal? Times(IReadOnlyList<string> row, (int Count, int Price, string Name) p) => p.Count < row.Count && p.Price < row.Count && Of(row[p.Count]) is { } n && Of(row[p.Price]) is { } m ? n * m : null;
+    internal static decimal? Of(string cell) => Figure().Match(cell) is { Success: true } m && decimal.TryParse(m.Groups["n"].Value.Replace(",", "", StringComparison.Ordinal), System.Globalization.NumberStyles.AllowDecimalPoint | System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : null;
+    [GeneratedRegex(@"^\s*(?:RM|MYR|USD|SGD|EUR|\$|€)?\s*(?<n>-?\d[\d,]*(?:\.\d+)?)\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Figure();
+    [GeneratedRegex(@"\b(?:each|apiece|per\s+(?:piece|unit|hour|day|night|kg|litre|box|item|head|person)|unit\s+(?:price|cost)|(?:hourly|daily|nightly)\s+rate|rate|(?:harga|kos)\s+(?:se)?(?:unit|biji|jam|hari|sekotak))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex One();
+    [GeneratedRegex(@"^\W*(?:(?:no\.?|number|total)\s+of\s+)?(?:pieces?|pcs|qty|quantity|units?|count|hours?(?:\s+worked)?|days?|nights?|kg|kilos?|litres?|boxes|cartons?|items?|people|persons?|kuantiti|bilangan|unit|jam|hari|malam|orang)\W*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Many();
+    [GeneratedRegex(@"\b(?:total|amount|sum|sub-?total|value|jumlah|amaun)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Whole();
 
     /// <summary>The names and the values that decide, as "name = value" lines. Null when it is not wholly clear which ones are meant.</summary>
     public static string? Listed(string question, IReadOnlyList<ChatLine> lines)
@@ -73,9 +97,11 @@ internal static partial class Tables
         var name = names.Where(c => words.Any(w => Says(t.Head[c], w))).DefaultIfEmpty(names[0]).First();
         // What decides: the one column of dates or of numbers. With several, the one that the question names.
         var values = columns.Where(c => c != name && Cells(c).All(x => FactReader.Of(x) is [var f] && (wanted == "date" ? f.Whole is not null : f.Whole is null && f.Amount is not null && !x.Any(char.IsLetter) || wanted == "amount" && Money().IsMatch(x))) && !NoAmount().IsMatch(t.Head[c])).ToList();
+        // "The biggest order": what it comes to decides, and not the price of one piece.
+        if (wanted == "amount" && Product(t.Head.Take(t.Head.Count - 1).ToList(), t.Rows) is { } product && values.Contains(t.Head.Count - 1) && product.Name == t.Head[^1]) values = values.Where(c => c != product.Price && c != t.Head.Count - 1 && words.Any(w => Says(t.Head[c], w))).ToList() is { Count: 1 } said ? said : [t.Head.Count - 1];
         if (values.Count > 1) values = [.. values.Where(c => words.Any(w => Says(t.Head[c], w)))];
         if (values.Count != 1) return null;
-        // Every word that carries something must have a place. "Which customer in Klang" cannot be answered by all the customers.
+        // Every word that carries something must have a place. "Which customer in Melaka" cannot be answered by all the customers.
         var place = $"{t.File} {t.Sheet} {t.Head[name]} {t.Head[values[0]]}";
         var open = words.Where(w => !Says(place, w)).ToList();
         var rows = t.Rows.ToList();

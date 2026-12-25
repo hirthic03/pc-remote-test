@@ -18,7 +18,8 @@ public sealed class AgentTests : IDisposable
         public readonly Queue<string> Worked = new();
         public int Sums;
         public readonly List<ModelAsk> Listed = [];
-        public string Values = "";
+        public string Values = "", Note = "", English = "";
+        public readonly List<ModelAsk> Noted = [];
         public string Same = """{"asked":"it","found":"it","same":"yes"}""";
         public string Name => "puppet";
         public bool IsMain => true;
@@ -28,6 +29,8 @@ public sealed class AgentTests : IDisposable
             await Task.Yield();
             // The comparison before the answer goes its own way, so that the other lines stay in step.
             if (ask.Schema?["properties"]?["same"] is not null) { Compared.Add(ask); yield return Same; yield break; }
+            if (ask.Grammar == AgentPrompts.InEnglishShape) { yield return English; yield break; }
+            if (ask.Grammar == Notes.Shape) { Noted.Add(ask); yield return Note; yield break; }
             if (ask.Grammar == Ranking.Shape) { Listed.Add(ask); yield return Values; yield break; }
             // So does the question how it came to a number.
             if (ask.Grammar == Checker.Shape) { Sums++; yield return Worked.TryDequeue(out var sum) ? sum : "none"; yield break; }
@@ -47,30 +50,35 @@ public sealed class AgentTests : IDisposable
     {
         public readonly List<string> Did = [];
         public string[] Found = ["/home/x/a.txt"];
-        public Task<Seen> RunAsync(ToolCall call, int first, int room, CancellationToken stop) { Did.Add(call.Tool.Name); return Task.FromResult(new Seen(result(call), call.Tool.Name == "find_text" ? Found : [], "read")); }
+        /// <summary>What lies on the disk by that name, and what the changes were called with.</summary>
+        public string[]? There; public string[] Named = []; public readonly List<string> Calls = [];
+        public Task<IReadOnlyList<(string Path, bool Folder)>?> ExactAsync(string name, string? folder, CancellationToken stop) => Task.FromResult<IReadOnlyList<(string, bool)>?>(There is null ? null : [.. There.Where(t => t.EndsWith("/" + name, StringComparison.OrdinalIgnoreCase)).Select(t => (t, !System.IO.Path.HasExtension(t)))]);
+        public Task<Seen> RunAsync(ToolCall call, int first, int room, CancellationToken stop) { Did.Add(call.Tool.Name); return Task.FromResult(new Seen(result(call), call.Tool.Name == "find_text" ? Found : call.Tool.Name == "find_files" ? Named : [], "read")); }
         public Task<Planned> PlanAsync(ToolCall call, CancellationToken stop) => refuse is null ? Task.FromResult(new Planned("p", [call.Say()])) : throw new PipeException(refuse);
-        public Task<Carried> CarryOutAsync(ToolCall call, Planned plan, JsonObject? proof, CancellationToken stop) { Did.Add(call.Tool.Name); return Task.FromResult(new Carried("Done.", "done", "u")); }
+        public Task<Carried> CarryOutAsync(ToolCall call, Planned plan, JsonObject? proof, CancellationToken stop) { Did.Add(call.Tool.Name); Calls.Add(call.Args.ToJsonString()); return Task.FromResult(new Carried("Done.", "done", "u")); }
         public Task<string> UndoAsync(string id, CancellationToken stop) => Task.FromResult("Undone.");
         public Task<string?> FateAsync(string id) => Task.FromResult<string?>(null);
     }
 
     private JsonObject? _proof;
-    private string[]? _found;
+    private string[]? _found, _named;
     private readonly List<string> _whys = [];
     private string[]? _doubt;
     private readonly string _root = Directory.CreateTempSubdirectory("pcr-agent-").FullName;
     public void Dispose() => Rig.Sweep(_root);
 
-    private async Task<(Puppet Brain, Shelf Tools, List<string> Steps, string Answer)> AskAsync(string question, string[] says, Func<ToolCall, string>? result = null, IReadOnlyList<ChatLine>? before = null, string? refuse = null, string? same = null, string[]? sums = null, string? values = null)
+    private async Task<(Puppet Brain, Shelf Tools, List<string> Steps, string Answer)> AskAsync(string question, string[] says, Func<ToolCall, string>? result = null, IReadOnlyList<ChatLine>? before = null, string? refuse = null, string? same = null, string[]? sums = null, string? values = null, string[]? there = null, string? note = null, string? english = null)
     {
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 22, 14, 0, 0, TimeSpan.Zero));
         var paths = AppPaths.Under(Path.Combine(_root, Guid.NewGuid().ToString("N")));
         Directory.CreateDirectory(paths.Data);
         using var chats = new ChatStore(paths, time, NullLogger<ChatStore>.Instance);
-        var (log, trust, brain, tools) = (new ChainedLog(paths.Log, time), new Trust(paths), new Puppet(says), new Shelf(result ?? (_ => "nothing special"), refuse) { Found = _found ?? ["/home/x/a.txt"] });
+        var (log, trust, brain, tools) = (new ChainedLog(paths.Log, time), new Trust(paths), new Puppet(says), new Shelf(result ?? (_ => "nothing special"), refuse) { Found = _found ?? ["/home/x/a.txt"], There = there, Named = _named ?? [] });
         var asking = new Approvals(log, time);
         if (same is not null) brain.Same = same;
         if (values is not null) brain.Values = values;
+        if (note is not null) brain.Note = note;
+        if (english is not null) brain.English = english;
         foreach (var sum in sums ?? []) brain.Worked.Enqueue(sum);
         var agent = new Agent(brain, new Talker(brain, time), new Doer(tools, asking, trust, new Undoer(chats, tools, trust, log), log), time);
         var steps = new List<string>();
@@ -112,7 +120,90 @@ public sealed class AgentTests : IDisposable
         Assert.Contains("find_text", tools.Did); Assert.Equal("The boat comes on 12 January 2027.", answer);
         // What it knows by itself needs no files.
         (_, tools, _, answer) = await AskAsync("What is the capital of Malaysia?", [Box("talk"), "Kuala Lumpur."]);
-        Assert.Empty(tools.Did); Assert.Equal("Kuala Lumpur.", answer);
+        Assert.DoesNotContain("read_file", tools.Did); Assert.Equal("Kuala Lumpur.", answer);
+    }
+    [Fact]
+    public async Task A_yes_needs_a_paper_that_speaks_of_both()
+    {
+        const string list = "1. Invoices/list.xlsx (Excel)\n   … INV-0137 | Tasik Resort | 11250 | paid …";
+        // An invoice was found and called an agreement. Code looks for both words together, finds nothing, and the yes goes back.
+        var (_, tools, _, answer) = await AskAsync("Do we have an agreement with Tasik Resort?", [Box("files"), Act("find_text", """{"words":"Tasik Resort"}"""), Act("answer"), "Yes, you have an agreement with Tasik Resort.", "No, I found no agreement with Tasik Resort, only an invoice of theirs."], _ => list);
+        Assert.StartsWith("No, I found no agreement with Tasik Resort", answer, StringComparison.Ordinal); Assert.True(tools.Did.Count >= 2);
+        (_, _, _, answer) = await AskAsync("Do we have an agreement with Tasik Resort?", [Box("files"), Act("find_text", """{"words":"Tasik Resort"}"""), Act("answer"), "Yes, there is a service agreement with Tasik Resort."], _ => "1. Contracts/a.docx (Word)\n   … SERVICE AGREEMENT between Nusa and Tasik Resort …");
+        Assert.StartsWith("Yes, there is a service agreement", answer, StringComparison.Ordinal);
+    }
+    [Fact]
+    public async Task What_is_to_lie_next_to_something_is_put_there()
+    {
+        // It gave only the name, and the folder came at the very top. There is a folder "2026" in Documents/Invoices.
+        var (_, tools, _, _) = await AskAsync("Create a folder \"Invoices 2027\" next to the 2026 one", [Box("change"), Act("make_folder", """{"folder":"Invoices 2027"}"""), Act("answer"), "It is there."], there: ["/home/me/Documents/Invoices/2026"]);
+        Assert.Equal("""{"folder":"/home/me/Documents/Invoices/Invoices 2027"}""", Assert.Single(tools.Calls));
+        // Two of them in two places: then nothing is put anywhere by code.
+        (_, tools, _, _) = await AskAsync("Create a folder \"Invoices 2027\" next to the 2026 one", [Box("change"), Act("make_folder", """{"folder":"documents/Invoices 2027"}"""), Act("answer"), "It is there."], there: ["/home/me/Documents/Invoices/2026", "/home/me/Pictures/2026"]);
+        Assert.Equal("""{"folder":"documents/Invoices 2027"}""", Assert.Single(tools.Calls));
+    }
+    [Fact]
+    public async Task What_he_asks_in_Tamil_is_also_looked_for_in_English()
+    {
+        const string asks = "ஆதாமின் பல் மருத்துவர் சந்திப்பு எப்போது?"; var calls = new List<string>();
+        string Result(ToolCall c) { calls.Add(c.Args.ToJsonString()); return calls.Count > 2 ? "1. Doctor Adam.txt (text)\n   … Adam, dentist: Dr. Shanti, 8 January 2027, 4:30 pm …" : "No file holds that."; }
+        _found = [];
+        var (_, _, _, answer) = await AskAsync(asks, [Box("files"), Act("find_text", """{"words":"பல் மருத்துவர்"}"""), Act("answer"), Act("answer"), Act("answer"), "8 ஜனவரி 2027, மாலை 4:30."], Result, english: "Adam dentist appointment");
+        Assert.Contains(calls, c => c.Contains("Adam dentist appointment", StringComparison.Ordinal)); Assert.DoesNotContain("இல்லை", answer, StringComparison.Ordinal);
+        // In English nothing is put into English.
+        calls.Clear(); await AskAsync("When does Adam see the dentist?", [Box("files"), Act("find_text", """{"words":"dentist"}"""), Act("answer"), Act("answer"), "Not found."], _ => "No file holds that.");
+        _found = null;
+    }
+    [Fact]
+    public async Task After_looking_it_gets_the_tools_for_writing_back()
+    {
+        // It went over to the tools for looking, and there it cannot write. When it wants to stop, it gets the others back.
+        var (_, tools, _, answer) = await AskAsync("Write a csv file unpaid.csv on my desktop with the name and fee of every student who has not paid December", [Act("use_files_tools"), Act("find_text", """{"words":"December"}"""), Act("answer"), Act("write_file", """{"file":"desktop/unpaid.csv","text":"Emir Haziq,100"}"""), Act("answer"), "It is written."], _ => "1. Students.xlsx (Excel)\n   … Emir Haziq | 100 | no …");
+        Assert.Contains("write_file", tools.Did); Assert.Equal("It is written.", answer);
+        // It writes nothing at all: then the answer says so, whatever it says instead.
+        (_, tools, _, answer) = await AskAsync("Write a csv file unpaid.csv on my desktop with the name and fee of every student who has not paid December", [Act("use_files_tools"), Act("find_text", """{"words":"December"}"""), Act("answer"), Act("answer"), Act("answer"), "You can filter the column yourself.", "You can filter the column yourself.", "You can filter the column yourself."], _ => "1. Students.xlsx (Excel)\n   … Emir Haziq | 100 | no …");
+        Assert.DoesNotContain("write_file", tools.Did); Assert.StartsWith("That was not done", answer, StringComparison.Ordinal);
+    }
+    [Fact]
+    public async Task Nothing_is_written_about_his_files_before_they_were_read()
+    {
+        _named = ["/home/x/Recipes/Butter cake.txt", "/home/x/Recipes/Chiffon.txt"];
+        var (brain, tools, _, _) = await AskAsync("Write a text file called allergens.txt on my desktop with each recipe and what it contains, only what the recipes say", [Act("find_files", """{"words":"recipe"}"""), Act("write_file", """{"file":"desktop/allergens.txt","text":"Butter cake: egg\nChiffon: egg, wheat"}"""), Act("answer"), "It is written."], c => c.Tool.Name == "read_file" ? "x (1 KB, 1 Dec 2026), the whole file:\nContains: egg" : "2 files hold \"recipe\"");
+        // The first step has no way to write, and code reads both before the next one.
+        Assert.Equal(["find_files", "read_file", "read_file", "write_file"], tools.Did);
+        var steps = brain.Asked.Where(a => a.Schema?.ToJsonString().Contains("\"find_files\"", StringComparison.Ordinal) == true).Select(a => a.Schema!.ToJsonString().Contains("\"write_file\"", StringComparison.Ordinal)).ToList();
+        Assert.False(steps[0]); Assert.True(steps[1]);
+        _named = null;
+        // What the AI is to think up itself needs no file.
+        (brain, _, _, _) = await AskAsync("Write a poem about rain into poem.txt", [Act("write_file", """{"file":"documents/poem.txt","text":"Rain"}"""), Act("answer"), "Done."]);
+        Assert.Contains("\"write_file\"", brain.Asked.First(a => a.Schema?.ToJsonString().Contains("\"find_files\"", StringComparison.Ordinal) == true).Schema!.ToJsonString(), StringComparison.Ordinal);
+    }
+    [Fact]
+    public async Task Before_the_answer_it_puts_the_facts_together()
+    {
+        // The fee stands in one paper and the rise in another. The sum in the notes is worked out again, and what comes out of it is proven.
+        const string list = "Students.xlsx (2 KB, 1 Dec 2026), the whole file:\nAina Sofea has Maths, RM 120.00. From January every fee goes up by RM 10.00.";
+        var (brain, _, _, answer) = await AskAsync("What does Aina pay from January on?", [Box("files"), Act("read_file", """{"file":"documents/Students.xlsx"}"""), Act("answer"), "Aina pays RM 130 from January on."], _ => list, note: "Aina pays RM 120 (Students.xlsx), the letter adds RM 10: 120 + 10 = 140, so 140 from January.");
+        Assert.Equal("Aina pays RM 130 from January on.", answer); Assert.Single(brain.Noted);
+        Assert.Contains("120 + 10 = 130, so 130 from January", brain.Asked[^1].Rest, StringComparison.Ordinal); Assert.DoesNotContain("140", brain.Asked[^1].Rest, StringComparison.Ordinal);
+        // For an order that changes something there are no notes.
+        (brain, _, _, _) = await AskAsync("Create a folder Test in Documents", [Box("change"), Act("make_folder", """{"folder":"documents/Test"}"""), Act("answer"), "Done."]); Assert.Empty(brain.Noted);
+    }
+    [Fact]
+    public async Task What_stands_in_his_files_is_not_answered_out_of_its_own_head()
+    {
+        var (_, _, _, answer) = await AskAsync("What does each new pump need in power?", [Box("talk"), Act("find_text", """{"words":"pump power"}"""), Act("answer"), "Each new pump takes 11 kW."], _ => "These hold some of the words, the best first:\n1. report.pdf (PDF)\n   … Power: each new pump takes 11 kW. …");
+        Assert.Equal("Each new pump takes 11 kW.", answer);
+        // The words stand in the same file, and far from each other. And a question about such things as a whole.
+        (_, _, _, answer) = await AskAsync("What does each new pump need in power?", [Box("talk"), "That depends on its size."], _ => "1. report.pdf (PDF)\n   … The old pump is from 2004. …\n2. b.txt\n   … Power of attorney …"); Assert.Equal("That depends on its size.", answer);
+        // A paper that is called what he speaks of.
+        _found = ["/home/x/Documents/Butter cake.txt"];
+        (_, _, _, answer) = await AskAsync("how long does the butter cake stay in the oven", [Box("talk"), Act("find_text", """{"words":"butter cake"}"""), Act("answer"), "45 minutes."], _ => "1. Butter cake.txt (text)\n   … Bake at 170 degrees for 45 minutes. …"); Assert.Equal("45 minutes.", answer);
+        _found = null;
+        // When somebody comes stands in his papers or nowhere.
+        (_, _, _, answer) = await AskAsync("Bila bomba datang dan apa yang perlu saya sediakan?", [Box("talk"), Act("find_text", """{"words":"bomba"}"""), Act("answer"), "Pada 12 Januari 2027. Sediakan dua alat pemadam api."], _ => "1. Surat Bomba.docx (Word)\n   … Pemeriksaan pada 12 Januari 2027. Dua alat pemadam api. …"); Assert.StartsWith("Pada 12 Januari 2027", answer, StringComparison.Ordinal);
+        (_, _, _, answer) = await AskAsync("When is Chinese New Year?", [Box("talk"), "In January or February."], _ => "1. ideas.txt (text)\n   … ideas for Chinese New Year …"); Assert.Equal("In January or February.", answer);
+        var (_, tools, _, said) = await AskAsync("What is a quotation?", [Box("talk"), "An offer with a price."]); Assert.Empty(tools.Did); Assert.Equal("An offer with a price.", said);
     }
 
     private static string Box(string b) => $$"""{"box":"{{b}}"}""";
@@ -494,7 +585,7 @@ public sealed class AgentTests : IDisposable
     }
     [Theory]
     [InlineData("Rename all offers so that they start with 2026", "Offer 1.docx", "2026 Offer 1.docx")] [InlineData("Put \"old_\" in front of the names of the reports", "report-1.txt", "old_report-1.txt")] [InlineData("add _final to the end of every file name", "a b.pdf", "a b_final.pdf")]
-    [InlineData("Rename the photos, each should end with 'Seremban'", "IMG 1.jpg", "IMG 1 Seremban.jpg")] [InlineData("Rename the files that start with draft to final", "draft.txt", null)] [InlineData("What does the letter start with?", "a.txt", null)] [InlineData("Put the report in front of the letter", "a.txt", null)]
+    [InlineData("Rename the photos, each should end with 'Ipoh'", "IMG 1.jpg", "IMG 1 Ipoh.jpg")] [InlineData("Rename the files that start with draft to final", "draft.txt", null)] [InlineData("What does the letter start with?", "a.txt", null)] [InlineData("Put the report in front of the letter", "a.txt", null)]
     public void What_stands_before_or_behind_every_name(string order, string old, string? made) => Assert.Equal(made, Naming.Of(order) is { } a ? Naming.New(a, old) : null);
     [Fact]
     public void What_stands_between_may_be_as_the_AI_likes() { var a = new Affix("2026", false); Assert.True(Naming.Fits(a, "x.pdf", "2026_x.pdf")); Assert.True(Naming.Fits(a, "x.pdf", "2026x.pdf")); Assert.False(Naming.Fits(a, "x.pdf", "2026 y x.pdf")); Assert.False(Naming.Fits(a, "x.pdf", "x 2026.pdf")); }
@@ -1216,8 +1307,8 @@ public sealed class AgentTests : IDisposable
         var (brain, tools, steps, answer) = await AskAsync("Bring back what you have just changed", [Box("change"), Act("undo"), "It is back.", Act("delete_items", """{"items":"documents/a.txt"}""")]);
         Assert.Empty(tools.Did);
         Assert.Single(steps);
-        Assert.Equal("It is back.", answer);
-        Assert.Equal(3, brain.Asked.Count);
+        // There was nothing to take back, and the AI said that it is back.
+        Assert.Equal("That was not done. Nothing was changed on the PC.", answer);
         // In plain words no AI is asked at all.
         (brain, tools, steps, answer) = await AskAsync("Undo that please", [Act("delete_items", """{"items":"documents/a.txt"}""")]);
         Assert.Empty(brain.Asked); Assert.Empty(tools.Did); Assert.Single(steps); Assert.Equal("That was not done: Nothing was changed in this chat that could be undone.", answer);
@@ -1568,7 +1659,8 @@ public sealed class AgentTests : IDisposable
         var calls = new List<string>();
         string Result(ToolCall c) { calls.Add(c.Args.ToJsonString()); return "1. Downloads/bill.txt (1 KB, x)\n   … total due … "; }
         var (brain, tools, _, _) = await AskAsync("What is the total that all customers owe us?", [Box("files"), Act("find_text", """{"words":"total"}"""), Act("answer"), Act("answer"), "x"], Result, same: no);
-        Assert.Equal(["find_text", "find_text"], tools.Did);
+        // The paper that holds most of the words is read as well.
+        Assert.Equal(["find_text", "find_text", "read_file"], tools.Did);
         Assert.Equal("""{"words":"customers pelanggan owe hutang"}""", calls[1]);
         Assert.Equal(2, brain.Compared.Count);
         // What was found is the right thing: no second look, and it is compared only once.

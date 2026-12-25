@@ -23,15 +23,30 @@ internal sealed partial record Reckoned(Ranking? Order, string? Sum, decimal? Re
     /// <summary>Days that a paper takes back itself.</summary>
     public IReadOnlyList<Moved> Moves { get; init; } = [];
     public string Question { get; init; } = "";
+    /// <summary>He asks whether there is something, and no paper speaks of it.</summary>
+    public Existing? NoSuch { get; init; }
+    /// <summary>"Three months before the end", with the day on which that is.</summary>
+    public IReadOnlyList<string> Early { get; init; } = [];
+    /// <summary>"Two months of rent", with the rent standing in the same paper.</summary>
+    public IReadOnlyList<string> Months { get; init; } = [];
+    private IReadOnlyList<string> Worked => [.. Early, .. Months];
+    /// <summary>Sums out of the notes that the AI wrote for itself. Code has worked them out again, and all their numbers were read.</summary>
+    public IReadOnlyList<string> Noted { get; init; } = [];
+    /// <summary>Which rows are overdue, unpaid or paid.</summary>
+    public DueRows? Rows { get; init; }
+    /// <summary>The rows with what he names.</summary>
+    public RowsMeant? Picked { get; init; }
+    /// <summary>He asks whether there is enough: the sum is what is needed, and has to be compared with what is there.</summary>
+    public bool Needed { get; init; }
     public string SharesHint => Shares.Count == 0 ? "" : $" The PC has worked out the percent for every price that was read: {string.Join("; ", Shares)}. Take the one that he asks for, and work out no other.";
     public static readonly Reckoned Nothing = new(null, null, null, [], Deeds.None);
 
     /// <summary>Said to the model before it answers.</summary>
-    public string Hint => (Order is null ? "" : $" The PC has compared the values, and this is right: {Order.Text}.") + (Sum is null ? "" : Several ? $" The PC has worked this out: {Sum}. Say exactly what it is the result of." : $" The PC has worked it out, and this is right: {Sum}. Give that result.")
+    public string Hint => (Order is null ? "" : $" The PC has compared the values, and this is right: {Order.Text}.") + (Sum is null ? "" : Needed ? $" The PC has worked out how much is needed: {Sum}. Compare that with how much is there. If there is as much or more, it is enough. Say first whether it is enough, and then both numbers." : Several ? $" The PC has worked this out: {Sum}. Say exactly what it is the result of." : $" The PC has worked it out, and this is right: {Sum}. Give that result.")
         + (Tables.Count == 0 ? "" : " " + Sums.Hint(Tables))
-        + (Range is null ? "" : $" {Range.Text} Name exactly these.") + SharesHint + (Given.Count == 0 ? "" : $" The PC has worked out: {string.Join("; ", Given.Select(g => g.Text))}. Give the price that has to be paid.") + Terms.Hint(Ends) + (Calendar.Count == 0 ? "" : " The calendar says: " + string.Join(' ', Calendar)) + Deeds.Hint;
+        + (Range is null ? "" : $" {Range.Text} Name exactly these.") + SharesHint + (Given.Count == 0 ? "" : $" The PC has worked out: {string.Join("; ", Given.Select(g => g.Text))}. Give the price that has to be paid.") + Terms.Hint(Ends) + (Worked.Count == 0 ? "" : $" The PC has worked out: {string.Join("; ", Worked)}. Say it as well, when he asks for that.") + (Rows is null ? "" : " " + Rows.Hint) + (Picked is null ? "" : " " + Picked.Hint) + (Calendar.Count == 0 ? "" : " The calendar says: " + string.Join(' ', Calendar)) + Deeds.Hint;
     /// <summary>What proves an answer beside the files. A sum may be rounded in an answer.</summary>
-    public IEnumerable<Quote> Proofs => [.. Order is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Order.Text)], .. Sum is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Sum, Rounded: true, Result: true)], .. Given.Select(g => new Quote(Proof.WorkedOut, g.Text, Rounded: true, Result: true)), .. Shares.Select(s => new Quote(Proof.WorkedOut, s, Rounded: true, Result: true)), .. Range is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Range.Text, Result: true)], .. Ends.Select(e => new Quote(Proof.WorkedOut, e, Result: true)), .. Calendar.Select(c => new Quote(Proof.WorkedOut, c, Result: true))];
+    public IEnumerable<Quote> Proofs => [.. Order is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Order.Text)], .. Sum is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Sum, Rounded: true, Result: true)], .. Given.Select(g => new Quote(Proof.WorkedOut, g.Text, Rounded: true, Result: true)), .. Shares.Select(s => new Quote(Proof.WorkedOut, s, Rounded: true, Result: true)), .. Range is null ? Array.Empty<Quote>() : [new Quote(Proof.WorkedOut, Range.Text, Result: true)], .. Ends.Concat(Worked).Concat(_added).Concat(Noted).Concat(Picked is null ? [] : [Picked.Text]).Select(e => new Quote(Proof.WorkedOut, e, Result: true)), .. Calendar.Select(c => new Quote(Proof.WorkedOut, c, Result: true))];
 
     /// <summary>He asks whether a day is over: "is the bill overdue?"</summary>
     public bool IfOver { get; init; }
@@ -98,10 +113,72 @@ internal sealed partial record Reckoned(Ranking? Order, string? Sum, decimal? Re
         };
     }
 
+    /// <summary>"How much did we spend on the van this year?" "RM 540 on the service and RM 620 on tyres." Both are right, and he has to add them up himself.</summary>
+    /// <summary>He asked in Tamil which subject Benjamin takes, and the answer was "You will study Maths from January".</summary>
+    private string? Tongue(string answer) => (AgentPrompts.Language(Question), AgentPrompts.Language(answer)) switch
+    {
+        ("Tamil", not "Tamil") when answer.Count(char.IsLetter) > 12 => "He asked in Tamil, and the answer is not in Tamil. Give the same answer in Tamil, and speak of the people that he asked about, not of \"you\".",
+        ("Malay", "English") when answer.Count(char.IsLetter) > 25 => "He asked in Malay, and the answer is in English. Give the same answer in Malay.",
+        ("English", "Malay") when answer.Count(char.IsLetter) > 25 => "He asked in English, and the answer is in Malay. Give the same answer in English.",
+        _ => null,
+    };
+    /// <summary>"When does the school begin, and what has to be brought?" The answer named the things and no day. Two questions in one, and one of them was forgotten.</summary>
+    private string? LeftOut(string answer)
+    {
+        if (Deeds.Done.Count > 0) return null;
+        if (Reckoner.Enough(Question) && !Says_().IsMatch(answer)) return "He asks whether there is enough, and the answer does not say it. Say first whether it is enough, then how much is needed and how much there is.";
+        if (Needed && Result is { } need && Wrongly(answer, need) is { } wrongly) return wrongly;
+        // "Two ways out must not be blocked" has a "not" in it, and says nothing about the day that he asked for.
+        if (Nothing_().IsMatch(answer)) return null;
+        if (When().IsMatch(Question) && !FactReader.Of(answer).Any(f => f.Kind is "date" or "time") && !Time().IsMatch(answer)) return "He asks when, and the answer names no day and no time. Answer every part of his question. If the day stands nowhere in the results, say that.";
+        if (HowMuch().IsMatch(Question) && !answer.Any(char.IsDigit) && !InWords_().IsMatch(answer)) return "He asks how much or how many, and the answer names no number. Answer every part of his question. If the number stands nowhere in the results, say that.";
+        return null;
+    }
+    [GeneratedRegex(@"(?:^|[,.?!;]\s*|\b(?:and|also|dan|or)\s+)(?:when|bila(?:kah)?|what\s+(?:time|day|date))\b(?!\s*(?:i|we|you|he|she|they|it|the|saya|kita|anda)\b[^?,]{0,60},)|எப்போது", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex When();
+    [GeneratedRegex(@"\b(?:how\s+(?:much(?!\s+(?:more|less)\s+\p{L}+er)|many)|berapa)\b|எவ்வளவு|எத்தனை", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex HowMuch();
+    [GeneratedRegex(@"\b(?:today|tomorrow|yesterday|tonight|now|already|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|daily|weekly|monthly|yearly|every|each|as\s+soon\s+as|after|before|once|noon|midnight|morning|afternoon|evening|night|week(?:end)?s?|month(?:end)?s?|years?|hari|esok|semalam|sekarang|setiap|selepas|sebelum|isnin|selasa|rabu|khamis|jumaat|sabtu|ahad|pagi|petang|malam|minggu|bulan|tahun)\b|இன்று|நாளை|நேற்று|காலை|மாலை|கிழமை|மணி", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Time();
+    [GeneratedRegex(@"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|both|half|all|once|twice|satu|dua|tiga|empat|lima|enam|tujuh|lapan|sembilan|sepuluh|semua|sekali)\b|ஒன்று|ஒரு|இரண்டு|மூன்று|நான்கு|ஐந்து", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex InWords_();
+    /// <summary>"You do not have enough flour. You have 18 kg, but you need 11 kg." Both numbers were right, and the small model drew the wrong end of it.</summary>
+    private static string? Wrongly(string answer, decimal need)
+    {
+        var there = Has_().Matches(answer).Select(m => (N: PcRemote.Gateway.Tables.Of(m.Groups["n"].Value.TrimEnd(',', '.')) ?? 0, Unit: m.Groups["u"].Value.ToLowerInvariant())).Where(t => t.N > 0 && t.N != need).ToList();
+        if (there is not [var have]) return null;
+        // The same unit behind both, or none.
+        var units = Amounts_().Matches(answer).Where(m => PcRemote.Gateway.Tables.Of(m.Groups["n"].Value.TrimEnd(',', '.')) == need).Select(m => m.Groups["u"].Value.ToLowerInvariant()).ToList();
+        if (units.Count == 0 || !units.Contains(have.Unit)) return null;
+        var enough = have.N >= need;
+        var said = Short().IsMatch(answer) ? false : Plenty().IsMatch(answer) ? true : (bool?)null;
+        return said is null || said == enough ? null : $"The answer draws the wrong end. {Calculator.Number(have.N)} are there and {Calculator.Number(need)} are needed, so there {(enough ? "IS enough" : "is NOT enough")}. Say that.";
+    }
+    private const string Figure_ = @"(?<n>\d[\d,]*(?:\.\d+)?)\s*(?<u>kg|g|ml|l|litres?|liters?|pieces?|pcs|metres?|meters?|m|boxes|bags|sheets|biji|keping|%)?(?![\p{L}\d])";
+    [GeneratedRegex(@"\b(?:have|has|there\s+(?:is|are)|in\s+stock(?:\s+(?:is|are))?|stock\s+(?:of|is)|left|available|ada|stok)\b[^\d.!?\n]{0,30}" + Figure_, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Has_();
+    [GeneratedRegex(Figure_, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Amounts_();
+    [GeneratedRegex(@"\b(?:not|n['’]t|never|tidak|tak)\s+(?:\p{L}+\s+)?(?:enough|sufficient|cukup)\b|n['’]t\s+(?:\p{L}+\s+)?(?:enough|sufficient)\b|\binsufficient\b|\btoo\s+little\b|^\s*(?:no|tidak)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Short();
+    [GeneratedRegex(@"\b(?:enough|sufficient|cukup)\b|^\s*(?:yes|ya)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Plenty();
+    [GeneratedRegex(@"\b(?:yes|no|not|enough|sufficient|suffices?|cukup|ya|tidak|tak)\b|n['’]t\b|போதும்|போதாது|ஆம்|இல்லை", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Says_();
+    [GeneratedRegex(@"\b(?:not\s+(?:found|stated|given|mentioned|named|known|say|clear|set|fixed)|(?:did|do|does|could|can)(?:\s+not|n['’]t)\s+(?:find|say|state|mention|name|know|give|show)|no\s+(?:date|day|time|information|info|mention|number|price|amount|record|entry|details?|data)|nothing|none|never|unknown|tidak\s+(?:jumpa|menjumpai|menemui|ditemui|dinyatakan|disebut\w*|menyatakan|menyebut|tahu|dapat|ada)|tak\s+(?:jumpa|tahu|ada)|tiada|belum\s+(?:ditetapkan|dinyatakan))\b|^\s*(?:no|tidak)\b|இல்லை|தெரியவில்லை|காணவில்லை|கிடைக்கவில்லை", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Nothing_();
+    private readonly List<string> _added = [];
+    private string? NotAdded(string answer)
+    {
+        if (!Spent().IsMatch(Question) || Apart_().IsMatch(Question) || Compares().IsMatch(answer)) return null;
+        var all = FactReader.Of(answer).Where(f => f.Amount is > 0 && f.Kind != "date" && Priced().IsMatch(answer[Math.Max(0, answer.IndexOf(f.Said, StringComparison.Ordinal) - 5)..Math.Min(answer.Length, Math.Max(0, answer.IndexOf(f.Said, StringComparison.Ordinal)) + f.Said.Length)])).Select(f => f.Amount!.Value).Distinct().ToList();
+        if (all.Count is < 2 or > 12) return null;
+        var sum = all.Sum();
+        // One of them is what the others come to: then it is added up already.
+        if (all.Any(a => a == sum - a)) return null;
+        var way = $"{string.Join(" + ", all.Select(Calculator.Number))} = {Calculator.Number(sum)}";
+        if (!_added.Contains(way)) _added.Add(way);
+        return $"He asks how much it was altogether, and the answer leaves the adding to him: {way}. Say that sum, and what it is made of.";
+    }
+    [GeneratedRegex(@"\b(?:how\s+much|berapa)\b[^?\n]{0,80}\b(?:spen[dt]|paid|pay|cost|belanja\w*|bayar\w*|dibelanjakan)\b|\btotal\s+(?:cost|spend\w*|expens\w*)\b|செலவு", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Spent();
+    [GeneratedRegex(@"\b(?:each|every|per|which|single|separately|one\s+by\s+one|and\s+(?:how|what|when)|month(?:ly)?|setiap|masing-masing|mana)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Apart_();
+    [GeneratedRegex(@"\b(?:instead|before|earlier|old|older|previous\w*|formerly|version|not|discount|deposit|or|than|from\s+RM|out\s+of|each|per|total\w*|altogether|in\s+all|sum|combined|together|at\s+(?:RM|MYR|USD|\$)|budget\w*|estimate\w*|still|left|remain\w*|owe[sd]?|open|quot\w*|jumlah|semua|kesemuanya|a\s+month|monthly|bukan|sebelum|lama|atau|setiap)\b|%", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Compares();
+    [GeneratedRegex(@"(?:RM|MYR|USD|SGD|\$|€)\s?[\d,.]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Priced();
+
     /// <summary>What an answer has wrong, said to the model. Null when it fits what code found.</summary>
-    public string? Fault(string answer) => Deeds.Fault(answer) ?? Unknown(answer) ?? Turned(answer) ?? Terms.Fault(Ends, answer) ?? Given.Select(g => g.Fault(answer)).FirstOrDefault(f => f is not null) ?? Moves.Select(m => m.Fault(Question, answer)).FirstOrDefault(f => f is not null) ?? Sums.Fault(Tables, answer) ?? Order?.Fault(answer) ?? (Range is { } r && !r.Told(answer) ? $"The answer does not name them all. {r.Text}" : null) ?? (GivesResult(answer) ? null : $"The PC has worked it out: {Sum}. The answer has to give that result.");
+    public string? Fault(string answer) => Deeds.Fault(answer) ?? Unknown(answer) ?? NoSuch?.Fault(answer) ?? Turned(answer) ?? Terms.Fault(Ends, answer) ?? Terms.Uncounted(Early, answer) ?? Reckoner.Uncounted(Months, answer) ?? Rows?.Fault(answer) ?? Picked?.Fault(answer) ?? NotAdded(answer) ?? LeftOut(answer) ?? Tongue(answer) ?? Given.Select(g => g.Fault(answer)).FirstOrDefault(f => f is not null) ?? Moves.Select(m => m.Fault(Question, answer)).FirstOrDefault(f => f is not null) ?? Sums.Fault(Tables, answer) ?? Order?.Fault(answer) ?? (Range is { } r && !r.Told(answer) ? $"The answer does not name them all. {r.Text}" : null) ?? (GivesResult(answer) ? null : $"The PC has worked it out: {Sum}. The answer has to give that result.");
     /// <summary>The same, said to the owner.</summary>
-    public string? Told(string answer) => Unknown(answer) is not null ? $"the PC searched all files, and {string.Join(" and ", Absent.Select(n => $"“{n}”"))} stands in none of them" : Turned(answer) is not null ? $"the calendar says, {string.Join(' ', Calendar)}" : Terms.Fault(Ends, answer) is not null ? $"by the calendar, {string.Join("; ", Ends)}" : Given.FirstOrDefault(g => g.Fault(answer) is not null) is { } price ? $"the PC worked it out, {price.Text}" : Moves.FirstOrDefault(m => m.Fault(Question, answer) is not null) is { } day ? $"{day.Old.Said} no longer holds, the paper says: “{PathRules.Cut(day.Line)}”" : Sums.Fault(Tables, answer) is not null ? $"the PC added it up, {string.Join("; ", Sums.Right(Tables))}" : Order?.Fault(answer) is not null ? $"the PC compared the values, {Order.Text}" : Range is { } r && !r.Told(answer) ? $"the PC counted the names. {r.Text}" : GivesResult(answer) ? null : $"the PC worked it out, {Sum}";
+    public string? Told(string answer) => Unknown(answer) is not null ? $"the PC searched all files, and {string.Join(" and ", Absent.Select(n => $"“{n}”"))} stands in none of them" : Turned(answer) is not null ? $"the calendar says, {string.Join(' ', Calendar)}" : NoSuch?.Fault(answer) is not null ? $"no paper that was found speaks of “{NoSuch.Thing}” together with “{NoSuch.Name}”" : Terms.Fault(Ends, answer) is not null ? $"by the calendar, {string.Join("; ", Ends)}" : Terms.Uncounted(Early, answer) is not null ? $"by the calendar, {string.Join("; ", Early)}" : Reckoner.Uncounted(Months, answer) is not null ? string.Join("; ", Months) : Rows?.Fault(answer) is not null ? Rows.Seen : Picked?.Fault(answer) is not null ? Picked.Text : Given.FirstOrDefault(g => g.Fault(answer) is not null) is { } price ? $"the PC worked it out, {price.Text}" : Moves.FirstOrDefault(m => m.Fault(Question, answer) is not null) is { } day ? $"{day.Old.Said} no longer holds, the paper says: “{PathRules.Cut(day.Line)}”" : Sums.Fault(Tables, answer) is not null ? $"the PC added it up, {string.Join("; ", Sums.Right(Tables))}" : Order?.Fault(answer) is not null ? $"the PC compared the values, {Order.Text}" : Range is { } r && !r.Told(answer) ? $"the PC counted the names. {r.Text}" : GivesResult(answer) ? null : $"the PC worked it out, {Sum}";
 
     private bool GivesResult(string answer) => Several || Result is not { } r || FactReader.Of(answer).Any(f => f.StandsIn(Fact.Number(r.ToString("0.############", CultureInfo.InvariantCulture), ""), rounded: true));
 }
@@ -153,6 +230,32 @@ internal sealed record Reduced(string Text, decimal Full, decimal Less, bool? Me
 internal static partial class Reckoner
 {
     public static bool AsksForSum(string question) => Sum().IsMatch(question);
+    /// <summary>"How high was the deposit?" "Two months of rent." The rent stands in the same paper, so he can have the sum.</summary>
+    public static IReadOnlyList<string> Months(string question, IEnumerable<(string From, string Text)> read)
+    {
+        if (!HowHigh().IsMatch(question)) return [];
+        var all = new List<string>();
+        foreach (var (from, text) in read)
+            foreach (Match m in OfRent().Matches(text))
+            {
+                var n = int.TryParse(m.Groups["n"].Value, out var d) ? d : Array.IndexOf(Figures, m.Groups["n"].Value.ToLowerInvariant()) + 1;
+                var of = m.Groups["w"].Value;
+                // What one month costs, said once: "Rent: RM 2,850.00 a month".
+                var one = text.Split('\n').Where(l => Glossary.Whole(of, l) && Monthly().IsMatch(l) && !OfRent().IsMatch(l)).SelectMany(l => Priced().Matches(l)).Select(p => decimal.TryParse(p.Groups["n"].Value, NumberStyles.AllowThousands | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var v) ? v : 0).Where(v => v > 0).Distinct().ToList();
+                if (n is 0 or > 60 || one is not [var month]) continue;
+                all.Add($"{m.Value.Trim()} are {n} × {Calculator.Number(month)} = {Calculator.Number(n * month)} ({from})");
+            }
+        return [.. all.Distinct().Take(3)];
+    }
+    /// <summary>It says "two months of rent" and leaves the rest to him.</summary>
+    public static string? Uncounted(IReadOnlyList<string> months, string answer) =>
+        months.FirstOrDefault(f => OfRent().IsMatch(answer) && Result_().Match(f) is { Success: true } m && !FactReader.Of(answer).Any(a => FactReader.Of(m.Groups["n"].Value).Any(r => a.StandsIn(r, rounded: true)))) is { } one ? $"The answer leaves the sum to him. {one}. Say that sum as well." : null;
+    private static readonly string[] Figures = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+    [GeneratedRegex(@"\b(?:how\s+(?:much|high|big)|what\s+(?:is|was|are|were)|berapa)\b", How)] private static partial Regex HowHigh();
+    [GeneratedRegex(@"\b(?<n>\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+months?['’]?\s+(?:of\s+)?(?:the\s+)?(?<w>rent|rental|fee|salary|instalment|sewa|yuran)\b", How)] private static partial Regex OfRent();
+    [GeneratedRegex(@"\b(?:a|per|each|every|setiap|se)\s?(?:month|bulan)|\bmonthly\b|\bbulanan\b", How)] private static partial Regex Monthly();
+    [GeneratedRegex(@"(?:RM|MYR|USD|SGD|\$|€)\s?(?<n>\d[\d,]*(?:\.\d+)?)", How)] private static partial Regex Priced();
+    [GeneratedRegex(@"= (?<n>[\d,.]+) \(")] private static partial Regex Result_();
     public static bool IfOver(string question) => Overdue().IsMatch(question);
     [GeneratedRegex(@"\b(?:overdue|late|expired?|past due|still valid|too late|lewat|tamat|luput|tertunggak|masih sah)\b", How)] private static partial Regex Overdue();
     /// <summary>The difference between two prices is how far they are apart, and never less than nothing: 184,500 - 171,200 and not the other way round.</summary>
@@ -204,6 +307,46 @@ internal static partial class Reckoner
         }
         return all;
     }
+
+    /// <summary>
+    /// "What would 20 chairs cost with delivery?" The quotation is for 10 at RM 79 each, with 10 percent off for 20 or more. Ten percent less than its total is the price of nothing at all.
+    /// </summary>
+    public static (string Text, decimal Result)? OfPieces(string question, IEnumerable<(string From, string Text)> read)
+    {
+        if (!Price().IsMatch(question) || HowManyOf().Matches(question) is not [var asked] || !int.TryParse(asked.Groups["n"].Value, out var n) || n is < 1 or > 100_000) return null;
+        var thing = asked.Groups["w"].Value.TrimEnd('s');
+        (string, decimal)? found = null;
+        foreach (var (from, text) in read)
+        {
+            var lines = AtEach().Matches(text).Where(m => m.Groups["w"].Value.Contains(thing, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (lines is not [var one] || Amount(one.Groups["p"].Value) is not { } each || each <= 0) continue;
+            if (found is not null) return null;
+            var (sum, way) = (n * each, $"{Calculator.Number(n)} × {Calculator.Number(each)} = {Calculator.Number(n * each)}");
+            if (Discount().Matches(text) is [var d] && decimal.TryParse(d.Groups["p"].Value.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var p) && p is > 0 and < 100)
+            {
+                var line = text[(text.LastIndexOf('\n', d.Index) + 1)..].Split('\n')[0];
+                // Any other condition than a number of pieces is his to judge.
+                if (FromSoMany().Match(line) is { Success: true } many && int.TryParse(many.Groups["n"].Value, out var least))
+                {
+                    if (n >= least) { sum = Math.Round(sum * (100 - p) / 100, 2, MidpointRounding.AwayFromZero); way += $", less {p.ToString("0.##", CultureInfo.InvariantCulture)}% for {least} or more = {Calculator.Number(sum)}"; }
+                    else way += $" (no discount, that begins at {least})";
+                }
+            }
+            if (Brought().Match(text) is { Success: true } b && Amount(b.Groups["n"].Value) is { } freight && freight > 0)
+            {
+                if (WithIt().IsMatch(question)) { sum += freight; way += $", with delivery of {Calculator.Number(freight)} = {Calculator.Number(sum)}"; }
+                else way += $" (without the delivery of {Calculator.Number(freight)})";
+            }
+            found = ($"{way} ({from})", sum);
+        }
+        return found;
+        static decimal? Amount(string s) => decimal.TryParse(s.Replace(",", "", StringComparison.Ordinal), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var a) ? a : null;
+    }
+    [GeneratedRegex(@"(?<![\d.,/])(?<n>\d{1,6})\s+(?:(?:more|new|such|of\s+(?:these|those|the)|student|office)\s+)*(?<w>\p{L}{3,})\b(?<!\b(?:days?|weeks?|months?|years?|hours?|minutes?|percent|january|february|march|april|may|june|july|august|september|october|november|december|hari|minggu|bulan|tahun))", How)] private static partial Regex HowManyOf();
+    [GeneratedRegex(@"(?m)(?<![\d.,])\d{1,6}\s+(?<w>\p{L}[\p{L} -]{2,50}?)\s*(?:at|@|x|×|pada)\s*(?:RM|MYR|USD|\$)\s?(?<p>\d[\d,]*(?:\.\d{1,2})?)\s*(?:each|apiece|a\s+piece|per\s+(?:piece|unit)|/\s?(?:pc|unit)|se(?:biji|unit|buah))", How)] private static partial Regex AtEach();
+    [GeneratedRegex(@"\b(?:for|from|of|untuk)\s+(?<n>\d{1,6})\s+(?:\p{L}+\s+)?(?:or\s+more|and\s+more|upwards|atau\s+lebih)|\b(?:at\s+least|minimum(?:\s+of)?|more\s+than)\s+(?<n>\d{1,6})\b", How)] private static partial Regex FromSoMany();
+    [GeneratedRegex(@"(?m)^\s*(?:\d+:\s)?(?:delivery|freight|transport|shipping|penghantaran)\b[^\d\n]{0,20}(?:RM|MYR|USD|\$)\s?(?<n>\d[\d,]*(?:\.\d{1,2})?)", How)] private static partial Regex Brought();
+    [GeneratedRegex(@"\b(?:deliver\w*|freight|transport|shipping|all\s+in|in\s+all|in\s+total|altogether|total|penghantaran|semua\s+sekali)\b", How)] private static partial Regex WithIt();
 
     /// <summary>Papers that give a discount, when he asks what somebody has to pay under some condition, or with that discount.</summary>
     public static IReadOnlyList<Reduced> Given(string question, IEnumerable<(string From, string Text)> read)
@@ -257,6 +400,21 @@ internal static partial class Reckoner
     [GeneratedRegex(@"\b(?:cheaper|less|lower|off|discount\w*|reduc\w+|cuts?|decreas\w+|drop\w*|down|minus|rebate|diskaun|potong\w*|murah|kurang|turun)\b|தள்ளுபடி|குறைவ", How)] private static partial Regex Off();
     [GeneratedRegex(@"\b(?:more|higher|dearer|increas\w+|raise\w*|rises?|extra|on top|mark-?up|plus|add\w*|surcharge|sst|gst|vat|tax(?:es)?|up|naik|tambah\w*|lebih|cukai|mahal)\b|அதிக|கூடுதல", How)] private static partial Regex On();
 
+    /// <summary>"How many eggs do I need for 3 butter cakes and 2 chiffons?", "do I have enough flour for 50 cakes?" Without a word of what it is about to do, the small model wrote (220 ÷ 5) × 4.</summary>
+    public static bool Needs(string question) => Need().IsMatch(question);
+    public static bool Enough(string question) => Enough_().IsMatch(question);
+    [GeneratedRegex(@"\b(?:how\s+(?:much|many)\b[^?\n]{0,40}\b(?:need|needed|require[sd]?|use|take)\b[^?\n]{0,60}\b(?:for|to\s+make|to\s+bake|if)\b|berapa\b[^?\n]{0,40}\b(?:perlu|diperlukan)\b[^?\n]{0,60}\buntuk\b)", How)] private static partial Regex Need();
+    [GeneratedRegex(@"\b(?:enough|sufficient|suffice|cukup|mencukupi)\b[^?\n]{0,60}\b(?:for|to|until|till|untuk)\b|\b(?:enough|cukup)\b[^?\n]{0,40}\d|போதுமா", How)] private static partial Regex Enough_();
+    public const string PlanShape = "root ::= \"none\" | \"One: \" [^\\n]{5,170} \"\\nAll: \" [0-9(] [0-9+*/(). -]{0,120}";
+    public const string Plan = """
+        He asks how much is needed, or whether there is enough. Write two lines.
+        One: how much one piece needs, for each kind that he names, as it stands in the results.
+        All: only the calculation of all that is needed, without its result: the number of pieces that he names times what one piece needs, added up over the kinds. When it is in g or ml and the stock is in kg or litres, divide by 1000.
+        Example. He asks whether 5 litres of paint are enough for 12 doors, and the results say that one door takes 300 ml. Then write:
+        One: one door takes 300 ml
+        All: 12 * 300 / 1000
+        Only if the results do not say what one piece needs, write none.
+        """;
     public const string Way = """
         He asks for something that may have to be worked out. Write only the calculation that answers his question, with the numbers as they stand in the results and + - * / and brackets, and without the result. Take every number that belongs to it and no other. A percent is written as /100. If the answer stands in the results as it is, write none.
         """;
@@ -270,6 +428,8 @@ internal static partial class Reckoner
         {
             var said = (await ask(warmth))?.Trim();
             // Nothing to work out: "none", or a single number that stands there as it is.
+            // Two lines, and only the second is the calculation.
+            if (said?.LastIndexOf("All:", StringComparison.Ordinal) is >= 0 and var all) said = said[(all + 4)..].Trim();
             if (ways.Count == 0 && (said is null or "none" || Single().IsMatch(said))) return null;
             if (said is null || Calculator.Work(said) is not { } result || !grounded(said)) continue;
             if (ways.Any(w => w.Result == result)) return (Calculator.Show(ways.First(w => w.Result == result).Way, result), result);

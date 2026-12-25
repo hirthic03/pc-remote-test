@@ -94,6 +94,27 @@ internal static partial class Rows
             if (tables.Select(t => t.File).Distinct().Count() == 1 && b.Rows.Count < file && b.Rows.Count >= 2 && b.Rows.All(r => tables.SelectMany(t => t.Rows).Any(x => x.Select(Amount).OfType<decimal>().Any(a => r.Cells.Select(Amount).Contains(a))))) return $"The table has {file} rows, and you wrote {b.Rows.Count}. He wants all of them, also those that look the same in two months.";
         return null;
     }
+    /// <summary>"Mark December as paid for Benjamin." The AI put a second row for Benjamin below the table and said that it is done. The row that is there has to be changed.</summary>
+    public static string? There(string order, string file, string text, IReadOnlyList<ChatLine> lines)
+    {
+        if (Path.GetExtension(file).ToLowerInvariant() is not (".xlsx" or ".csv") || Adds().IsMatch(Orders.Mask(order))) return null;
+        var tables = Tables.Of(lines).Where(t => t.File.Equals(file.TrimEnd('/', '\\').Split('/', '\\')[^1], StringComparison.OrdinalIgnoreCase)).ToList();
+        foreach (var l in text.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0))
+        {
+            var cells = l.Contains('|', StringComparison.Ordinal) ? l.Trim('|').Split('|') : l.Contains('\t', StringComparison.Ordinal) ? l.Split('\t') : l.Split(',');
+            var mine = cells.Select(c => c.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var t in tables)
+                if (t.Rows.FirstOrDefault(r => r.FirstOrDefault(c => c.Length > 3 && c.Any(char.IsLetter)) is { } name && mine.Contains(name) && r.Count(c => c.Length > 1 && mine.Contains(c)) >= 2) is { } row)
+                {
+                    // What code worked out itself stands in no file.
+                    var real = string.Join(file.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) ? "," : " | ", t.Head[^1].Contains(" × ", StringComparison.Ordinal) ? row.Take(row.Count - 1) : row);
+                    return $"There is a row for that already: \"{real}\". He wants this row to be different, and no second one. Use edit_file: find is that row, and replace is the same row with the new cell in it.";
+                }
+        }
+        return null;
+    }
+    [GeneratedRegex(@"\b(?:add|append|insert|enter|new\s+(?:row|line|entry)|another|put\s+in|log|record|tambah\w*|masukkan|baris\s+baru)\b|சேர்", How)] private static partial Regex Adds();
+
     /// <summary>The rows without the one that adds them up.</summary>
     private static List<IReadOnlyList<string>> Own(Table t) => [.. t.Rows.Where(r => !r.Any(c => Total().IsMatch(c)))];
     [GeneratedRegex(@"^\s*(?:(?:grand |sub-?)?totals?|sum|jumlah(?: besar)?|மொத்தம்)\s*:?\s*$", How)] private static partial Regex Total();

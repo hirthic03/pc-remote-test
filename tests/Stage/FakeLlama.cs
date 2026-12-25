@@ -46,6 +46,14 @@ internal static partial class FakeLlama
                 await http.Response.WriteAsync($"data: {JsonSerializer.Serialize(new { content = act is JsonValue v ? v.GetValue<string>() : act?.ToJsonString() ?? otherwise, stop = false })}\n\ndata: {{\"content\":\"\",\"stop\":true}}\n\n");
                 return;
             }
+            // The notes that the AI writes for itself before an answer: from "notes", else none.
+            if (ask["grammar"]?.GetValue<string>() is { } own && own.StartsWith("root ::= [A-Za-z] ", StringComparison.Ordinal))
+            {
+                var note = Script()["notes"]?.AsArray().FirstOrDefault(r => Regex.IsMatch(prompt, r!["if"]!.GetValue<string>(), RegexOptions.Singleline | RegexOptions.IgnoreCase))?["say"]?.GetValue<string>() ?? "";
+                http.Response.ContentType = "text/event-stream";
+                await http.Response.WriteAsync($"data: {JsonSerializer.Serialize(new { content = note, stop = false })}\n\ndata: {{\"content\":\"\",\"stop\":true}}\n\n");
+                return;
+            }
             // How it came to a number: from "sums", else it was no calculation. What is to be compared: from "values", else nothing.
             if (ask["grammar"]?.GetValue<string>() is { } g && (g.Contains("none", StringComparison.Ordinal) || g.Contains("line", StringComparison.Ordinal)))
             {

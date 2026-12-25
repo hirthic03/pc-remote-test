@@ -468,7 +468,7 @@ public sealed class ThinkTests : IDisposable
     }
 
     [Theory]
-    [InlineData("Which customer in Klang owes us the most?")]
+    [InlineData("Which customer in Melaka owes us the most?")]
     [InlineData("Which customer in December has to pay first?")]
     [InlineData("Which supplier did we pay first?")]
     [InlineData("How much does Klinik Damai owe?")]

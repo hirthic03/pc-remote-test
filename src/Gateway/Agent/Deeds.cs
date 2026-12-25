@@ -91,9 +91,16 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
     public string Hint => !Wanted && Done.Count + Refused.Count == 0 ? "" : Done.Count == 0 ? $" Nothing was changed on the PC for this message{(Refused.Count > 0 ? ": " + string.Join("; ", Refused.Take(4)) : "")}. Say so.{Because}"
         : $" This is all that was done: {string.Join("; ", Done.Take(12))}.{(Refused.Count > 0 ? $" This was not done: {string.Join("; ", Refused.Take(4))}." : "")}{(Cut ? " There were too many steps, so the work is not finished. Say that it is not finished." : "")}{(Left.Count > 0 ? $" Still not done: {string.Join(", ", Left.Take(12))}. Say so." : "")}";
 
+    /// <summary>
+    /// "The item has been crossed off your list." Nobody had thought of that word, and nothing was done. So it does not depend on words: he asked for a change, there was none, and the answer has to say no, ask him something, or say that it is so already.
+    /// </summary>
+    private bool Unsaid(string answer) => Asked && Wanted && Done.Count == 0 && !Denied().IsMatch(Plain(answer)) && !Already().IsMatch(answer) && !answer.Contains('?', StringComparison.Ordinal);
+    [GeneratedRegex(@"\b(?:already|sudah|dah|telah\s+sedia)\b|ஏற்கனவே|\?", How)] private static partial Regex Already();
+
     /// <summary>What an answer claims too much, said to the model. Null when it fits.</summary>
     public string? Fault(string answer) => OtherWords(answer) ?? Fault_(answer);
     private string? Fault_(string answer) => Boasts(answer) && Claimed(answer) ? $"Nothing was changed on the PC, and your answer says that something was. Say that it was not done, and why.{Because}"
+        : Unsaid(answer) ? $"Nothing was changed on the PC for this message, and your answer does not say so. Say plainly that it was not done, and why.{Because}"
         : Claims(answer) is not { } much ? null
         : Wanted && False(answer) is { } lie ? $"Your answer says that something was {lie}. That is not true.{Hint}"
         : much && Done.Count > 0 && Partly ? $"Your answer says that everything was done. That is not true.{Hint}" : null;
@@ -101,6 +108,7 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
     /// <summary>The answer without the sentences that say something was done which was not. The small model was told so and wrote it once more: "I have deleted them all. Nothing was changed."</summary>
     public string Honest(string answer)
     {
+        if (Unsaid(answer)) return "That was not done. Nothing was changed on the PC.";
         if (Done.Count == 0 ? !Boasts(answer) || !Claimed(answer) : !Wanted || False(answer) is null) return answer;
         bool Lie(string s) => Done.Count == 0 ? Boast(s) : False(s) is not null;
         var kept = string.Join('\n', answer.Split('\n').Select(l => string.Join(' ', Sentence().Split(l).Where(s => !Lie(s))))).Trim();

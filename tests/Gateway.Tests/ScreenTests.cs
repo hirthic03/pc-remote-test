@@ -37,7 +37,7 @@ public sealed class ScreenTests : IDisposable
             Make(f, "Ask", 210, 70, delegate { Note("answer " + MessageBox.Show(f, "Shall it stop?", "A question", MessageBoxButtons.AbortRetryIgnore)); });
             Make(f, "Become a bank", 310, 70, delegate { f.Text = "Maybank2u - Online Banking"; });
             var paid = new CheckBox { Text = "Paid", Left = 10, Top = 100 }; paid.CheckedChanged += delegate { Note("paid " + paid.Checked); }; f.Controls.Add(paid);
-            var city = new ComboBox { Left = 120, Top = 100, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "City" }; city.Items.AddRange(new object[] { "Klang", "Ipoh", "Penang" }); city.SelectedIndexChanged += delegate { Note("city " + city.Text); }; f.Controls.Add(city);
+            var city = new ComboBox { Left = 120, Top = 100, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "City" }; city.Items.AddRange(new object[] { "Melaka", "Ipoh", "Penang" }); city.SelectedIndexChanged += delegate { Note("city " + city.Text); }; f.Controls.Add(city);
             var tabs = new TabControl { Left = 10, Top = 140, Width = 330, Height = 120 }; var one = new TabPage("One"); var two = new TabPage("Two"); tabs.TabPages.Add(one); tabs.TabPages.Add(two); Make(two, "Deep inside", 10, 10, null); f.Controls.Add(tabs);
             var notes = new RichTextBox { Left = 10, Top = 280, Width = 330, Height = 120, AccessibleName = "Notes" }; notes.TextChanged += delegate { File.WriteAllText(log + ".notes", notes.Text); }; f.Controls.Add(notes);
             var around = new Panel { Left = 360, Top = 140, Width = 300, Height = 120 }; var what = new Label { Text = "Delete one file?", Width = 200 }; around.Controls.Add(what); Make(around, "Yes", 10, 40, null); f.Controls.Add(around);

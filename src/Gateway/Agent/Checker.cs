@@ -218,7 +218,15 @@ internal sealed partial class Checker(TurnContext turn, IReadOnlyList<ChatLine> 
     /// <summary>Numbers and dates in a new text that stand neither in what was read nor in what the owner wrote.</summary>
     internal static IReadOnlyList<string> Invented(string text, IReadOnlyList<ChatLine> lines, TimeProvider time) => text.Trim().Length == 0 ? [] : Proof.Of(text, Reads(lines, deeds: false), Asked(lines), Clock(lines, time)).Missing;
     /// <summary>The words that an action puts into a file.</summary>
-    internal static string Written(string? tool, JsonNode? args) => tool switch { "write_file" or "add_to_file" => args?["text"]?.ToString() ?? "", "edit_file" => args?["replace"]?.ToString() ?? "", _ => "" };
+    internal static string Written(string? tool, JsonNode? args) => args?["file"]?.ToString().EndsWith(".csv", StringComparison.OrdinalIgnoreCase) == true ? Cells(Words(tool, args)) : Words(tool, args);
+    /// <summary>"150,011-555 2002" are two cells of a csv file, and not a hundred and fifty thousand.</summary>
+    private static string Cells(string csv)
+    {
+        var (b, quoted) = (new StringBuilder(), false);
+        foreach (var c in csv) { if (c == '"') { quoted = !quoted; continue; } if (c == '\n') quoted = false; b.Append(c == ',' && !quoted ? " | " : c); }
+        return b.ToString();
+    }
+    private static string Words(string? tool, JsonNode? args) => tool switch { "write_file" or "add_to_file" => args?["text"]?.ToString() ?? "", "edit_file" => args?["replace"]?.ToString() ?? "", _ => "" };
 
     private static string Asked(IReadOnlyList<ChatLine> lines) => string.Join('\n', lines.Where(l => l.Who == "you").Select(l => l.Text));
     private static DateTimeOffset Clock(IReadOnlyList<ChatLine> lines, TimeProvider time) => TimeZoneInfo.ConvertTime(lines.LastOrDefault(l => l.Who == "you")?.At is { } at && at != default ? at : time.GetUtcNow(), time.LocalTimeZone);

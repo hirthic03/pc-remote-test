@@ -92,6 +92,15 @@ public static partial class OfficeWriter
         return [.. lines.Select(l => (parted == '|' ? l.Trim().Trim('|') : l).Split(parted)).Where(r => !(parted == '|' && r.All(c => c.Trim().Length > 0 && c.Trim().All(ch => ch is '-' or ':'))))];
     }
     private static string Name(int column) { var s = ""; for (var n = column + 1; n > 0; n = (n - 1) / 26) s = (char)('A' + (n - 1) % 26) + s; return s; }
+    private static readonly string[] Days = ["yyyy-M-d", "d/M/yyyy", "d-M-yyyy", "d.M.yyyy", "d MMM yyyy", "d MMMM yyyy", "MMM d, yyyy", "MMMM d, yyyy", "MMM d yyyy", "MMMM d yyyy", "d/M/yy"], Hours = ["", " H:mm", " H:mm:ss"];
+    /// <summary>A day in the ways that people write it here, day before month, with a time or without. The program knows only one culture, so the ways are named.</summary>
+    internal static DateTime? Day(string words)
+    {
+        words = words.Trim().Replace('T', ' ');
+        if (DateTime.TryParseExact(words, ["H:mm", "HH:mm"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var hour)) return DateTime.FromOADate(0).Add(hour.TimeOfDay);
+        return DateTime.TryParseExact(words, [.. Days.SelectMany(d => Hours.Select(h => d + h))], CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var day) ? day : null;
+    }
+
     private static XElement? Cell(string raw, int row, int column)
     {
         var t = raw.Trim();
@@ -199,7 +208,7 @@ public static partial class OfficeWriter
                 var model = above.GetValueOrDefault(i);
                 var words = cells[i].Trim();
                 // Excel keeps a day as a number. Where the cell above does so, the new one does too.
-                if (model is not null && model.Attribute("t") is null && model.Element(S + "v") is not null && !Amount().IsMatch(words) && DateTime.TryParse(words, new CultureInfo("en-GB"), DateTimeStyles.None, out var day)) words = day.ToOADate().ToString(CultureInfo.InvariantCulture);
+                if (model is not null && (string?)model.Attribute("t") is null or "n" && model.Element(S + "v") is not null && !Amount().IsMatch(words) && Day(words) is { } day) words = day.ToOADate().ToString(CultureInfo.InvariantCulture);
                 if (Cell(words, last is null ? at - 1 : at, i) is not { } c) continue;
                 if ((string?)model?.Attribute("s") is { } look) c.SetAttributeValue("s", look);
                 row.Add(c);
@@ -210,6 +219,68 @@ public static partial class OfficeWriter
         }
         if (d.Root!.Element(S + "dimension") is { } whole && last is not null) whole.SetAttributeValue("ref", $"A1:{Name(Math.Max(widest, above.Count > 0 ? above.Keys.Max() : 0))}{at}");
     });
+
+    /// <summary>
+    /// "Mark December as paid for Benjamin." Changes cells of one row. The row is named as it was shown to the AI, "Benjamin Teo | 5 | 150 | no", and comes back with as many cells. Only cells that differ are touched, and they keep their look.
+    /// </summary>
+    public static byte[] EditRow(byte[] file, string shown, string find, string replace)
+    {
+        static string[] Cut(string row) => [.. RowNumber().Replace(row.ReplaceLineEndings("\n").Trim('\n', ' '), "").Trim().Trim('|').Split('|').Select(c => c.Trim())];
+        if (find.Trim().Contains('\n', StringComparison.Ordinal) || replace.Trim().Contains('\n', StringComparison.Ordinal)) throw new RefusedException("In an Excel file, change one row at a time.");
+        var (old, anew) = (Cut(find), Cut(replace));
+        if (old.Length != anew.Length) throw new RefusedException("In an Excel file, find and replace need the same number of cells. Copy the whole row as it was shown, with |, and change only the cell that is to be different.");
+        // Where that row stands: the sheet, the number of the row, and the first of its cells.
+        var hits = new List<(string Sheet, int Row, int From)>();
+        var sheet = "";
+        foreach (var l in shown.Split('\n'))
+        {
+            if (l.StartsWith("[sheet ", StringComparison.Ordinal) && l.EndsWith(']')) { sheet = l[7..^1].Replace(", hidden", "", StringComparison.Ordinal); continue; }
+            if (RowNumber().Match(l) is not { Success: true } n) continue;
+            var cells = l[n.Length..].Split(" | ").Select(c => c.Trim()).ToArray();
+            for (var i = 0; i + old.Length <= cells.Length; i++) if (cells.AsSpan(i, old.Length).SequenceEqual(old)) hits.Add((sheet, int.Parse(n.Groups["n"].Value, CultureInfo.InvariantCulture), i));
+        }
+        if (hits.Count == 0) throw new RefusedException("There is no row with exactly these cells. Read the file and copy the row as it is shown, with |.");
+        if (hits.Count > 1) throw new RefusedException("These cells stand in more than one place. Copy the whole row, so that it is clear which one is meant.");
+        var (where, row, from) = hits[0];
+        if (old.SequenceEqual(anew)) throw new RefusedException("Both rows are the same, so there is nothing to change.");
+        var formulas = false;
+        var done = Rework(file, z => Sheets(z).First(x => x.Name.Equals(where, StringComparison.OrdinalIgnoreCase)).Part, d =>
+        {
+            var data = d.Root?.Element(S + "sheetData") ?? throw new InvalidDataException();
+            var at = data.Elements(S + "row").FirstOrDefault(x => (int?)x.Attribute("r") == row) ?? throw new RefusedException("That row was not found in the file.");
+            for (var i = 0; i < old.Length; i++)
+            {
+                if (old[i] == anew[i]) continue;
+                var name = $"{Name(from + i)}{row}";
+                var cell = at.Elements(S + "c").FirstOrDefault(c => (string?)c.Attribute("r") == name);
+                if (cell?.Element(S + "f") is not null) throw new RefusedException($"The cell with \"{PathRules.Cut(old[i])}\" is worked out by a formula, so it is not overwritten.");
+                var words = anew[i];
+                // Excel keeps a day as a number. Where the old cell did so, the new one does too.
+                if (cell is not null && (string?)cell.Attribute("t") is null or "n" && cell.Element(S + "v") is not null && !Amount().IsMatch(words) && Day(words) is { } day) words = day.ToOADate().ToString(CultureInfo.InvariantCulture);
+                var next = Cell(words, row, from + i) ?? new XElement(S + "c", new XAttribute("r", name));
+                if (next.Element(S + "f") is not null) throw new RefusedException("A formula is not written into a table that is there already.");
+                if ((string?)cell?.Attribute("s") is { } look) next.SetAttributeValue("s", look);
+                if (cell is not null) cell.ReplaceWith(next);
+                else if (at.Elements(S + "c").LastOrDefault(c => Place(c) < from + i) is { } before) before.AddAfterSelf(next);
+                else at.AddFirst(next);
+            }
+            // What a formula gave stands beside it, and may be wrong now. Excel works it out again when it opens the file.
+            foreach (var f in data.Descendants(S + "f").ToList()) { formulas = true; f.Parent!.Elements(S + "v").Remove(); f.Parent!.SetAttributeValue("t", null); }
+        });
+        return !formulas ? done : Rework(done, static _ => "xl/workbook.xml", d =>
+        {
+            var calc = d.Root!.Element(S + "calcPr");
+            if (calc is null)
+            {
+                calc = new XElement(S + "calcPr");
+                // The order of the parts is fixed: behind the names, and before all that may follow.
+                if ((d.Root.Element(S + "definedNames") ?? d.Root.Element(S + "externalReferences") ?? d.Root.Element(S + "functionGroups") ?? d.Root.Element(S + "sheets")) is { } before) before.AddAfterSelf(calc); else throw new InvalidDataException();
+            }
+            calc.SetAttributeValue("fullCalcOnLoad", 1);
+        });
+    }
+    private static int Place(XElement c) { var n = 0; foreach (var ch in ((string?)c.Attribute("r") ?? "").TakeWhile(char.IsAsciiLetterUpper)) n = n * 26 + ch - 'A' + 1; return n - 1; }
+    [GeneratedRegex(@"^\s*(?<n>\d{1,7}): ")] private static partial Regex RowNumber();
 
     /// <summary>Changes words that stand once in the document. Word cuts a sentence into many pieces, so the words may begin in one and end in another.</summary>
     public static byte[] EditWord(byte[] file, string find, string replace)

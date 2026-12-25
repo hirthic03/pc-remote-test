@@ -80,7 +80,8 @@ public sealed class FileHands(PathRules rules, string store, TimeProvider time)
                 var content = Path.GetExtension(p).ToLowerInvariant() switch
                 {
                     ".docx" => OfficeWriter.EditWord(old, find, replace),
-                    ".xlsx" or ".xlsm" or ".pptx" or ".pdf" => throw new RefusedException("Only text and Word files can be edited. This kind can only be read, or written anew."),
+                    ".xlsx" or ".xlsm" => OfficeWriter.EditRow(old, Shown(p, old), find, replace),
+                    ".pptx" or ".pdf" => throw new RefusedException("Only text, Word and Excel files can be edited. This kind can only be read."),
                     var e when !Writable.Contains(e) => throw new RefusedException($"Files of the kind {e} are not edited by the AI."),
                     _ => EditText(old, find, replace),
                 };
@@ -306,6 +307,8 @@ public sealed class FileHands(PathRules rules, string store, TimeProvider time)
         return bom ? [0xEF, 0xBB, 0xBF, .. bytes] : bytes;
     }
 
+    /// <summary>An Excel file in the same words as the AI has read it.</summary>
+    private static string Shown(string path, byte[] file) { using var s = new MemoryStream(file); return Documents.Read(s, Path.GetFileName(path)); }
     private static byte[] EditText(byte[] old, string find, string replace)
     {
         // The model sees and writes plain line ends. The file keeps its own.

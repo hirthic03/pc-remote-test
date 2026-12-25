@@ -1,0 +1,26 @@
+"""A fifth invented person, written on 25 December 2026 at 09:15 for questions that nobody has tried: a tuition centre, and the papers of its owner. Usage: fifth.py <home folder>"""
+import os, sys, datetime
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from kit import word, pdf, text, sheet, at
+D=datetime.date
+sheet("Documents/Tuition/Students 2026.xlsx",Students=[["Name","Form","Subject","Fee RM","December paid","Parent phone"],
+ ["Aina Sofea",4,"Maths",120,"yes","011-555 2001"],["Benjamin Teo",5,"Physics",150,"no","011-555 2002"],["Chandran Pillai",5,"Maths",140,"yes","011-555 2003"],
+ ["Divya Nair",4,"Physics",130,"yes","011-555 2004"],["Emir Haziq",3,"Science",100,"no","011-555 2005"],["Farhana Aziz",5,"Maths",140,"no","011-555 2006"],["Gan Li Ting",3,"Science",100,"yes","011-555 2007"]])
+sheet("Documents/Tuition/Teachers hours December.xlsx",Hours=[["Teacher","Hours","Rate per hour RM"],["Cikgu Rahman",26,45],["Ms Pauline",18,50],["Mr Siva",31,42]])
+text("Documents/Tuition/Timetable January.csv","day,time,subject,form,teacher,room\nMonday,16:00,Maths,4,Cikgu Rahman,A\nMonday,20:00,Physics,5,Mr Siva,B\nTuesday,16:00,Science,3,Ms Pauline,A\nWednesday,20:00,Maths,5,Cikgu Rahman,A\nThursday,16:00,Physics,4,Mr Siva,B\nSaturday,10:00,Science,3,Ms Pauline,A\n")
+sheet("Documents/Tuition/Trial exam results.xlsx",Results=[["Name","Maths","Physics","Science"],["Aina Sofea",78,None,None],["Benjamin Teo",None,54,None],["Chandran Pillai",91,None,None],["Divya Nair",None,83,None],["Emir Haziq",None,None,47],["Farhana Aziz",62,None,None],["Gan Li Ting",None,None,88]])
+word("Documents/Tuition/Letter to parents December.docx","Dear parents,","Classes stop on 24 December 2026 and begin again on Monday, 4 January 2027.","From January the fee for every subject goes up by RM 10 a month.","A parents evening takes place on Friday, 15 January 2027, at 8 pm in room A.","Please pay the December fee by 31 December 2026.","Harith Zulkifli, Bijak Tuition Centre")
+word("Documents/Tuition/Contract Mr Siva.docx","TEACHING AGREEMENT","Between Bijak Tuition Centre and Siva Kumaran","The agreement starts on 1 February 2026 and runs for 12 months.","Pay: RM 42.00 an hour, paid on the 7th of the following month.","Notice: one month before the end, in writing.","Travel is not paid.")
+pdf("Documents/Tuition/Rent invoice January.pdf",["KEDAI MAJU PROPERTIES","Invoice KM-0126, 22 December 2026","Rent for January 2027, shop lot 14-2: RM 1,900.00","Service charge: RM 150.00","Total: RM 2,050.00","Payable within 10 days"])
+sheet("Documents/Tuition/Books.xlsx",Books=[["Title","In stock","Price RM","Minimum"],["Maths Form 4",12,28,5],["Maths Form 5",3,30,5],["Physics Form 4",7,32,4],["Physics Form 5",4,32,4],["Science Form 3",1,24,6]])
+sheet("Documents/Tuition/Costs 2026.xlsx",October=[["Item","RM"],["Rent",1900],["Teachers",3290],["Electricity",410],["Printing",185]],November=[["Item","RM"],["Rent",1900],["Teachers",3515],["Electricity",455],["Printing",96],["Air conditioner repair",380]])
+text("Documents/Tuition/Minutes 19 December.txt","Meeting of the teachers, 19 December 2026\nPresent: Harith, Rahman, Pauline. Siva was ill.\n- Pauline buys the whiteboard for room B, not more than RM 250\n- Rahman writes the Maths trial paper until 9 January\n- The open day is moved from 10 January to 17 January 2027\n- Harith asks for a quote for ten chairs\n")
+pdf("Documents/Tuition/Quote chairs Selesa.pdf",["PERABOT SELESA","Quotation PS-88, 21 December 2026","10 student chairs at RM 79.00 each","Delivery: RM 40.00","Total: RM 830.00","A discount of 10 percent is given for 20 chairs or more.","Valid until 20 January 2027"])
+word("Documents/Private/Car insurance WXK 4410.docx","Motor insurance, Proton X50, WXK 4410","Insurer: Takaful Damai","Period: 9 March 2026 to 8 March 2027","Premium: RM 1,430.00, no-claim discount 38.33 percent","Excess for each claim: RM 400.00","24 hour help on the road: 1-800-555-442")
+pdf("Documents/Private/Clinic bill Harith.pdf",["KLINIK SERI DAMAI","Patient: Harith Zulkifli, 14 December 2026","Consultation: RM 45.00","Medicine: RM 62.50","Total: RM 107.50, paid by card"])
+text("Documents/Private/Gym.txt","Gym: FitLab, member number 20418\nMonthly RM 119, goes off the card on the 3rd\nThe contract ends on 30 June 2027. To stop, write to them 30 days before the end.\n")
+text("Desktop/to do.txt","- call Encik Faiz about the signboard\n- order Science Form 3 books\n- pay the rent for January\n- renew the domain bijaktuition.example before 28 January 2027\n")
+text("Downloads/WhatsApp Benjamin mother.txt","23/12/2026 Mrs Teo: Hello cikgu, Benjamin will change from Physics to Maths from January. I will pay the December fee on Monday. TQ\n")
+word("Downloads/Surat Bomba.docx","JABATAN BOMBA DAN PENYELAMAT","Per: Pemeriksaan keselamatan kebakaran, lot kedai 14-2","Pemeriksaan akan dibuat pada 12 Januari 2027, jam 10.00 pagi.","Sila pastikan dua alat pemadam api berfungsi dan laluan keluar tidak dihalang.")
+now=datetime.datetime(2026,12,24,9,0).timestamp()
+for i,p in enumerate(["Downloads/WhatsApp Benjamin mother.txt","Desktop/to do.txt","Documents/Tuition/Rent invoice January.pdf","Documents/Tuition/Students 2026.xlsx","Documents/Tuition/Timetable January.csv"]): os.utime(at(p),(now-i*3600,)*2)

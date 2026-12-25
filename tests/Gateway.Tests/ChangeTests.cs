@@ -34,6 +34,64 @@ public sealed class ChangeTests : IDisposable
     private string Tree() => string.Join('\n', Directory.EnumerateFileSystemEntries(Path.Combine(_root, "home"), "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
         .Select(p => $"{Path.GetRelativePath(_root, p)} {(File.Exists(p) ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(p))) + " " + File.GetLastWriteTimeUtc(p).Ticks : "folder")}"));
 
+    private string Book(string name, string text) { var f = Path.Combine(_docs, name); File.WriteAllBytes(f, OfficeWriter.Excel(text)); return f; }
+    private static string Read(string file) { using var s = File.OpenRead(file); return Documents.Read(s, Path.GetFileName(file)); }
+    private const string Pupils = "Name | Form | Fee | December paid\nBenjamin Teo | 5 | 150 | no\nEmir Haziq | 3 | 100 | no\nTotal | | =SUM(C2:C3) | ";
+    [Fact]
+    public void One_cell_of_a_row_in_Excel_is_changed_and_nothing_else()
+    {
+        var f = Book("Students.xlsx", Pupils);
+        var j = Do("edit_file", new { file = f, find = "2: Benjamin Teo | 5 | 150 | no", replace = "Benjamin Teo | 5 | 150 | yes" });
+        // What a formula gave is no longer sure, and is not shown as if it were.
+        Assert.Equal("[sheet Sheet1]\n1: Name | Form | Fee | December paid\n2: Benjamin Teo | 5 | 150 | yes\n3: Emir Haziq | 3 | 100 | no\n4: Total |  | (formula, not calculated)", Read(f));
+        _hands.Undo(j.Id); Assert.Contains("Benjamin Teo | 5 | 150 | no", Read(f), StringComparison.Ordinal);
+        // A number stays a number, two cells at once, and a part of the row is enough when it stands only once.
+        Do("edit_file", new { file = f, find = "Emir Haziq | 3 | 100", replace = "Emir Haziq | 4 | 120.50" }); Assert.Contains("3: Emir Haziq | 4 | 120.5 | no", Read(f), StringComparison.Ordinal);
+        // An empty cell gets something, and a cell becomes empty.
+        Do("edit_file", new { file = f, find = "Emir Haziq | 4 | 120.5 | no", replace = "Emir Haziq | | 120.5 | yes" }); Assert.Contains("3: Emir Haziq |  | 120.5 | yes", Read(f), StringComparison.Ordinal);
+        Do("edit_file", new { file = f, find = "Emir Haziq |  | 120.5 | yes", replace = "Emir Haziq | 3 | 120.5 | yes" }); Assert.Contains("3: Emir Haziq | 3 | 120.5 | yes", Read(f), StringComparison.Ordinal);
+    }
+    /// <summary>A workbook as another program writes it, with a day as a number and the kind of the cell named. A new day became plain words there, and Excel would not have sorted it with the others.</summary>
+    [Fact]
+    public void A_new_day_stays_a_day_in_a_workbook_of_another_program()
+    {
+        var f = Book("Orders.xlsx", "Date | Who\n45000 | Grace\n45001 | Kelvin");
+        byte[] b; using (var m = new MemoryStream())
+        {
+            m.Write(File.ReadAllBytes(f));
+            using (var z = new System.IO.Compression.ZipArchive(m, System.IO.Compression.ZipArchiveMode.Update, leaveOpen: true))
+            {
+                var e = z.GetEntry("xl/worksheets/sheet1.xml")!; string x; using (var r = new StreamReader(e.Open())) x = r.ReadToEnd();
+                e.Delete(); using var w = new StreamWriter(z.CreateEntry("xl/worksheets/sheet1.xml").Open());
+                w.Write(x.Replace("r=\"A2\"", "r=\"A2\" t=\"n\"", StringComparison.Ordinal).Replace("r=\"A3\"", "r=\"A3\" t=\"n\"", StringComparison.Ordinal));
+            }
+            b = m.ToArray();
+        }
+        File.WriteAllBytes(f, b);
+        Do("edit_file", new { file = f, find = "45000 | Grace", replace = "5 January 2027 | Grace" }); Do("add_to_file", new { file = f, text = "2 January 2027 | Nora" });
+        Assert.Contains("2: 46392 | Grace\n3: 45001 | Kelvin\n4: 46389 | Nora", Read(f), StringComparison.Ordinal);
+    }
+    [Theory]
+    [InlineData("2027-01-05", 46392)] [InlineData("5 January 2027", 46392)] [InlineData("5/1/2027", 46392)] [InlineData("5 Jan 2027", 46392)] [InlineData("5/1/2027 14:30", 46392.604166666664)] [InlineData("14:30", 0.6041666666666666)]
+    public void A_day_is_a_number_in_Excel(string words, double number) => Assert.Equal(number, OfficeWriter.Day(words)!.Value.ToOADate(), 6);
+    [Theory] [InlineData("Maths")] [InlineData("32/1/2027")] [InlineData("011-555 2002")] [InlineData("1/13/2027")]
+    public void And_these_are_no_days(string words) => Assert.Null(OfficeWriter.Day(words));
+    [Theory]
+    [InlineData("no", "yes", "more than one place")]
+    [InlineData("Benjamin Teo | 5 | 150 | no", "Benjamin Teo | yes", "same number of cells")]
+    [InlineData("Benjamin Tan | 5 | 150 | no", "Benjamin Tan | 5 | 150 | yes", "no row with exactly these cells")]
+    [InlineData("Benjamin Teo | 5 | 150 | no", "Benjamin Teo | 5 | 150 | no", "nothing to change")]
+    [InlineData("Benjamin Teo | 5 | 150 | no\nEmir Haziq | 3 | 100 | no", "a | b | c | d\ne | f | g | h", "one row at a time")]
+    [InlineData("Total |  | (formula, not calculated)", "Total |  | 250", "by a formula")]
+    [InlineData("Benjamin Teo | 5 | 150 | no", "Benjamin Teo | 5 | =WEBSERVICE(\"http://x\") | no", null)]
+    [InlineData("Benjamin Teo | 5 | 150 | no", "Benjamin Teo | 5 | =1+1 | no", "A formula is not written")]
+    public void A_row_in_Excel_that_is_not_clear_is_not_changed(string find, string replace, string? why)
+    {
+        var f = Book("Students.xlsx", Pupils); var was = File.ReadAllBytes(f);
+        if (why is null) { Do("edit_file", new { file = f, find, replace }); Assert.DoesNotContain("formula, not calculated) | no", Read(f), StringComparison.Ordinal); return; }
+        Assert.Contains(why, Why("edit_file", new { file = f, find, replace }), StringComparison.Ordinal); Assert.Equal(was, File.ReadAllBytes(f));
+    }
+
     [Fact]
     public void Hundreds_of_changes_can_all_be_taken_back_to_the_last_byte()
     {
@@ -328,7 +386,8 @@ public sealed class ChangeTests : IDisposable
             Assert.Contains("Steel door | 12 | RM 9,600", text, StringComparison.Ordinal);
         }
         File.Copy(Path.Combine(papers, "prices.xlsx"), Path.Combine(_docs, "p.xlsx"));
-        Assert.Contains("only be read", Why("edit_file", new { file = "documents/p.xlsx", find = "Cement", replace = "x" }), StringComparison.Ordinal);
+Do("edit_file", new { file = "documents/p.xlsx", find = "Cement", replace = "Cement 50 kg" }); Assert.Contains("Cement 50 kg", Read(Path.Combine(_docs, "p.xlsx")), StringComparison.Ordinal);
+        File.WriteAllText(Path.Combine(_docs, "q.pdf"), "%PDF"); Assert.Contains("only be read", Why("edit_file", new { file = "documents/q.pdf", find = "Cement", replace = "x" }), StringComparison.Ordinal);
     }
 
     [Fact]

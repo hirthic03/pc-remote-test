@@ -391,6 +391,10 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
             if (Words().Count(after) <= 2 && Question().IsMatch(after)) continue;
             // "A csv with date, what and RM": there "what" is the name of a column. And "tell me where and when it ends" is one thing.
             if (Column().IsMatch(after) || EndsAsking().IsMatch(before)) continue;
+            // "How much do I pay if I have an accident and make a claim?": both belong to the if.
+            if (asks && OpenIf().IsMatch(before)) continue;
+            // "Write a list with each recipe and what it contains": that is a column of the list. A question of its own would be "what does it contain".
+            if ((Wishes.Of(sentence[from..m.Index]) & Wish.Write) != 0 && Within().IsMatch(after)) continue;
             // "What do they charge, and who is cheaper?" is one question.
             // But "what is the cheapest offer, and when does the bond expire?" are two: the second is about a thing of its own.
             if (asks && Question().IsMatch(after) && !(OwnThing().Match(after) is { Success: true } its && !Regex.IsMatch(before, $@"\b{Regex.Escape(its.Groups["n"].Value.TrimEnd('s'))}", How, TimeSpan.FromSeconds(1)) && !Back().IsMatch(after))) continue;
@@ -406,6 +410,8 @@ public sealed partial record Orders(IReadOnlyList<Order> All, IReadOnlyList<stri
     [GeneratedRegex(@"^\s*(?:(?:and|so|also|dan|மற்றும்)\s+)?(?:(?:where|when|why|who|how|how much|how many|how long|(?:at )?what time|which one|since when|until when|with whom|di mana|bila|kenapa|siapa|berapa|pukul berapa|dengan siapa|எங்கே|எப்போது|ஏன்|யார்|யாருடன்|எவ்வளவு|எத்தனை மணிக்கு|எத்தனை)(?:\s*(?:,|\band\b|\bdan\b|&|\bor\b|மற்றும்))*\s*)+(?:exactly|please)?\s*\?*\s*$", How)] private static partial Regex OnlyAsking();
     [GeneratedRegex(@"^\s*(?:what|when|who|where|how much|how many|how long|how old)\s+(?:is|are|was|were|does|do|did|will|has|have)\s+(?:the|my|our)\s+(?<n>\p{L}{3,})\b", How)] private static partial Regex OwnThing();
     [GeneratedRegex(@"^\s*(?:what|when|who|where|why|which|how much|how many|apa|bila|siapa|berapa|mana)\s*(?:[,;.:)]|$|(?:and|or|dan|atau)\b|&)", How)] private static partial Regex Column();
+    [GeneratedRegex(@"\b(?:if|when|once|unless|in\s+case|before|after|kalau|jika|apabila|bila)\s+(?:i|we|you|he|she|they|it|somebody|someone|the|my|our|saya|kita|dia)\b[^,.;?]*$", How)] private static partial Regex OpenIf();
+    [GeneratedRegex(@"^\s*(?:also\s+)?(?:(?:what|when|where|why|how(?:\s+(?:much|many|long|old|often))?|which(?:\s+\p{L}+)?|whom?)\s+(?:it|its|they|their|each|every|he|she|we|you|i|this|that|these|those|our|my|the\s+\p{L}+)|who\s+(?:has|have|is|are|must|needs?|pays?|owes?|owns?)|(?:apa|bila|berapa|siapa)\s+(?:ia|mereka|setiap|yang))\b(?!.*\?)", How)] private static partial Regex Within();
     [GeneratedRegex(@"\b(?:what|when|who|where|why|how|how much|how many|apa|bila|siapa|berapa|mana)\s*$", How)] private static partial Regex EndsAsking();
 
     /// <summary>After "and" a new order begins only with a word of doing or asking: "and move ...", but not "and the invoices".</summary>

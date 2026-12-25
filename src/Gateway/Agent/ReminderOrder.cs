@@ -93,6 +93,8 @@ internal sealed partial record ReminderOrder(Remind Kind, string About, Moment? 
         var deed = Trim(about[..m.Index]);
         // "... the tenancy ends to call Madam Goh": behind "to" is what he wants to do, unless it belongs to "have to".
         if (deed.Length == 0 && ToDo().Match(what) is { Success: true } to) { deed = Trim(what[(to.Index + to.Length)..]); what = what[..to.Index].Trim(' ', ','); }
+        // "Pay the electricity bill one day before it is due": what is due is the bill, and nobody finds an "it" in his files.
+        if (It().Match(what) is { Success: true } it && Object_().Match(deed) is { Success: true } thing) what = $"{thing.Groups["o"].Value} {what[it.Length..].TrimStart()}";
         if (what.Length < 4 || m.Groups["when"].Success && !HasDay().IsMatch(what)) return null;
         var n = m.Groups["n"].Value.ToLowerInvariant() switch { "" or "a" or "an" or "one" or "se" => 1, "two" or "dua" => 2, "three" or "tiga" => 3, "four" => 4, "five" => 5, "six" => 6, "seven" => 7, "ten" => 10, "fourteen" => 14, var d => int.TryParse(d, out var k) ? k : 1 };
         var way = m.Groups["after"].Success ? 1 : m.Groups["same"].Success || m.Groups["when"].Success ? 0 : -1;
@@ -101,6 +103,9 @@ internal sealed partial record ReminderOrder(Remind Kind, string About, Moment? 
     }
     [GeneratedRegex(@"(?:\b(?:on\s+)?(?:(?<n>\d{1,3}|an?|one|two|three|four|five|six|seven|ten|fourteen|dua|tiga|se(?=hari|minggu|bulan))\s*(?<u>days?|weeks?|months?|hari|minggu|bulan)|the\s+(?<u>day|week|month))\s+(?:(?<before>before|ahead\s+of|prior\s+to|sebelum)|(?<after>after|selepas))|\b(?<same>on\s+the\s+(?:same\s+|very\s+)?day(?:\s+(?:that|when|on\s+which|of))?|pada\s+hari)|(?<loose>(?<![\p{L}] )(?:^|\b)(?:(?<before>before|sebelum)|(?<when>when|once|bila|apabila))))\s+(?<what>.{4,160})$", How | RegexOptions.Singleline)] private static partial Regex Before_();
     [GeneratedRegex(@"(?<!\b(?:have|has|had|need|needs|want|wants|going|got|used|from|up|go|goes|fly|drive|travel|move|moves|back|pergi))\s+(?:to|untuk|supaya)\s+(?!(?:the|a|an|our|my|\d)\b)", How)] private static partial Regex ToDo();
+    [GeneratedRegex(@"^(?:it|they|this|that|ia|dia)\b", How)] private static partial Regex It();
+    /// <summary>What is behind the word of doing: "pay the electricity bill".</summary>
+    [GeneratedRegex(@"^\s*(?:to\s+|untuk\s+)?\p{L}+\s+(?:(?:for|off|back|up|in)\s+)?(?<o>\p{L}.{2,80})$", How)] private static partial Regex Object_();
     [GeneratedRegex(@"\b(?:ends?|expires?|is\s+due|are\s+due|due|starts?|begins?|runs?\s+out|is\s+over|takes\s+place|tamat|luput|berakhir|bermula|mula|perlu\s+dibayar)\b", How)] private static partial Regex HasDay();
 
     /// <summary>His answer to "when shall I remind you?".</summary>

@@ -454,6 +454,9 @@ public sealed class ReminderTests : IDisposable
         Assert.Equal(2, store.All().Count);
     }
     [Theory]
+    [InlineData("pay the electricity bill one day before it is due", true, "pay the electricity bill", -1, 0, "the electricity bill is due")]
+    [InlineData("renew the domain two weeks before it expires", false, "renew the domain", -14, 0, "the domain expires")]
+    [InlineData("two days before the domain has to be renewed", false, "The domain has to be renewed", -2, 0, "the domain has to be renewed")]
     [InlineData("1 day before the business licence ends", false, "The business licence ends", -1, 0, "the business licence ends")]
     [InlineData("two weeks before the tenancy ends to call Madam Goh", false, "call Madam Goh", -14, 0, "the tenancy ends")]
     [InlineData("call Madam Goh 2 weeks before the tenancy ends", false, "call Madam Goh", -14, 0, "the tenancy ends")]

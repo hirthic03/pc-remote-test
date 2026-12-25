@@ -34,8 +34,55 @@ internal static partial class Terms
                 if (n is 0 or > 3700 || End(start, n, m.Groups["u"].Value)?.AddDays(-1) is not { } end) continue;
                 all.Add($"{n} {Unit(m.Groups["u"].Value)}{(n == 1 ? "" : "s")} from {start.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)} on end on {end.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)} ({from})");
             }
+        // "Pay within 30 days", "24 months from the date of purchase": the day it counts from is the one day that the paper holds.
+        foreach (var (from, text) in read)
+        {
+            // The day on which the file was changed stands above its words and is not meant.
+            if (FactReader.Of(FileRow().Replace(Evidence.Body(text), "")).Select(f => f.Whole).OfType<DateOnly>().Distinct().ToList() is not [var day]) continue;
+            foreach (Match m in OfPaper().Matches(text))
+            {
+                var n = int.Parse(m.Groups["n"].Value, CultureInfo.InvariantCulture);
+                if (n is 0 or > 3700 || End(day, n, m.Groups["u"].Value) is not { } end) continue;
+                all.Add($"{n} {Unit(m.Groups["u"].Value)}{(n == 1 ? "" : "s")} from {day.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)} end on {end.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)} ({from})");
+            }
+        }
         return [.. all.Distinct().Take(6)];
     }
+    [GeneratedRegex(@"(?m)^\s*\d+\.\s.+\(\d[^)\n]*\)\s*$")] private static partial Regex FileRow();
+    [GeneratedRegex(@"\b(?:within|in|net|terms?\s*:|dalam(?:\s+(?:tempoh|masa))?)\s+" + Time + @"(?!\s+(?:before|after|of\s+(?:notice|leave)|from\s+\d))|" + TimeAgain + @"\s+(?:from|after|since|dari|daripada|selepas)\s+(?:the\s+|its\s+)?(?:date\s+of\s+|day\s+of\s+|tarikh\s+)?(?:purchase|delivery|issue|invoice|this\s+(?:letter|invoice|bill|offer|quotation)|signing|receipt|installation|buying|pembelian|penghantaran|invois|bil|surat\s+ini)\b", How)] private static partial Regex OfPaper();
+
+    /// <summary>"By when do I have to tell her that we want to renew?" "Three months before the end", and the end stands two lines above it: 31 May 2027.</summary>
+    public static IReadOnlyList<string> Early(string question, IEnumerable<(string From, string Text)> read)
+    {
+        if (!Latest().IsMatch(question)) return [];
+        var all = new List<string>();
+        foreach (var (from, text) in read.Where(r => r.From != Proof.WorkedOut))
+        {
+            // The one day on which it ends: said so, or worked out from its beginning.
+            var ends = Ends_().Matches(text).Select(m => FactReader.Of(m.Groups["rest"].Value).FirstOrDefault(f => f.Whole is not null)?.Whole).OfType<DateOnly>()
+                .Concat(Facts([(from, text)]).Select(f => Counted().Match(f)).Where(m => m.Success).SelectMany(m => FactReader.Of(m.Groups["end"].Value)).Select(f => f.Whole).OfType<DateOnly>()).Distinct().ToList();
+            if (ends is not [var end]) continue;
+            foreach (Match m in Before().Matches(text))
+            {
+                var n = int.TryParse(m.Groups["n"].Value, out var d) ? d : Array.IndexOf(Figures, m.Groups["n"].Value.ToLowerInvariant()) + 1;
+                if (n is 0 or > 400 || End(end, -n, m.Groups["u"].Value) is not { } day) continue;
+                // One month before 31 August is the 31st of July, and three before the last of a month are the last of a month.
+                if (Unit(m.Groups["u"].Value) == "month" && end.AddDays(1).Day == 1) day = new DateOnly(day.Year, day.Month, DateTime.DaysInMonth(day.Year, day.Month));
+                all.Add($"{n} {Unit(m.Groups["u"].Value)}{(n == 1 ? "" : "s")} before {end.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)} is {day.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)} ({from})");
+            }
+        }
+        return [.. all.Distinct().Take(4)];
+    }
+    private static readonly string[] Figures = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+
+    /// <summary>He asks for the last day on which he still can, and the answer gives him the months.</summary>
+    public static string? Uncounted(IReadOnlyList<string> early, string answer) =>
+        early.Count == 0 || FactReader.Of(answer).Any(a => a.Whole is { } w && early.Any(f => EarlyDay().Match(f) is { Success: true } m && FactReader.Of(m.Groups["end"].Value).Any(d => d.Whole == w))) ? null
+        : $"The answer leaves the counting to him. {string.Join("; ", early)}. Give that date as well.";
+    [GeneratedRegex(@"^\d+ \w+ before .+? is (?<end>\d+ \w+ \d{4})", RegexOptions.CultureInvariant)] private static partial Regex EarlyDay();
+    [GeneratedRegex(@"\b(?:by\s+when|when\b[^?.]{0,40}\b(?:latest|at\s+the\s+latest|tell|renew|cancel|give\s+notice|terminate|have\s+to|must)|until\s+when\b[^?.]{0,40}\b(?:tell|renew|cancel|terminate|notice)|how\s+(?:late|early)|latest\s+(?:day|date)|last\s+day\s+to|deadline\s+(?:to|for)|selewat-lewatnya|paling\s+lewat|bila\b[^?.]{0,40}\b(?:perlu|mesti|kena))\b", How)] private static partial Regex Latest();
+    [GeneratedRegex(@"\b(?:ends?|expires?|terminates?|runs\s+(?:out|until)|valid\s+until|end\s+date|tamat|berakhir|luput)\b\s*(?:on|at|:|pada|with|by)?\s*(?<rest>[^\n.;]{4,30})", How)] private static partial Regex Ends_();
+    [GeneratedRegex(@"\b(?<n>\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s*(?:\(\d+\)\s*)?(?:calendar\s+)?(?<u>days?|weeks?|months?|hari|minggu|bulan)['’]?s?\s+(?:(?:written|prior)\s+)?(?:notice\s+)?(?:before|prior\s+to|sebelum)\s+(?:the\s+|its\s+|this\s+)?(?:end|expir\w+|terminat\w+|(?:agreement|tenancy|contract|lease)\s+(?:ends|expires)|tamat|ia\s+tamat|berakhir)", How)] private static partial Regex Before();
 
     /// <summary>Said to the model before it answers.</summary>
     public static string Hint(IReadOnlyList<string> facts) => facts.Count == 0 ? "" : $" The PC has worked out by the calendar: {string.Join("; ", facts)}. Give that date, and not only the number of days.";
@@ -111,9 +158,10 @@ internal static partial class Terms
 
     private const RegexOptions How = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private const string Time = @"(?<![\d.,])(?<n>\d{1,4})\)?\s*(?:calendar\s+)?(?<u>days?|weeks?|months?|years?|hari|minggu|bulan|tahun)\b";
+    private const string TimeAgain = @"(?<![\d.,])(?<n>\d{1,4})\)?\s*(?:calendar\s+)?(?<u>days?|weeks?|months?|years?|hari|minggu|bulan|tahun)\b";
     [GeneratedRegex(Time + @"\s+(?:(?:starting|counted|beginning|bermula|dikira)\s+)?(?:from|after|since|as\s+(?:of|from)|starting|dari|daripada|selepas|bermula|mulai)\s+(?<rest>[^\n]{4,40})", How)] private static partial Regex Span();
     [GeneratedRegex(@"\b(?:from|since|starting|as of|dated|dari|mulai|bermula)\s+(?<rest>[^\n]{6,24}?)\s*,?\s+(?<for>for|selama)\s+(?:a\s+(?:period|term)\s+of\s+|tempoh\s+)?" + Time, How)] private static partial Regex Later();
     [GeneratedRegex(@"\b(?:starts?|started|begins?|began|commenc\w+|effective|runs?|bermula|mula|berkuat ?kuasa)\s+(?:on\s+|from\s+|pada\s+|dari\s+)?(?<rest>[^\n.;]{6,24}?)\s*,?\s+(?:and|dan)?\s*(?:it\s+)?(?:will\s+|shall\s+)?(?:run|last|continue|stand|hold|remain|is|be|berjalan|berlangsung|sah|adalah)\w*\s+(?:valid\s+|in\s+force\s+|in\s+effect\s+)?(?:for|selama|untuk)\s+(?:a\s+(?:period|term)\s+of\s+|tempoh\s+)?" + Time, How)] private static partial Regex Runs();
     [GeneratedRegex(@"^(?<n>\d+) \w+ from .+? end on (?<end>\d+ \w+ \d{4})", RegexOptions.CultureInvariant)] private static partial Regex Counted();
-    [GeneratedRegex(@"\b(?:valid\w*|validity|until|till|expir\w*|ends?|ending|deadline|due|longer|longest|shorter|shortest|sooner|earlier|later|last day|dates?|when|sah|tamat|luput|bila|tarikh|hingga|sehingga|tempoh)\b|எப்போது|வரை|தேதி|முடிய", How)] private static partial Regex Until();
+    [GeneratedRegex(@"\b(?:valid\w*|validity|until|till|expir\w*|ends?|ending|deadline|due|longer|longest|shorter|shortest|sooner|earlier|later|last day|dates?|when|sah|tamat|luput|bila|tarikh|hingga|sehingga|tempoh|warranty|guarantee|waranti|jaminan|still\s+(?:valid|under|covered|good))\b|எப்போது|வரை|தேதி|முடிய", How)] private static partial Regex Until();
 }
