@@ -10,18 +10,21 @@ after(closeBrowser);
 /** how: ok, blocked, none, taken, late. */
 const mic = (s, how = 'ok') => s.context.addInitScript((mood) => {
   window.pcrMic = { opened: 0, stopped: 0, mood };
+  // The last one belongs to the app. The phone can take it away without a word.
+  const Real = window.AudioContext, all = []; window.AudioContext = class extends Real { constructor(...a) { super(...a); all.push(this); } }; window.pcrMic.dead = () => all.filter((a) => a.state === 'running' && !a.pretend).map((a) => a.suspend());
   const open = async () => {
     const m = window.pcrMic; m.opened++;
     if (m.mood === 'blocked') throw new DOMException('no', 'NotAllowedError');
     if (m.mood === 'none') throw new DOMException('no', 'NotFoundError');
     if (m.mood === 'taken') throw new DOMException('no', 'NotReadableError');
+    if (m.mood === 'slow') setTimeout(() => { m.hiss(0.0005); m.sounds = performance.now(); }, 900);
     if (m.mood === 'late') await new Promise((r) => { m.allow = r; });
-    const audio = new AudioContext(), out = audio.createMediaStreamDestination(), voice = audio.createOscillator(), beat = audio.createOscillator(), depth = audio.createGain(), loud = audio.createGain(), noise = audio.createBufferSource(), hiss = audio.createGain();
+    const audio = new Real(), out = audio.createMediaStreamDestination(), voice = audio.createOscillator(), beat = audio.createOscillator(), depth = audio.createGain(), loud = audio.createGain(), noise = audio.createBufferSource(), hiss = audio.createGain();
     const room = audio.createBuffer(1, audio.sampleRate, audio.sampleRate), d = room.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     // A tone that rises and falls four times a second, as syllables do.
     voice.frequency.value = 180; beat.frequency.value = 4; depth.gain.value = 0.4; loud.gain.value = 0; const syllable = audio.createGain(); syllable.gain.value = 0.6;
     beat.connect(depth); depth.connect(syllable.gain); voice.connect(syllable); syllable.connect(loud); loud.connect(out);
-    noise.buffer = room; noise.loop = true; hiss.gain.value = 0.0005; noise.connect(hiss); hiss.connect(out);
+    noise.buffer = room; noise.loop = true; hiss.gain.value = m.mood === 'slow' ? 0 : 0.0005; noise.connect(hiss); hiss.connect(out);
     voice.start(); beat.start(); noise.start(); void audio.resume();
     m.speak = (on, how_ = 0.25) => { loud.gain.value = on ? how_ : 0; }; m.hiss = (x) => { hiss.gain.value = x; };
     const track = out.stream.getAudioTracks()[0], stop = track.stop.bind(track); track.stop = () => { m.stopped++; stop(); }; m.end = () => { stop(); track.dispatchEvent(new Event('ended')); };
@@ -131,6 +134,18 @@ on('a call comes in, he taps cancel, he leaves the page: the microphone is alway
   await talk(s); await speak(s, 900); await s.page.evaluate(() => window.pcrMic.end()); await s.see(/Sending in/, 12_000); assert.equal(await field(s).inputValue(), 'Before the call'); await s.tap('Wait, let me change it');
   await talk(s); await s.tap('Cancel'); assert.equal(await open(), 0);
   await talk(s); await s.home(); await sleep(300); assert.equal(await open(), 0);
+});
+
+on('a microphone that wakes up slowly loses no word, and one that goes dead does not keep him waiting', async (s) => {
+  await mic(s, 'slow'); await s.addPhone('chat'); s.ears(says('Right at the start'));
+  await s.page.getByRole('button', { name: 'Talk', exact: true }).tap(); await s.see('Waiting for the microphone'); await s.see(/Listening, 0:0/);
+  assert.ok(await s.page.evaluate(() => window.pcrMic.sounds > 0), 'it said that it listens before there was any sound');
+  await speak(s, 900); await s.see(/Sending in/, 15_000); assert.equal(await field(s).inputValue(), 'Right at the start'); await s.tap('Wait, let me change it'); await field(s).fill('');
+  // Another app takes it while he speaks: what he said until then counts.
+  s.ears(says('Before it went dead')); await talk(s); await speak(s, 900); await s.page.evaluate(() => window.pcrMic.dead()); await s.see(/Sending in/, 15_000); assert.equal(await field(s).inputValue(), 'Before it went dead'); await s.tap('Wait, let me change it'); await field(s).fill('');
+  // And before he said anything: he is told.
+  await talk(s); await s.page.evaluate(() => window.pcrMic.dead()); await s.see('The microphone cannot be used now.', 9000);
+  assert.equal(await s.page.evaluate(() => window.pcrMic.opened - window.pcrMic.stopped), 0);
 });
 
 on('the answer is read out when he wants it', async (s) => {

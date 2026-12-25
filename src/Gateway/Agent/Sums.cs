@@ -256,7 +256,7 @@ internal static partial class Sums
         {
             var rows = lines.Where(l => l.Trim().Length > 0).ToList();
             if (rows.Count < 2) return all;
-            var by = Between.MaxBy(c => rows[0].Count(x => x == c));
+            var by = Mark(rows[0]);
             Add("", [.. rows.Select(r => Cells(r, by))]);
             return all;
         }
@@ -279,7 +279,9 @@ internal static partial class Sums
         }
     }
 
-    private static List<string> Cells(string row, char by)
+    /// <summary>What stands between the cells of a csv file, by its first row.</summary>
+    internal static char Mark(string first) => Between.MaxBy(c => first.Count(x => x == c));
+    internal static List<string> Cells(string row, char by)
     {
         var (all, now, quoted) = (new List<string>(), new System.Text.StringBuilder(), false);
         foreach (var c in row) if (c == '"') quoted = !quoted; else if (c == by && !quoted) { all.Add(now.ToString().Trim()); now.Clear(); } else now.Append(c);

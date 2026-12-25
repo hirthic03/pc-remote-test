@@ -18,33 +18,41 @@ internal static partial class Notes
     public static (string Text, IReadOnlyList<string> Sums) Right(string notes, Func<string, bool> grounded)
     {
         var sums = new List<string>();
-        var wrong = new Dictionary<string, string>(StringComparer.Ordinal);
+        var wrong = new List<(int At, string Coin, string No, decimal Said, string Yes)>();
         foreach (var m in Equation().Matches(notes).Concat(Behind().Matches(notes)))
         {
+            // "Due 2026-12-20 = in five days" is no sum.
+            if (FactReader.Of(m.Groups["e"].Value.Trim()).Any(f => f.Kind == "date")) continue;
             var way = Clean(m.Groups["e"].Value);
             if (Calculator.Work(way) is not { } right || Tables.Of(m.Groups["r"].Value.TrimEnd('.', ',')) is not { } said) continue;
             // 33.33 for a third is right enough.
-            var close = Math.Abs(right - said) <= Math.Max(0.006m, Math.Abs(right) * 0.0005m);
-            if (!close) wrong[Bare().Match(m.Groups["r"].Value).Value.TrimEnd('.', ',')] = Calculator.Number(Math.Round(right, 2, MidpointRounding.AwayFromZero));
+            var close = Math.Abs(Math.Abs(right) - Math.Abs(said)) <= Math.Max(0.006m, Math.Abs(right) * 0.0005m);
+            if (!close) wrong.Add((m.Groups["r"].Index, Bare().Match(m.Groups["r"].Value) is { } b ? m.Groups["r"].Value[..b.Index] : "", Bare().Match(m.Groups["r"].Value).Value.TrimEnd('.', ','), said, Calculator.Number(Math.Round(right, 2, MidpointRounding.AwayFromZero))));
             if (grounded(way)) sums.Add(Calculator.Show(way, Math.Round(right, 2, MidpointRounding.AwayFromZero)));
         }
-        foreach (var (no, yes) in wrong) notes = Regex.Replace(notes, $@"(?<![\d.,]){Regex.Escape(no)}(?![\d]|[.,]\d)", yes, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        // First behind the sums themselves, from the last to the first, so that the places stay right.
+        foreach (var w in wrong.DistinctBy(w => w.At).OrderByDescending(w => w.At)) notes = string.Concat(notes.AsSpan(0, w.At), w.Coin, w.Yes, notes.AsSpan(w.At + w.Coin.Length + w.No.Length));
+        // And where the wrong result is said again. A small number may be a day or a count of its own: "3 * 6 = 20, due on 20 December".
+        foreach (var w in wrong.Where(w => Math.Abs(w.Said) >= 32).DistinctBy(w => w.No)) notes = Regex.Replace(notes, $@"(?<![\d.,/-]){Regex.Escape(w.No)}(?![\d/-]|[.,]\d)", w.Yes, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
         return (Tame(notes), [.. sums.Distinct().Take(8)]);
     }
 
     /// <summary>Said to the AI with the question for the answer.</summary>
     public static string Hint(string notes) => notes.Length == 0 ? "" : $"\nYour own notes on it, which he does not see: {notes}\nGive him the answer that follows from them and from the results, for every part of his question. Say nothing about notes.";
 
-    private static string Clean(string way) => Coin().Replace(way, "").Replace(",", "", StringComparison.Ordinal).Replace('×', '*').Replace('x', '*').Replace('X', '*').Replace('÷', '/').Replace('−', '-').Replace('–', '-').Trim();
+    private static string Clean(string way) => Words().Replace(Coin().Replace(way, ""), "").Replace(",", "", StringComparison.Ordinal).Replace('×', '*').Replace('x', '*').Replace('X', '*').Replace('÷', '/').Replace('−', '-').Replace('–', '-').Trim();
     /// <summary>These words may have come out of a file, so nothing of them can end the brackets they stand in.</summary>
     private static string Tame(string s) => new string([.. s.Select(c => c is '\n' or '\r' or '\t' ? ' ' : c).Where(c => char.IsLetterOrDigit(c) || " -.,&/:%+=()*×÷'’;?".Contains(c, StringComparison.Ordinal) || char.GetUnicodeCategory(c) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark)]).Trim();
 
     private const RegexOptions How = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private const string Number = @"(?:(?:RM|MYR|USD|SGD|\$|€)\s?)?\d[\d,]*(?:\.\d+)?";
-    private const string Way = @"(?<![\d.,/-])(?<e>" + Number + @"(?:\s*[-+*/×xX÷−–]\s*" + Number + @")+)";
+    /// <summary>"6 nights * RM 180": the word behind a number changes nothing.</summary>
+    private const string Thing = @"(?:\s\p{L}{3,12})?";
+    private const string Way = @"(?<![\d.,/-])(?<e>" + Number + Thing + @"(?:\s*[-+*/×xX÷−–]\s*" + Number + Thing + @")+)";
     [GeneratedRegex(Way + @"\s*=\s*(?<r>" + Number + ")", How)] private static partial Regex Equation();
     /// <summary>"October total is 6685 (1900+3290+410+185)"</summary>
     [GeneratedRegex(@"(?<![\d.,])(?<r>" + Number + @")\s*\(\s*(?<e>" + Number + @"(?:\s*[+*×xX÷]\s*" + Number + @")+)\s*\)", How)] private static partial Regex Behind();
     [GeneratedRegex(@"(?:RM|MYR|USD|SGD|\$|€)\s?", How)] private static partial Regex Coin();
     [GeneratedRegex(@"\d[\d,]*(?:\.\d+)?")] private static partial Regex Bare();
+    [GeneratedRegex(@"\p{L}{3,}")] private static partial Regex Words();
 }

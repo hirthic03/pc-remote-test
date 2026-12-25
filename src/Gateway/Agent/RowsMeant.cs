@@ -16,16 +16,23 @@ internal sealed partial record RowsMeant(string File, IReadOnlyList<string> With
 
     public static RowsMeant? Of(string question, IReadOnlyList<ChatLine> lines)
     {
+        if (Of(question, question, lines) is { } named) return named;
+        // "How much is left to pay for her?" Who she is stands in the question before it.
+        return Pointing().IsMatch(question) && lines.Where(l => l.Who == "you").Select(l => l.Text).ToList() is { Count: > 1 } said && said[^1] == question ? Of(said[^2], question, lines) : null;
+    }
+    private static RowsMeant? Of(string names, string question, IReadOnlyList<ChatLine> lines)
+    {
         RowsMeant? found = null;
         foreach (var t in Tables.Of(lines, earlier: true).Where(t => t.Rows.Count is >= 3 and <= 300))
         {
-            if (In(question, t) is not { } one) continue;
+            if (In(names, t) is not { } one) continue;
             // Two tables that both speak of it, such as two months: nothing is said about one of them alone.
             if (found is not null) return null;
-            found = one;
+            found = one with { Question = question };
         }
         return found;
     }
+    [GeneratedRegex(@"\b(?:her|hers|she|him|his|he|they|them|their|it|its|that\s+one|this\s+one|dia|beliau|mereka|itu)\b|nya\b", How)] private static partial Regex Pointing();
 
     internal static RowsMeant? In(string question, Table t)
     {
@@ -139,25 +146,44 @@ internal sealed partial record RowsMeant(string File, IReadOnlyList<string> With
     /// <summary>A bare number says nothing without the name of its column.</summary>
     private bool Bare(int column) => Rows.Concat(Each.SelectMany(e => e.Rows)).All(r => r[column].Length < 3 || !r[column].Any(char.IsLetter)) && Head[column].Length > 0;
 
+    /// <summary>"How much is left to pay for her after the deposit?" The table has the price of all nights and the deposit, and both models gave the price as what is left.</summary>
+    private List<(IReadOnlyList<string> Row, decimal All, decimal Paid, decimal Left)> Open()
+    {
+        if (!Left_().IsMatch(Question) || Head.Any(h => Left_().IsMatch(h))) return [];
+        var before = Enumerable.Range(0, Head.Count).Where(c => Before().IsMatch(Head[c]) && Rows.Concat(Rest).All(r => r[c].Length == 0 || Tables.Of(r[c]) is not null) && Rows.Concat(Rest).Any(r => r[c].Length > 0)).ToList();
+        var product = Head.Count > 0 && Head[^1].Contains(" × ", StringComparison.Ordinal) ? Head.Count - 1 : -1;
+        var whole = product >= 0 ? [product] : Enumerable.Range(0, Head.Count).Where(c => !before.Contains(c) && Altogether().IsMatch(Head[c]) && Rows.All(r => Tables.Of(r[c]) is not null)).ToList();
+        if (before is not [var b] || whole is not [var w]) return [];
+        var all = Rows.Where(r => Tables.Of(r[w]) is not null).Select(r => (r, All: Tables.Of(r[w])!.Value, Paid: Tables.Of(r[b]) ?? 0)).Select(x => (x.r, x.All, x.Paid, x.All - x.Paid)).ToList();
+        return all.Count == Rows.Count && all.All(x => x.Item4 >= 0) ? all : [];
+    }
+    private string LeftOver => Open() is { Count: > 0 } open ? $". What is left to pay: {string.Join("; ", open.Select(o => $"{(open.Count > 1 ? Called(o.Row) + " " : "")}{Calculator.Number(o.All)} - {Calculator.Number(o.Paid)} = {Calculator.Number(o.Left)}"))}{(open.Count > 1 ? $"; together {Calculator.Number(open.Sum(o => o.Left))}" : "")}" : "";
+    [GeneratedRegex(@"\b(?:left|remain\w*|balance|outstanding|still\s+(?:to\s+pay|open|owes?|has\s+to\s+pay)|after\s+the\s+deposit|baki|tinggal|selebihnya)\b", How)] private static partial Regex Left_();
+    [GeneratedRegex(@"\b(?:deposits?|advance|down\s*payment|paid\s+(?:already|so\s+far|in\s+advance)|already\s+paid|cengkeram|wang\s+pendahuluan)\b", How)] private static partial Regex Before();
+    [GeneratedRegex(@"\b(?:total|amount|sum|price|fee|cost|jumlah|harga|yuran)\b", How)] private static partial Regex Altogether();
+
     public string Text => Rows.Count > 0
-        ? $"In {File}, with {string.Join(" and ", With)} there {(Rows.Count == 1 ? "is exactly 1 row" : $"are exactly {Rows.Count} rows")}: {Say(Rows)}"
+        ? $"In {File}, with {string.Join(" and ", With)} there {(Rows.Count == 1 ? "is exactly 1 row" : $"are exactly {Rows.Count} rows")}: {Say(Rows)}{LeftOver}"
         : $"In {File}, no row has {string.Join(" and ", With)} together{(Each.Count == 0 ? "" : $". {string.Join(". ", Each.Select(e => $"With {e.With}: {(e.Rows.Count == 0 ? "none" : Say(e.Rows))}"))}")}";
     public string Hint => $"The PC has gone through every row of the table. {Text}. Take the answer from these rows and from no others.";
 
     /// <summary>He asks how many there are, and the answer gives another number. Or he asks whether something is free, and it is told the wrong way round.</summary>
     public string? Fault(string answer)
     {
+        if (Open() is { Count: > 0 } open && MuchLeft().IsMatch(Question) && FactReader.Of(answer).All(f => f.Amount != open.Sum(o => o.Left)) && (open.Count == 1 || open.Any(o => FactReader.Of(answer).All(f => f.Amount != o.Left))))
+            return $"{Text}. {(open.Count == 1 ? $"So {Calculator.Number(open[0].Left)} is left to pay" : "He asks for what is left to pay")}, and not the whole price. Give that number.";
         if (Free().IsMatch(Question) && With.Count > 1 && (Busy().IsMatch(answer) ? true : Idle().IsMatch(answer) ? false : (bool?)null) is { } busy && busy != Rows.Count > 0)
             return $"{Text}. So by this table it is {(Rows.Count > 0 ? "NOT free" : "FREE")}. Say that."; 
         if (Asks().IsMatch(Question) && Others.Count > 0 && Sentences().Split(answer).Where(s => !Fine().IsMatch(s)).Any(s => Others.Any(o => s.Contains(o, StringComparison.OrdinalIgnoreCase))))
             return $"{Text}. The others are not meant, also when a cell of theirs is empty. Name only {(Rows.Count == 0 ? "that there is none" : string.Join(" and ", Rows.Select(Called)))}.";
         if (Asks().IsMatch(Question) && Others.Count > 0 && Rows.Count is > 0 and <= 8 && Rows.Select(Called).OfType<string>().Any(n => !answer.Contains(n.Split(' ')[0], StringComparison.OrdinalIgnoreCase))) return $"{Text}. Name all of them.";
-        if (!HowMany().IsMatch(Question) || Rows.Count == 0 || Counts()) return null;
+        if (!HowMany().IsMatch(Question) || Rows.Count == 0 || Counts() || Open().Count > 0) return null;
         return FactReader.Of(answer).Concat(FactReader.InWords(answer)).Any(f => f.Amount == Rows.Count) ? null : $"{Text}. So there are {Rows.Count}. Give that number.";
     }
     /// <summary>"How many hours did she work" is asked of a column with that name, and not of the number of rows.</summary>
     private bool Counts() => HowMany().Match(Question).Groups["n"].Value.TrimEnd('s') is { Length: > 2 } n && Head.Any(h => h.Contains(n, StringComparison.OrdinalIgnoreCase)) || MuchOf().IsMatch(Question);
 
+    [GeneratedRegex(@"\b(?:how\s+much|what(?:['’]s|\s+is|\s+does|\s+do)|berapa)\b", How)] private static partial Regex MuchLeft();
     [GeneratedRegex(@"\b(?:who|which|whose|siapa|yang\s+mana|mana)\b|யார்|எந்த", How)] private static partial Regex Asks();
     [GeneratedRegex(@"(?<=[.!?;\n])\s+|\n")] private static partial Regex Sentences();
     [GeneratedRegex(@"\b(?:(?:did|do|does|is|are|was|were|has|have|had|can)\s+not|passed|passes|others?|the\s+rest|tidak|bukan|lulus)\b|n['’]t\b", How)] private static partial Regex Fine();
@@ -167,5 +193,5 @@ internal sealed partial record RowsMeant(string File, IReadOnlyList<string> With
     private const RegexOptions How = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     [GeneratedRegex(@"\p{L}[\p{L}\p{M}'’-]*")] private static partial Regex Word();
     [GeneratedRegex(@"\b(?:how\s+many|berapa(?:\s+(?:banyak|kali|orang))?)\s+(?<n>\p{L}+)", How)] private static partial Regex HowMany();
-    [GeneratedRegex(@"\bhow\s+many\s+(?:(?:more|less|fewer)\s+)?(?:days?|hours?|minutes?|weeks?|months?|kg|kilos?|litres?|pieces?|units?|boxes|ringgit|percent|points?|marks?|eggs?|books?|copies)\b|\bberapa\s+(?:hari|jam|minggu|bulan|ringgit|harga|jumlah|keping|biji)\b", How)] private static partial Regex MuchOf();
+    [GeneratedRegex(@"\bhow\s+many\s+(?:(?:more|less|fewer)\s+)?(?:days?|hours?|minutes?|weeks?|months?|kg|kilos?|litres?|pieces?|units?|boxes|ringgit|percent|points?|marks?|eggs?|books?|copies)\b|\bberapa\s+(?:hari|jam|minggu|bulan|tahun|ringgit|harga|jumlah|keping|biji|baki|bayaran|kos|gaji|yuran|sewa|deposit|hutang|duit|wang|lama)\b", How)] private static partial Regex MuchOf();
 }

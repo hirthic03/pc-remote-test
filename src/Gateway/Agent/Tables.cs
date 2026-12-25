@@ -22,7 +22,7 @@ internal static partial class Tables
         var all = new List<Table>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // "And how much is left for her?" Nothing is read again for that. Then the tables of the question before it are meant.
-        if (earlier && !lines.Skip(last + 1).Any(l => l.Who == "did" && l.Data?.Contains("\"read_file\"", StringComparison.Ordinal) == true)) last = lines.Take(last).Select((l, i) => (l, i)).LastOrDefault(x => x.l.Who == "you" && lines.Skip(x.i + 1).Any(l => l.Who == "did" && l.Data?.Contains("\"read_file\"", StringComparison.Ordinal) == true), (l: lines[0], i: -1)).i;
+        if (earlier && !lines.Skip(last + 1).Any(l => l.Who == "did" && l.Data?.Contains("\"read_file\"", StringComparison.Ordinal) == true)) last = lines.Take(last).Select((l, i) => (l, i)).LastOrDefault(x => x.l.Who == "you" && lines.Skip(x.i + 1).Any(l => l.Who == "did" && l.Data?.Contains("\"read_file\"", StringComparison.Ordinal) == true), (l: null!, i: -1)).i;
         foreach (var l in lines.Skip(last + 1).Where(l => l.Who == "did" && l.Data is not null))
         {
             if (JsonNode.Parse(l.Data!) is not JsonObject d || d["tool"]?.GetValue<string>() != "read_file" || d["call"]?["file"]?.ToString() is not { } path || d["result"]?.GetValue<string>() is not { } text) continue;
@@ -30,22 +30,29 @@ internal static partial class Tables
             var file = path.Split('\\', '/')[^1];
             var csv = file.EndsWith(".csv", StringComparison.OrdinalIgnoreCase);
             var (sheet, head, rows) = ("", (string[]?)null, new List<IReadOnlyList<string>>());
-            void Close() { if (head is not null && rows.Count >= 2) { var (wide, all_) = Widened(head, rows); all.Add(new Table(file, sheet, wide, all_)); } (head, rows) = (null, []); }
+            var (by, broken, wide) = ('\0', false, 0);
+            // Only a table that is whole may say "these are all the rows". A line in between ended it, and the rows below it were missing without a word.
+            void Cut() { if (wide > 0) all.RemoveAt(all.Count - 1); wide = 0; }
+            void Close() { if (head is not null) wide = 0; if (head is not null && rows.Count >= 2) { var (names, all_) = Widened(head, rows); all.Add(new Table(file, sheet, names, all_)); wide = head.Length; } (head, rows) = (null, []); }
             foreach (var raw in Evidence.Body(text).Split('\n'))
             {
-                if (Sheet().Match(raw) is { Success: true } m) { Close(); sheet = m.Groups[1].Value; continue; }
+                if (Sheet().Match(raw) is { Success: true } m) { Close(); (sheet, wide) = (m.Groups[1].Value, 0); continue; }
                 var row = RowNumber().Replace(raw, "");
-                var cells = csv ? row.Contains('"') ? [row] : row.Split(',') : row.Split(" | ");
-                cells = [.. cells.Select(c => c.Trim())];
+                if (csv && by == '\0' && row.Trim().Length > 0) by = Sums.Mark(row);
+                // A cell with a line break in it: the rest of it stands in the next line.
+                if (csv && row.Count(c => c == '"') % 2 == 1) broken = true;
+                var cells = csv ? [.. Sums.Cells(row, by)] : row.Split(" | ").Select(c => c.Trim()).ToArray();
                 if (cells.Length < 2) { Close(); continue; }
                 // Empty cells at the end of a row are not shown at all: "Aina Sofea | 78" below a heading of four.
-                if (head is not null && cells.Length < head.Length && !csv) cells = [.. cells, .. Enumerable.Repeat("", head.Length - cells.Length)];
+                if (head is not null && cells.Length < head.Length) cells = [.. cells, .. Enumerable.Repeat("", head.Length - cells.Length)];
                 if (head is not null && cells.Length == head.Length) { rows.Add(cells); continue; }
                 Close();
                 // The first row names the columns only if it holds no figures.
-                if (cells.All(c => c.Length > 0) && cells.All(c => FactReader.Of(c).Count == 0)) head = cells;
+                if (cells.All(c => c.Length > 0) && cells.All(c => FactReader.Of(c).Count == 0)) (head, wide) = (cells, 0);
+                else if (cells.Length >= wide) Cut();
             }
             Close();
+            if (broken) all.RemoveAll(t => t.File == file);
         }
         return all;
     }

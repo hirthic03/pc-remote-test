@@ -47,12 +47,16 @@ test('the microphone gives nothing for a moment before it runs: the room after t
 test('he speaks from the very first moment on', () => { const r = run(noisy(join_(voice(3, 0.1), still(2)), 0.001)); assert.ok(r.before); assert.equal(r.pieces.length, 1); assert.ok(r.seconds[0] >= 2.98, String(r.seconds)); });
 test('a phone that takes the room out by itself', () => { const r = run(join_(still(1), voice(2, 0.05), still(1), voice(2, 0.05), still(1), voice(2, 0.05), still(2))); assert.ok(r.before); const all = r.seconds.reduce((a, b) => a + b, 0); assert.ok(all > 7.9 && all < 9, String(r.seconds)); });
 for (const rate of [16000, 44100, 48000]) for (const depth of [0.4, 0.3]) test(`he never pauses, a phone with ${rate} a second, and he is not stopped in the middle (${depth})`, () => {
-  for (let lead = 0; lead < 1; lead += 0.07) {
+  for (let lead = 0; lead < 1; lead += 0.02) {
     const d = new Down(rate), got = []; const c = new Cutter((p) => got.push(p.length / 16000)); let done = 0;
     for (let i = 0; i < rate * 14 && !done; i += 2048) {
       c.push(d.push(Float32Array.from({ length: 2048 }, (_, k) => { const t = (i + k) / rate; return t < 0.1 ? 0 : (t > lead && t < lead + 5.2 ? 0.25 * (0.6 + depth * Math.sin(2 * Math.PI * 4 * t)) * Math.sin(2 * Math.PI * 180 * t) : 0) + 0.0005 * (2 * dice() - 1); })));
       if (c.heard ? c.silent > 200 : c.silent > 600) done = i / rate;
     }
-    c.end(); const all = got.reduce((a, b) => a + b, 0); assert.ok(done > lead + 8.6, `lead ${lead}: done at ${done}`); assert.ok(all >= 5 && all < 7, `lead ${lead}: ${got}`);
+    c.end(); const all = got.reduce((a, b) => a + b, 0); assert.ok(done > lead + 8.6 && done < lead + 5.2 + 5, `lead ${lead}: done at ${done}`); assert.ok(all >= 5 && all < 7, `lead ${lead}: ${got}`);
   }
+});
+
+test('a machine that comes and goes only a little is no voice, also when it ran from the first moment on', () => {
+  for (const depth of [0.05, 0.1, 0.17]) for (const pace of [0.7, 2, 5]) { const s = Float32Array.from({ length: 16000 * 15 }, (_, i) => 0.05 * (1 + depth * Math.sin(2 * Math.PI * pace * i / 16000)) * (2 * dice() - 1)); assert.equal(run(s).before, false, `${depth} ${pace}`); }
 });

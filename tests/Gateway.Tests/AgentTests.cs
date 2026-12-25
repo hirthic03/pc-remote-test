@@ -1344,7 +1344,7 @@ public sealed class AgentTests : IDisposable
         Assert.Empty(tools.Did);
         Assert.Single(steps);
         // There was nothing to take back, and the AI said that it is back.
-        Assert.Equal("That was not done. Nothing was changed on the PC.", answer);
+        Assert.Equal("That was not done.", answer);
         // In plain words no AI is asked at all.
         (brain, tools, steps, answer) = await AskAsync("Undo that please", [Act("delete_items", """{"items":"documents/a.txt"}""")]);
         Assert.Empty(brain.Asked); Assert.Empty(tools.Did); Assert.Single(steps); Assert.Equal("That was not done: Nothing was changed in this chat that could be undone.", answer);

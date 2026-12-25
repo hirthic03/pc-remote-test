@@ -35,7 +35,7 @@ export class Cutter {
   private sound: Float32Array[] = []; private power: number[] = []; private rest = new Float32Array(0);
   /** The last eight seconds, each point the mean of 60 ms. Their lowest is the room. */
   private smooth: number[] = []; private three: number[] = []; private run: number[] = []; private half: number[] = []; private top = 0; private before = 0; private high = 0;
-  private spoke = false; private alive = 0;
+  private spoke = false; private alive = 0; private clock = 0; private bursts: number[] = [];
   /** Frames since the last voice, and whether there was any at all. */
   silent = 0; heard = false; level = 0;
   /** Grows with every moment of voice, so that one can see whether he has said more. */
@@ -60,13 +60,16 @@ export class Cutter {
     this.level = Math.max(this.level * 0.85, Math.min(1, Math.max(0, (Math.log10(p + 1e-6) + 3) / 2.2)));
     // Phones differ by a hundred times in loudness, so a voice is what stands out from its own room, and not what is louder than a fixed number. What is nearly as loud as he was is always him.
     const voice = p > Math.max(QUIET, room * 1.5, Math.min(room * 3, this.top * 0.2), this.top * 0.03);
+    // He spoke from the first moment on, so the quietest that was ever heard is his own voice, and only its loud parts stand out. But they come and go, three times in three seconds. A fan does not.
+    this.clock++; if (!voice && this.run.length >= 5 && Math.max(...this.run.slice(1, -1)) > 1.9 * room) this.bursts.push(this.clock);
+    this.bursts = this.bursts.filter((c) => this.clock - c < 150);
     if (!voice) this.run = []; else { this.run.push(p); if (this.run.length > 25) this.run.shift(); }
     // A click is no voice, 100 ms are. And a voice goes up and down, while a fan stays as loud as it is.
     const inside = this.run.slice(1, -1);
     // Once he has begun, whatever is nearly as loud as he was and goes up and down is still him, also if he never pauses. To stop him in the middle would be worse than to wait too long.
     this.half.push(p); if (this.half.length > 25) this.half.shift();
     const on = this.heard && p > Math.max(QUIET, this.top * 0.2) && Math.max(...this.half) > 1.4 * Math.min(...this.half);
-    if (on || inside.length >= 3 && Math.max(...inside) > 1.5 * Math.min(...inside)) { this.spoke = true; this.heard = true; this.silent = 0; this.voiced++; } else this.silent++;
+    if (on || inside.length >= 3 && (Math.max(...inside) > 1.5 * Math.min(...inside) || this.bursts.length >= 3)) { this.spoke = true; this.heard = true; this.silent = 0; this.voiced++; } else this.silent++;
     this.sound.push(f); this.power.push(p); const n = this.sound.length;
     if (this.spoke && this.silent >= 40 && n >= 250) this.cut(n - 20);
     else if (n >= 1200) { let best = n - 250; for (let k = n - 250; k < n - 5; k++) if (this.around(k) < this.around(best)) best = k; this.cut(best); }
@@ -116,6 +119,8 @@ export const WHY: Record<Why, string> = {
 
 /** Four seconds of silence after he has spoken mean that he is done. Nobody has to tap. */
 const DONE = 200, NOTHING = 600, LONGEST = 5 * 60;
+/** Milliseconds: how long a microphone may take to wake up before he is told to speak anyway, and how long it may give nothing at all. */
+const WAKING = 1500, DEAD = 4000;
 
 export class Voice {
   private stream: MediaStream | null = null; private audio: AudioContext | null = null; private node: AudioNode | null = null; private lock: { release(): Promise<void> } | null = null;
@@ -127,7 +132,7 @@ export class Voice {
   private readonly pieces: Piece[] = [];
   /** He has paused for a second and may be done. The PC writes it down already, and if he says no more, those words count. */
   private early: { voiced: number; said: Promise<Said | null>; back: boolean } | null = null; private readonly texts: Said[] = [];
-  private over = false; private ended = false; private working = false; private away = false; private began = 0; private timer = 0; private language: Tongue;
+  private over = false; private ended = false; private working = false; private away = false; private began = 0; private first = 0; private last = 0; private looked = 0; private timer = 0; private language: Tongue;
   constructor(
     private readonly hear: (pcm: Int16Array, language: Tongue) => Promise<Said>, tongue: Tongue,
     private readonly show: (h: Hearing) => void, private readonly done: (text: string, sure: number, language: string | null) => void, private readonly failed: (why: Why | Error) => void,
@@ -147,7 +152,13 @@ export class Voice {
       await audio.audioWorklet.addModule('/ear.js'); await audio.resume();
       if (this.over) { this.close(); return; }
       const down = new Down(audio.sampleRate), ear = new AudioWorkletNode(audio, 'ear', { numberOfInputs: 1, numberOfOutputs: 1 });
-      ear.port.onmessage = (e: MessageEvent<Float32Array>) => { if (!this.ended) this.cutter.push(down.push(e.data)); };
+      ear.port.onmessage = (e: MessageEvent<Float32Array>) => {
+        if (this.ended) return;
+        this.last = Date.now(); this.first ||= this.last;
+        // A phone needs a moment until its microphone gives sound. "Listening" before that, and his first word would be lost.
+        if (!this.began && (e.data.some((x) => x !== 0) || this.last - this.first > WAKING)) this.began = this.last;
+        this.cutter.push(down.push(e.data));
+      };
       // Without a way to the end, some phones do not run it at all. It gives out nothing.
       const mute = audio.createGain(); mute.gain.value = 0;
       audio.createMediaStreamSource(this.stream).connect(ear); ear.connect(mute); mute.connect(audio.destination); this.node = ear;
@@ -157,12 +168,17 @@ export class Voice {
     document.addEventListener('visibilitychange', this.hidden);
     const wake = (navigator as { wakeLock?: { request(kind: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock;
     wake?.request('screen').then((l) => { if (this.over) void l.release(); else this.lock = l; }).catch(() => undefined);
-    this.began = Date.now(); this.timer = window.setInterval(() => this.look(), 100); this.tell('listening');
+    this.last = Date.now(); this.timer = window.setInterval(() => this.look(), 100);
   }
   private readonly hidden = () => { if (document.visibilityState === 'hidden' && !this.ended) { if (this.cutter.heard) this.finish(); else this.cancel(); } };
 
   private look(): void {
     if (this.ended) return;
+    // Another app or a call took the microphone, and some phones say nothing about it. What he said until then still counts.
+    // When the page itself stood still for a moment, the sound of that time is still on its way.
+    const stood = Date.now() - this.looked > 1000; this.looked = Date.now(); if (stood) return;
+    if (Date.now() - this.last > DEAD) return this.cutter.heard ? this.finish() : this.fail('taken');
+    if (!this.began) return;
     // The PC listens to it once more before he is told that there was nothing.
     if (!this.cutter.heard && this.cutter.silent > NOTHING) return this.finish();
     if (this.cutter.heard && this.cutter.silent > DONE || Date.now() - this.began > LONGEST * 1000) return this.finish();

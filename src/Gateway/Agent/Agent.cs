@@ -298,8 +298,10 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
 
         public async Task GoAsync(CancellationToken stop)
         {
+            var known = _items.Count;
             await PrepareAsync(stop);
-            await ByNameAsync(stop);
+            // "In the offer" was found already: the same word is not looked for a second time.
+            if (_items.Count == known) await ByNameAsync(stop);
             await HisPaperAsync(stop);
             var more = 0;
             for (var step = 0; ; step++)
@@ -494,7 +496,7 @@ public sealed partial class Agent(ILanes lanes, Talker talker, Doer doer, TimePr
             if (_again || _box != "files" || !_onlyLooks || _ordered || _lines.Count == lines.Count || NamedByHim()) return false;
             // Also in English: his question may be in Malay and the paper is not.
             var language = AgentPrompts.Language(Question);
-            var words = Telling(Question).SelectMany(w => (Glossary.English(w, language) ?? (language is "English" or null ? Glossary.Malay(w) : null)) is { } second ? [w, second] : new[] { w }).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToList();
+            var words = Telling(Question).SelectMany(w => (Glossary.English(w, language) ?? (language is "English" or null ? Glossary.Malay(w) : null)) is { } second ? [w, second] : new[] { w }).Take(8).Concat(Glossary.Around(Question)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var searched = _searched.ToString();
             if (words.Count == 0 || words.All(w => searched.Contains(" " + Stem(w), StringComparison.OrdinalIgnoreCase))) return false;
             var got = _lines.Skip(lines.Count).Where(l => l.Data is not null).Select(l => JsonNode.Parse(l.Data!) as JsonObject).OfType<JsonObject>()

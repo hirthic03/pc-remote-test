@@ -21,7 +21,8 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
 async function asleep(s, script = {}) {
   s.atomic.close(); s.atomic.closeAllConnections();
   s.maya = join(s.root, 'maya.json'); process.env.FAKE_MAYA = s.maya;
-  s.does = (o) => writeFileSync(s.maya, JSON.stringify({ rules: [{ if: '.', say: 'Take Binaan Jaya. It is paid 30 days after the work is done, and Maju wants 50 percent before.' }], ...o }));
+  // The engine may be reading the file at this very moment, and then Windows does not let anybody write.
+  s.does = (o) => { for (let tries = 0; ; tries++) try { writeFileSync(s.maya, JSON.stringify({ rules: [{ if: '.', say: 'Take Binaan Jaya. It is paid 30 days after the work is done, and Maju wants 50 percent before.' }], ...o })); return; } catch (e) { if (tries > 50) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40); } };
   s.does(script);
   s.engine = () => existsSync(s.maya + '.log') ? readFileSync(s.maya + '.log', 'utf8') : '';
   s.engines = () => [...s.engine().matchAll(/start (\d+)/g)].map((m) => Number(m[1])).filter(alive);

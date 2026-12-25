@@ -108,7 +108,8 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
     /// <summary>The answer without the sentences that say something was done which was not. The small model was told so and wrote it once more: "I have deleted them all. Nothing was changed."</summary>
     public string Honest(string answer)
     {
-        if (Unsaid(answer)) return "That was not done. Nothing was changed on the PC.";
+        // That nothing was changed stands below it in any case, so it is not said twice.
+        if (Unsaid(answer)) return Refused.Any(r => r.Contains("you said no", StringComparison.OrdinalIgnoreCase)) ? "You said no, so that was not done." : "That was not done.";
         if (Done.Count == 0 ? !Boasts(answer) || !Claimed(answer) : !Wanted || False(answer) is null) return answer;
         bool Lie(string s) => Done.Count == 0 ? Boast(s) : False(s) is not null;
         var kept = string.Join('\n', answer.Split('\n').Select(l => string.Join(' ', Sentence().Split(l).Where(s => !Lie(s))))).Trim();
@@ -159,6 +160,6 @@ internal sealed partial record Deeds(IReadOnlyList<string> Done, IReadOnlyList<s
     [GeneratedRegex(@"(?<=[.!?])\s+|\n+|;\s")] private static partial Regex Sentence();
     [GeneratedRegex(@"\b(has|have|is|are|was|were|been|successfully|now|i|i've|telah|berjaya|sudah|dah|saya)\b[^.]{0,60}\b(deleted|removed|moved|renamed|created|copied|written|saved|changed|updated|added|appended|inserted|replaced|edited|corrected|placed|put|cleared|emptied|organi[sz]ed|sorted|tidied|merged|converted|zipped|downloaded|sent|closed|opened|restarted|started|stopped|installed|clicked|typed|undone|restored|dipadam|dibuang|dipindahkan|dipindah|ditukar|dibuat|disalin|disimpan|ditulis|ditambah(?:kan)?|digantikan|diganti|dihantar|diletakkan|dikemas(?:kan)?|dikosongkan|ditutup|dibuka|padam|pindahkan|tukar|simpan)\b|(?:நீக்க|அழிக்க|உருவாக்க|மாற்ற|சேர்க்க|நகலெடுக்க|நகர்த்த|சேமிக்க|எழுத|திறக்க|மூட|அனுப்ப|திருத்த|செய்துவிட|செய்ய|மீட்டெடுக்க|நிறுவ|நிறுத்த)ப்பட்ட|(?:நீக்கி|அழித்து|உருவாக்கி|மாற்றி|சேர்த்து|நகலெடுத்து|நகர்த்தி|சேமித்து|எழுதி|திறந்து|மூடி|அனுப்பி|திருத்தி|செய்து|மீட்டெடுத்து) ?விட்டேன்", How)] private static partial Regex Claim();
     [GeneratedRegex(@"\b(not|no|nothing|cannot|could|unable|never|only|except|failed|refused|closed to|blocked|n't|tidak|tak|bukan|belum|gagal|hanya|kecuali)\b|n't\b|இல்லை|முடியவில்லை", How)] private static partial Regex Negated();
-    [GeneratedRegex(@"\b(not|no|nothing|none|neither|cannot|unable|never|failed|refused|closed to|blocked|tidak|tak|bukan|belum|gagal|tiada)\b|n['’]?t\b|இல்லை|முடியவில்லை", How)] private static partial Regex Denied();
+    [GeneratedRegex(@"\b(not|no|nothing|none|neither|cannot|unable|never|failed|refused|closed to|blocked|tidak|tak|bukan|belum|gagal|tiada)\b|n['’]?t\b|\bleft\s+(?:it|them|that|this|everything)\b|இல்லை|முடியவில்லை", How)] private static partial Regex Denied();
     [GeneratedRegex(@"\b(all|whole|entire|everything|every|completely|semua|kesemua|semuanya|keseluruhan)\b|அனைத்து|எல்லா", How)] private static partial Regex Whole();
 }

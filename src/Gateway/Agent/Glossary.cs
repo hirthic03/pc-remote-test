@@ -1,11 +1,13 @@
 
+using System.Text.RegularExpressions;
+
 namespace PcRemote.Gateway;
 
 /// <summary>
 /// The words of business in English, Malay and Tamil. His papers and his questions are in all three, and the small model mixes things up in Malay:
 /// it took a phone bill for "bil air", the water bill. Code knows these words, so it can search for both and say what is meant.
 /// </summary>
-internal static class Glossary
+internal static partial class Glossary
 {
     /// <summary>One thing for each line: English, Malay, Tamil, and names that are a sign of it. Celcom is a phone company, but Celcom is not Maxis.</summary>
     private const string Words = """
@@ -151,4 +153,12 @@ internal static class Glossary
             if ((at == 0 || !char.IsLetter(text[at - 1])) && (at + word.Length == text.Length || !char.IsLetter(text[at + word.Length]))) return true;
         return false;
     }
+
+    /// <summary>
+    /// "Who is in the house on 31 December?" Both models looked for "house", "December" and never for the bookings, because none of his words stands in them. The words that such a paper has in its headings are looked for as well.
+    /// </summary>
+    public static IReadOnlyList<string> Around(string question) => Stays().IsMatch(question) ? ["guest", "arrives", "booking"] : Away().IsMatch(question) ? ["leave", "cuti"] : [];
+    [GeneratedRegex(@"\b(?:who|how\s+many\s+(?:people|guests|persons)|which\s+guests?|siapa|berapa\s+orang)\b[^?\n]{0,30}\b(?:in\s+the\s+(?:house|room|rooms|hotel|homestay|villa|chalet)|stay\w*|sleep\w*|with\s+us|here|di\s+rumah|menginap|tinggal)\b|\b(?:is|are)\s+(?:the\s+|any\s+)?(?:room|rooms|house|villa|chalet)\b[^?\n]{0,30}\b(?:free|empty|available|taken|occupied|booked)\b", How_)] private static partial Regex Stays();
+    [GeneratedRegex(@"\b(?:who|how\s+many\s+(?:people|staff)|siapa|berapa\s+orang)\b[^?\n]{0,30}\b(?:away|absent|not\s+(?:in|at\s+work|working)|off\s+(?:work|on)|tidak\s+(?:masuk|bekerja)|bercuti)\b", How_)] private static partial Regex Away();
+    private const RegexOptions How_ = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 }
