@@ -164,20 +164,22 @@ export class Voice {
       audio.createMediaStreamSource(this.stream).connect(ear); ear.connect(mute); mute.connect(audio.destination); this.node = ear;
     } catch { return this.fail('broken'); }
     // A call comes in, the phone is locked, or he takes the right away: what was said until then still counts.
-    this.stream.getAudioTracks().forEach((t) => { t.onended = () => { if (!this.ended) { if (this.cutter.heard) this.finish(); else this.fail('broken'); } }; });
+    this.stream.getAudioTracks().forEach((t) => { t.onended = () => { if (!this.ended) { if (this.some()) this.finish(); else this.fail('broken'); } }; });
     document.addEventListener('visibilitychange', this.hidden);
     const wake = (navigator as { wakeLock?: { request(kind: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock;
     wake?.request('screen').then((l) => { if (this.over) void l.release(); else this.lock = l; }).catch(() => undefined);
     this.last = Date.now(); this.timer = window.setInterval(() => this.look(), 100);
   }
-  private readonly hidden = () => { if (document.visibilityState === 'hidden' && !this.ended) { if (this.cutter.heard) this.finish(); else this.cancel(); } };
+  /** Was there anything but the quiet room? In the first second it is not yet sure that it was a voice. When the microphone is taken away then, the PC decides, and no word is thrown away. */
+  private some(): boolean { return this.cutter.heard || this.cutter.peek() !== null; }
+  private readonly hidden = () => { if (document.visibilityState === 'hidden' && !this.ended) { if (this.some()) this.finish(); else this.cancel(); } };
 
   private look(): void {
     if (this.ended) return;
     // Another app or a call took the microphone, and some phones say nothing about it. What he said until then still counts.
     // When the page itself stood still for a moment, the sound of that time is still on its way.
     const stood = Date.now() - this.looked > 1000; this.looked = Date.now(); if (stood) return;
-    if (Date.now() - this.last > DEAD) return this.cutter.heard ? this.finish() : this.fail('taken');
+    if (Date.now() - this.last > DEAD) return this.some() ? this.finish() : this.fail('taken');
     if (!this.began) return;
     // The PC listens to it once more before he is told that there was nothing.
     if (!this.cutter.heard && this.cutter.silent > NOTHING) return this.finish();

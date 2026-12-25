@@ -19,6 +19,12 @@ public sealed class WakeTests : IDisposable
     private void Worker(string note, TimeSpan? beatAgo = null, TimeSpan? readAgo = null, string? problem = null, TimeSpan? jobsAgo = null) =>
         File.WriteAllText(_paths.NightInbox, JsonSerializer.Serialize(new { readAt = _time.GetUtcNow() - (readAgo ?? default), beatAt = problem is null ? _time.GetUtcNow() - (readAgo ?? default) - (beatAgo ?? default) : (DateTimeOffset?)null, jobsAt = _time.GetUtcNow() - jobsAgo, note, problem }));
 
+    /// <summary>Time goes on, and the worker's helper goes on writing. It writes first: between the two the keeper may look, and an old sign of life means that nobody knows.</summary>
+    private void Pass(int seconds)
+    {
+        for (var left = seconds; left > 0; left -= 30) { var step = TimeSpan.FromSeconds(Math.Min(left, 30)); Worker("stopped", readAgo: -step); _time.Advance(step); }
+    }
+
     /// <summary>A small program in the words of think.mjs. What it does with an order is told in JavaScript.</summary>
     private DeepKeeper Keeper(string onWake, string onSleep = "say({state:'asleep'})", string onLook = "say({look:{model:'a/DeepSeek-V4.1-Flash-1214'}})", string? program = null)
     {
@@ -46,12 +52,12 @@ public sealed class WakeTests : IDisposable
         using var k = Keeper(Awake);
         await k.AskAsync("deep-wake", Keep(90), default);
         Assert.Equal((5000, "k"), ((await Until(k, "awake"))["port"]!.GetValue<int>(), (await Until(k, "awake"))["key"]!.GetValue<string>()));
-        _time.Advance(TimeSpan.FromSeconds(80)); Worker("stopped"); await k.AskAsync("deep-state", Keep(90), default);
-        _time.Advance(TimeSpan.FromSeconds(80)); Worker("stopped"); await Task.Delay(300); await Until(k, "awake");
+        Pass(80); await k.AskAsync("deep-state", Keep(90), default);
+        Pass(80); await Task.Delay(300); await Until(k, "awake");
         // The gateway is gone, or it forgot. Nobody asks any more.
-        _time.Advance(TimeSpan.FromSeconds(20)); Worker("stopped"); await Until(k, "asleep");
+        Pass(20); await Until(k, "asleep");
         // Not used for a while: then the small program ends too, and the next wake starts it again.
-        for (var i = 0; i < 100 && Running(); i++) { _time.Advance(TimeSpan.FromMinutes(1)); Worker("stopped"); await Task.Delay(50); }
+        for (var i = 0; i < 100 && Running(); i++) { Pass(60); await Task.Delay(50); }
         Assert.False(Running());
         await k.AskAsync("deep-wake", Keep(90), default); await Until(k, "awake");
     }

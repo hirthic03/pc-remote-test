@@ -132,6 +132,8 @@ on('the engine falls over, hangs or is not there', async (s) => {
 on('a call comes in, he taps cancel, he leaves the page: the microphone is always let go', async (s) => {
   await mic(s); await s.addPhone('chat'); s.ears(says('Before the call')); const open = () => s.page.evaluate(() => window.pcrMic.opened - window.pcrMic.stopped);
   await talk(s); await speak(s, 900); await s.page.evaluate(() => window.pcrMic.end()); await s.see(/Sending in/, 12_000); assert.equal(await field(s).inputValue(), 'Before the call'); await s.tap('Wait, let me change it');
+  // Only one short word before the call.
+  s.ears(says('Stop')); await field(s).fill(''); await talk(s); await speak(s, 350); await s.page.evaluate(() => window.pcrMic.end()); await s.see(/Sending in/, 12_000); assert.equal(await field(s).inputValue(), 'Stop'); await s.tap('Wait, let me change it');
   await talk(s); await s.tap('Cancel'); assert.equal(await open(), 0);
   await talk(s); await s.home(); await sleep(300); assert.equal(await open(), 0);
 });
