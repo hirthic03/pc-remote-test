@@ -41,6 +41,13 @@ export async function openBrowser() {
 export const closeBrowser = () => browser?.close();
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const listen = (server) => new Promise((r) => server.listen(0, '127.0.0.1', () => r(server.address().port)));
+/** A port for the gateway, which opens it only later. It lies below the numbers that the system hands out by itself, so nobody else is given it in the meantime. */
+const freePort = async () => {
+  for (;;) {
+    const port = 20000 + Math.floor(Math.random() * 10000), probe = http();
+    if (await new Promise((r) => { probe.once('error', () => r(false)); probe.listen(port, '127.0.0.1', () => probe.close(() => r(true))); })) return port;
+  }
+};
 
 export const DEEPSEEK = { id: 'AtomicChat/DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO-IQ2_XXS', object: 'model', created: 1, owned_by: 'atomic-engine', context_length: 4096, meta: { n_ctx: 4096 } };
 export const GOOD = { cpu: 23.4, memoryTotal: 68_393_357_312, memoryFree: 45_634_027_520, gpu: 'NVIDIA GeForce RTX 5060 Ti, 61, 97, 6900, 8151, 120.53' };
@@ -54,8 +61,7 @@ export class Stage {
     mkdirSync(join(s.root, 'private')); mkdirSync(join(s.root, 'inbox')); mkdirSync(join(s.root, 'brain'));
     const home = join(s.root, 'home'), documents = join(home, 'Documents'), desktop = join(home, 'Desktop'), downloads = join(home, 'Downloads'); mkdirSync(documents, { recursive: true }); mkdirSync(desktop); mkdirSync(downloads);
     writeFileSync(join(s.root, 'folders.json'), JSON.stringify({ names: { documents, desktop, downloads }, look: [home], change: [documents, desktop, downloads], keep: [join(desktop, 'owner-briefs')], closed: [] }));
-    const probe = http(); s.port = await listen(probe); await new Promise((r) => probe.close(r));
-    if (installedPort) s.port = installedPort;
+    s.port = installedPort || await freePort();
     // Stands in for Atomic Chat, with the shapes of its own source code (atomic-chat-core 0.26.8). At first nothing is loaded in it.
     s.deep = { models: [], rules: [], asked: [], cut: 0 };
     s.atomic = http((q, r) => s.think(q, r));
