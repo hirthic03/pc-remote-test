@@ -166,7 +166,8 @@ public sealed class BrainTests : IAsyncDisposable
         // And when it dies every time, it ends with an honest word instead of going round for ever.
         Says("small", """{"rules":[{"if":".","say":"half of an answer that never ends","dieAfter":3}]}""");
         var e = await Assert.ThrowsAsync<ModelException>(() => Talk());
-        Assert.Contains("stopped in the middle", e.Message, StringComparison.Ordinal);
+        // It may also be gone before it says its first word.
+        Assert.Matches("stopped in the middle of its answer|did not answer", e.Message);
     }
 
     [Fact]
